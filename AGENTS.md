@@ -161,6 +161,7 @@
 ## 核心约束与踩坑记录
 
 - **客户端自更新**：`src-tauri/src/updater/` 持有状态、下载与缓存。设置 `auto_update_enabled` 仅影响自动检查与下载。安装前必须确认就绪版本、二次校验、等便签保存回执，并在旧进程退出后启动 MSI。开发模式默认关闭后台自动检查，联调用 `TASKREMINDER_UPDATER_DEV_AUTO=1`。
+- **安装辅助进程（`updater/installer.rs`）**：PowerShell 只能用 `CREATE_NO_WINDOW` 启动，**禁止加 `DETACHED_PROCESS`**（没有控制台时 `powershell.exe` 直接以 0 退出、不执行脚本）；主进程须等脚本写出启动标记后才退出。安装日志在 `<数据目录>/logs/update-install.log` 与 `update-msiexec.log`（不放 `updates/`，会被 `cache::prune` 清掉）。
 
 ### 1. 双模式存储、云端同步与数据一致性
 - **双库隔离（v3.0.0）**：本机设备级设置（`settings` 表）始终存放在主库 `taskreminder.db`，不受模式与账号切换影响；业务库在本地模式指向 `taskreminder.db`，在云端模式热切换至 `accounts/<user_id>.db`。模式切换合并完成后，原 `taskreminder.db` 保留不动，并记录 `last_merged_account_id` 防止跨账号串号。

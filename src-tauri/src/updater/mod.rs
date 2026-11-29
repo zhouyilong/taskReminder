@@ -59,6 +59,7 @@ pub struct UpdaterService {
     app: AppHandle,
     db: DbManager,
     root: PathBuf,
+    log_dir: PathBuf,
     snapshot: Arc<Mutex<UpdaterSnapshot>>,
     operation: Arc<tokio::sync::Mutex<()>>,
     cancellation: Arc<Mutex<Option<CancellationToken>>>,
@@ -75,6 +76,7 @@ impl UpdaterService {
             app,
             db,
             root: data_dir.join("updates"),
+            log_dir: data_dir.join("logs"),
             snapshot: Arc::new(Mutex::new(UpdaterSnapshot {
                 revision: 0,
                 phase: Phase::Idle,
@@ -457,8 +459,11 @@ impl UpdaterService {
         if self.server_url()? != server {
             return Err(AppError::Invalid("更新服务地址已变更，请重新检查".into()));
         }
-        // 辅助进程先启动并等待旧 PID 退出。启动失败时仍保留单实例锁。
-        installer::launch(&package)?;
+        // 辅助进程确认启动后再等待旧 PID 退出。启动失败时仍保留单实例锁。
+        let log_dir = self.log_dir.clone();
+        tauri::async_runtime::spawn_blocking(move || installer::launch(&package, &log_dir))
+            .await
+            .map_err(join_error)??;
         state
             .instance_lock
             .lock()
