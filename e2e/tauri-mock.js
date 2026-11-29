@@ -502,7 +502,7 @@
       lastSyncTime: state.cloud.lastSyncTime,
       error: state.cloud.error
     }),
-    cloud_test_connection: () => ({ status: "ok", version: "3.0.0", schemaVersion: "3.0.0" }),
+    cloud_test_connection: () => ({ status: "ok", version: "3.0.2", schemaVersion: "3.0.0" }),
     cloud_set_server_url: ({ serverUrl }) => {
       state.settings.cloudServerUrl = serverUrl || "";
       state.cloud.serverUrl = (serverUrl || "").trim() || state.cloud.defaultServerUrl;
@@ -676,7 +676,7 @@
     list_backups: () => ({ backups: [], dir: "" }),
     create_backup_now: () => null,
     open_backup_dir: () => null,
-    "plugin:app|version": () => "3.0.0",
+    "plugin:app|version": () => "3.0.2",
     "plugin:app|name": () => "任务提醒",
     "plugin:event|listen": ({ event, handler }) => {
       const list = listeners.get(event) ?? [];

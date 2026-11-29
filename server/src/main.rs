@@ -16,7 +16,7 @@ use task_reminder_server::state::AppState;
 #[command(
     name = "task-reminder-server",
     version,
-    about = "任务提醒 v3.0.0 云端服务"
+    about = "任务提醒云端服务"
 )]
 struct Cli {
     #[command(subcommand)]

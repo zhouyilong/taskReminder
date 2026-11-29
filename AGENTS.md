@@ -86,9 +86,22 @@
 
 ## 版本管理与云端更新包发布
 
-### 版本号同步位置
-- 客户端：`package.json`、`src-tauri/Cargo.toml`、`src-tauri/tauri.conf.json`。
-- 服务端与共享核心：仓库根目录 `Cargo.toml` 中的 `[workspace.package].version`。
+### 版本升级同步策略（避免漏改或错改）
+每次升级版本号时，严格按以下清单操作：
+
+1. **必须同步修改的四处核心版本号**（改完执行 `node scripts/check-release-version.mjs v<版本>` 校验一致）：
+   - `package.json`（`"version"`）
+   - `src-tauri/Cargo.toml`（`[package].version`）
+   - `src-tauri/tauri.conf.json`（`"version"`）
+   - 根目录 `Cargo.toml`（`[workspace.package].version`，统一控制 `crates/core` 与 `server`）
+2. **必须联动更新的配套文件**：
+   - `Cargo.lock`：同步更新 `task_reminder_core` 与 `task_reminder_server` 的 `version`（否则 CI 与 `server/Dockerfile` 的 `--locked` 构建会失败）。
+   - `deploy/docker-compose.yml`：同步更新 `image: task-reminder-server:<版本>`。
+   - `e2e/tauri-mock.js`：同步更新模拟返回的客户端与服务端 `version`。
+3. **不要随应用版本误改的独立版本**：
+   - `crates/core/src/protocol.rs` 的 `SCHEMA_VERSION`（当前 `3.0.0`）：仅代表云端业务同步数据结构/协议版本，普通迭代**不要改动**（`server/tests/integration.rs` 也会校验它）。
+   - `src-tauri/migrations/` 与 `server/migrations/`：历史迁移版本号只追加、不修改。
+4. **发布说明与路线图**：在 `docs/release-notes/v<版本>.md` 编写发布说明，并在 `docs/ROADMAP.md` 补充变更记录。
 
 ### 云端更新包上传与管理接口（已上线 `server/`，不再使用 GitHub Release）
 更新包全部托管在自建云端服务（数据库表 `app_releases` + 持久化目录 `UPDATES_STORAGE_DIR`），不再通过 GitHub Release 分发更新。

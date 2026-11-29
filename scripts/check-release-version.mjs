@@ -1,5 +1,5 @@
-// 发布前检查：三处版本号一致，且与发布的 tag（v{version}）相符。
-// 用法：node scripts/check-release-version.mjs [v2.0.1]；不传参数时读取 GITHUB_REF_NAME。
+// 发布前检查：四处版本号一致，且与发布的 tag（v{version}）相符。
+// 用法：node scripts/check-release-version.mjs [v3.0.2]；不传参数时读取 GITHUB_REF_NAME。
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
@@ -9,14 +9,15 @@ const read = path => readFileSync(resolve(root, path), "utf8");
 const versions = {
   "package.json": JSON.parse(read("package.json")).version,
   "src-tauri/tauri.conf.json": JSON.parse(read("src-tauri/tauri.conf.json")).version,
-  "src-tauri/Cargo.toml": /^version\s*=\s*"([^"]+)"/m.exec(read("src-tauri/Cargo.toml"))?.[1]
+  "src-tauri/Cargo.toml": /^version\s*=\s*"([^"]+)"/m.exec(read("src-tauri/Cargo.toml"))?.[1],
+  "Cargo.toml": /^\[workspace\.package\][\s\S]*?^version\s*=\s*"([^"]+)"/m.exec(read("Cargo.toml"))?.[1]
 };
 
 const errors = [];
 const distinct = new Set(Object.values(versions));
 if (distinct.size !== 1 || distinct.has(undefined)) {
   errors.push(
-    `三处版本号不一致：${Object.entries(versions)
+    `四处版本号不一致：${Object.entries(versions)
       .map(([file, version]) => `${file}=${version ?? "未找到"}`)
       .join("，")}`
   );
