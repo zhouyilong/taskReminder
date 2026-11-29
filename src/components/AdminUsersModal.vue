@@ -33,12 +33,12 @@
               <option value="admin">管理员 (admin)</option>
             </select>
           </div>
-          <div class="cloud-field">
+          <div class="cloud-field cloud-field-wide">
             <label>初始密码</label>
             <div class="cloud-password-row">
               <input class="input" v-model="createDraft.password" placeholder="至少 6 位" style="flex: 1" required />
-              <button type="button" class="button secondary" @click="generateCreatePassword">随机</button>
-              <button type="button" class="button secondary" :disabled="!createDraft.password" @click="copyText(createDraft.password)">复制</button>
+              <button type="button" class="button secondary compact-btn" @click="generateCreatePassword">随机</button>
+              <button type="button" class="button secondary compact-btn" :disabled="!createDraft.password" @click="copyText(createDraft.password)">复制</button>
             </div>
           </div>
         </div>

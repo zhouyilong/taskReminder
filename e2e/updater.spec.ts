@@ -9,8 +9,8 @@ type UpdaterMock = {
 };
 
 const release: ReleaseInfo = {
-  id: "41672844-514c-4458-bb72-710eb1e13e1e", version: "3.0.4", platform: "windows-x86_64",
-  fileName: "TaskReminderApp_3.0.4_x64_zh-CN.msi", fileSize: 2048, sha256: "ab".repeat(32),
+  id: "41672844-514c-4458-bb72-710eb1e13e1e", version: "3.0.5", platform: "windows-x86_64",
+  fileName: "TaskReminderApp_3.0.5_x64_zh-CN.msi", fileSize: 2048, sha256: "ab".repeat(32),
   notes: "改进便签保存", publishedAt: "2026-11-28T06:00:00Z", downloadUrl: "/api/v1/updates/download/package"
 };
 
@@ -55,7 +55,7 @@ test("ready banner persists across tabs, collapses, and requires confirmation", 
       .setUpdaterStatus({ phase: "ready", release: candidate });
   }, release);
   const banner = app.locator(".release-banner");
-  await expect(banner.getByText(/v3.0.4 已下载完成/)).toBeVisible();
+  await expect(banner.getByText(/v3.0.5 已下载完成/)).toBeVisible();
   await app.setViewportSize({ width: 880, height: 760 });
   await app.getByRole("button", { name: "切换主题" }).click();
   await expect(app.locator(".app")).toHaveClass(/light-theme/);
@@ -63,7 +63,7 @@ test("ready banner persists across tabs, collapses, and requires confirmation", 
   await app.getByRole("button", { name: "日历", exact: true }).click();
   await expect(banner).toBeVisible();
   await banner.getByRole("button", { name: "稍后" }).click();
-  const capsule = app.getByRole("button", { name: "更新就绪 v3.0.4" });
+  const capsule = app.getByRole("button", { name: "更新就绪 v3.0.5" });
   await expect(banner).toHaveCount(0);
   await capsule.click();
   await banner.getByRole("button", { name: "更新内容" }).click();
@@ -89,7 +89,7 @@ test("administrator can upload, edit, take down and delete an MSI", async ({ app
   await app.getByRole("button", { name: "更新包管理" }).click();
   const manager = app.locator(".modal").filter({ hasText: "更新包管理" });
   await manager.getByRole("button", { name: "选择 MSI 安装包" }).click();
-  await expect(manager.getByLabel("版本号")).toHaveValue("3.0.4");
+  await expect(manager.getByLabel("版本号")).toHaveValue("3.0.5");
   await manager.getByLabel("更新说明", { exact: true }).fill("测试版说明");
   await manager.getByRole("button", { name: "上传更新包" }).click();
   await expect(manager.getByText("当前最新")).toBeVisible();
@@ -102,9 +102,72 @@ test("administrator can upload, edit, take down and delete an MSI", async ({ app
   await expect(manager.getByText("已下架")).toBeVisible();
   await manager.getByRole("button", { name: "删除", exact: true }).click();
   const confirmation = app.locator(".modal").filter({ hasText: "删除更新包" });
-  await expect(confirmation.getByText(/确定删除 v3.0.4/)).toBeVisible();
+  await expect(confirmation.getByText(/确定删除 v3.0.5/)).toBeVisible();
   await confirmation.getByRole("button", { name: "确认删除" }).click();
   await expect(manager.getByText("暂无更新包")).toBeVisible();
+});
+
+test("light theme keeps updater settings, release manager and dialogs readable", async ({ app }) => {
+  await app.getByRole("button", { name: "切换主题" }).click();
+  await expect(app.locator("html")).toHaveClass(/light-theme/);
+  await app.evaluate(candidate => {
+    const mock = (window as unknown as { __TAURI_MOCK__: UpdaterMock }).__TAURI_MOCK__;
+    mock.state.latestRelease = candidate;
+    mock.setUpdaterStatus({ phase: "ready", release: candidate, secureTransport: false });
+    Object.assign(mock.state.cloud, { loggedIn: true, role: "admin", username: "admin", userId: "u-admin" });
+    mock.emit("cloud-status", mock.state.cloud);
+  }, release);
+
+  const contrastOf = (selector: string) =>
+    app.locator(selector).first().evaluate(el => {
+      const parse = (s: string) => {
+        const m = s.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/);
+        return m ? { r: +m[1], g: +m[2], b: +m[3], a: m[4] === undefined ? 1 : +m[4] } : { r: 0, g: 0, b: 0, a: 1 };
+      };
+      const blend = (fg: ReturnType<typeof parse>, bg: ReturnType<typeof parse>) => ({
+        r: Math.round(fg.r * fg.a + bg.r * (1 - fg.a)),
+        g: Math.round(fg.g * fg.a + bg.g * (1 - fg.a)),
+        b: Math.round(fg.b * fg.a + bg.b * (1 - fg.a)),
+        a: 1
+      });
+      const lum = (c: ReturnType<typeof parse>) => {
+        const [r, g, b] = [c.r, c.g, c.b].map(v => {
+          const s = v / 255;
+          return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+        });
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      };
+      const layers: ReturnType<typeof parse>[] = [];
+      for (let cur: Element | null = el; cur; cur = cur.parentElement) {
+        const bg = parse(getComputedStyle(cur).backgroundColor);
+        if (bg.a > 0) layers.push(bg);
+      }
+      let bg = { r: 255, g: 255, b: 255, a: 1 };
+      for (let i = layers.length - 1; i >= 0; i -= 1) bg = blend(layers[i], bg);
+      const fg = blend(parse(getComputedStyle(el).color), bg);
+      const l1 = lum(fg);
+      const l2 = lum(bg);
+      return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+    });
+
+  await app.getByRole("button", { name: "设置", exact: true }).click();
+  await expect(checkSection(app).getByText("改进便签保存")).toBeVisible();
+  expect(await contrastOf("#software-update-settings dd")).toBeGreaterThanOrEqual(4.5);
+  expect(await contrastOf("#software-update-settings .software-release strong")).toBeGreaterThanOrEqual(4.5);
+  expect(await contrastOf("#software-update-settings .software-release-notes")).toBeGreaterThanOrEqual(4.5);
+  expect(await contrastOf("#software-update-settings .field-hint")).toBeGreaterThanOrEqual(4.5);
+
+  await app.getByRole("button", { name: "更新包管理" }).click();
+  const manager = app.locator(".modal").filter({ hasText: "更新包管理" });
+  await manager.getByRole("button", { name: "选择 MSI 安装包" }).click();
+  await manager.getByLabel("更新说明", { exact: true }).fill("浅色模式对比度验证");
+  await manager.getByRole("button", { name: "上传更新包" }).click();
+  await expect(manager.getByText("浅色模式对比度验证")).toBeVisible();
+  expect(await contrastOf(".release-form label")).toBeGreaterThanOrEqual(4.5);
+  expect(await contrastOf(".release-form .release-check")).toBeGreaterThanOrEqual(4.5);
+  expect(await contrastOf(".release-entry strong")).toBeGreaterThanOrEqual(4.5);
+  expect(await contrastOf(".release-entry code")).toBeGreaterThanOrEqual(4.5);
+  expect(await contrastOf(".admin-release-notes")).toBeGreaterThanOrEqual(4.5);
 });
 
 test("open sticky flushes pending edits before acknowledging installer exit", async ({ page }) => {

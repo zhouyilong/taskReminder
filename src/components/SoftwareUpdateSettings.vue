@@ -20,7 +20,7 @@
       <p class="software-release-notes">{{ status.release.notes || "暂无更新说明" }}</p>
     </div>
     <p v-if="status && !status.platformSupported" class="field-hint">当前平台可查看版本信息。一键安装支持 Windows x64。</p>
-    <p v-if="insecureServer" class="field-hint">当前更新服务使用 HTTP 明文传输，安装包可能在传输中被篡改，建议配置 HTTPS。</p>
+    <p v-if="insecureServer" class="cloud-banner is-warning software-update-warning">当前更新服务使用 HTTP 明文传输，安装包可能在传输中被篡改，建议配置 HTTPS。</p>
     <p v-if="actionError || status?.error" class="software-release-error" role="alert">{{ actionError || status?.error }}</p>
     <template v-if="phase === 'downloading'">
       <progress class="software-update-progress" aria-label="更新包下载进度" :value="downloadProgress.percent" max="100" />
@@ -71,26 +71,54 @@ const statusText = computed(() => ({
 .software-update-details {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
-  gap: 5px 16px;
+  gap: 6px 16px;
   margin: 4px 0;
+  color: var(--text-base);
   overflow-wrap: anywhere;
 }
-.software-update-details dt { color: var(--text-muted); }
-.software-update-details dd { margin: 0; }
+.software-update-details dt {
+  color: var(--text-muted);
+  font-weight: 500;
+}
+.software-update-details dd {
+  margin: 0;
+  color: var(--text-base);
+  font-weight: 500;
+}
 .software-release {
-  padding: 10px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
+  padding: 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
   background: var(--bg-surface);
+  color: var(--text-base);
+}
+.software-release strong {
+  color: var(--text-title);
+  font-size: 14px;
 }
 .software-release-notes {
   max-height: 165px;
-  margin: 5px 0 0;
+  margin: 6px 0 0;
   overflow: auto;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
+  line-height: 1.55;
+  color: var(--text-base);
 }
-.software-update-progress { width: 100%; accent-color: var(--primary); }
-.software-release-error { color: var(--danger-text); margin: 0; }
-.software-update-actions { gap: 8px; flex-wrap: wrap; }
+.software-update-warning {
+  margin: 0;
+}
+.software-update-progress {
+  width: 100%;
+  height: 8px;
+  accent-color: var(--primary);
+}
+.software-release-error {
+  color: var(--danger-text);
+  margin: 0;
+}
+.software-update-actions {
+  gap: 8px;
+  flex-wrap: wrap;
+}
 </style>
