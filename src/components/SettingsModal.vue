@@ -67,6 +67,9 @@
             >
               账号管理
             </button>
+            <button v-if="isAdmin" type="button" class="button secondary compact-btn" @click="adminReleasesOpen = true">
+              更新包管理
+            </button>
             <button type="button" class="button danger compact-btn" @click="handleLogout">
               退出登录
             </button>
@@ -358,101 +361,19 @@
         </select>
       </div>
     </div>
-    <div class="modal-section">
-      <div class="form-row compact" style="gap: 8px;">
-        <label>
-          <input type="checkbox" v-model="updatePreferencesDraft.autoCheckEnabled" /> 启动时自动检查更新
-        </label>
-        <button
-          class="button secondary"
-          type="button"
-          :disabled="updateChecking || updateInstalling"
-          @click="handleCheckForUpdates(true)"
-        >
-          {{ updateChecking ? "检查中..." : "检查更新" }}
-        </button>
-      </div>
-      <div class="form-row compact">
-        <label>更新代理（仅更新）</label>
-        <input
-          class="input"
-          v-model="updatePreferencesDraft.proxyUrl"
-          placeholder="http://127.0.0.1:7890，仅用于检查和下载更新"
-          style="flex: 1"
-        />
-      </div>
-      <div class="form-row compact sync-status-panel update-panel">
-        <div class="sync-status-row">
-          <span class="sync-status-label">当前版本:</span>
-          <span class="sync-status-value">{{ currentVersionLabel }}</span>
-        </div>
-        <div class="sync-status-row">
-          <span class="sync-status-label">最近检查:</span>
-          <span class="sync-status-value">{{ formatDateTime(updatePreferences.lastCheckAt) }}</span>
-        </div>
-        <div class="sync-status-row">
-          <span class="sync-status-label">更新状态:</span>
-          <span class="sync-status-value" :class="{ 'is-error': !!updateCheckError }">{{ updateStatusText }}</span>
-        </div>
-      </div>
-      <div v-if="availableUpdate" class="update-card">
-        <div class="update-card-header">
-          <span class="update-version">发现新版本 {{ formatVersionLabel(availableUpdate.version) }}</span>
-          <span v-if="isUpdateIgnored" class="tag">已忽略</span>
-        </div>
-        <div class="update-meta">
-          <span>当前版本 {{ formatVersionLabel(availableUpdate.currentVersion) }}</span>
-          <span>发布时间 {{ formatDateTime(availableUpdate.date) }}</span>
-        </div>
-        <div class="update-notes">{{ updateNotesText }}</div>
-        <div class="update-actions">
-          <button
-            class="button"
-            type="button"
-            :disabled="updateChecking || updateInstalling"
-            @click="handleInstallUpdate"
-          >
-            {{ updatePrimaryActionLabel }}
-          </button>
-          <button
-            v-if="!isUpdateIgnored"
-            class="button secondary"
-            type="button"
-            :disabled="updateInstalling"
-            @click="ignoreAvailableUpdate"
-          >
-            忽略此版本
-          </button>
-          <button
-            v-else
-            class="button secondary"
-            type="button"
-            :disabled="updateInstalling"
-            @click="restoreIgnoredUpdate"
-          >
-            恢复提醒
-          </button>
-        </div>
-        <div v-if="updateInstalling" class="update-progress">
-          <div class="update-progress-track">
-            <span class="update-progress-fill" :style="{ width: `${updateProgressPercent ?? 8}%` }"></span>
-          </div>
-          <span class="update-progress-text">{{ updateProgressText }}</span>
-        </div>
-      </div>
-    </div>
+    <SoftwareUpdateSettings :app-version="appVersion" />
   </Modal>
 </template>
 
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import Modal from "./Modal.vue";
+import SoftwareUpdateSettings from "./SoftwareUpdateSettings.vue";
 import { api } from "../api";
 import { errorMessage, formatDateTime } from "../format";
 import { formatYearRange } from "../recurring";
 import { formatQuietHoursHint } from "../quietHours";
 import { acceleratorFromEvent, formatAccelerator } from "../shortcut";
-import { formatVersionLabel, normalizeUpdateProxyUrl } from "../update";
 import { useAppData } from "../composables/useAppData";
 import { useCloud } from "../composables/useCloud";
 import { useSettings } from "../composables/useSettings";
@@ -477,7 +398,7 @@ import {
   normalizeAttentionColor
 } from "../attentionEffect";
 
-const props = defineProps<{ appVersion: string }>();
+defineProps<{ appVersion: string }>();
 
 const {
   settingsOpen,
@@ -596,25 +517,7 @@ const handleRestoreDefaultServer = async () => {
   await handleSaveServerUrl();
 };
 const { uiScale, windowOpacity } = useUiPrefs();
-const {
-  updatePreferences,
-  updatePreferencesDraft,
-  availableUpdate,
-  updateChecking,
-  updateInstalling,
-  updateCheckError,
-  isUpdateIgnored,
-  updateNotesText,
-  updateProgressPercent,
-  updateStatusText,
-  updatePrimaryActionLabel,
-  updateProgressText,
-  persistUpdatePreferencesState,
-  handleCheckForUpdates,
-  ignoreAvailableUpdate,
-  restoreIgnoredUpdate,
-  handleInstallUpdate
-} = useUpdater();
+const { adminReleasesOpen } = useUpdater();
 
 type ShortcutField = "quickAdd" | "stickyToggle";
 const shortcutRecording = ref<ShortcutField | null>(null);
@@ -702,7 +605,6 @@ watch(
 const quietHoursHint = computed(() =>
   formatQuietHoursHint(settingsDraft.quietHoursStart, settingsDraft.quietHoursEnd)
 );
-const currentVersionLabel = computed(() => (props.appVersion ? formatVersionLabel(props.appVersion) : "-"));
 
 const handleShortcutKeydown = (event: KeyboardEvent, field: ShortcutField) => {
   const target = event.target as HTMLInputElement | null;
@@ -729,9 +631,6 @@ const saveSettings = async () => {
     alert(`设置已保存，但${quickAddShortcutError.value}`);
   }
   await api.setAutoStart(settingsDraft.autoStartEnabled);
-  updatePreferences.autoCheckEnabled = updatePreferencesDraft.autoCheckEnabled;
-  updatePreferences.proxyUrl = normalizeUpdateProxyUrl(updatePreferencesDraft.proxyUrl);
-  persistUpdatePreferencesState();
   settingsOpen.value = false;
   await refreshCloudStatus();
 };

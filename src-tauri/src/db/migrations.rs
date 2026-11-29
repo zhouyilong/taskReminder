@@ -222,6 +222,11 @@ pub(super) fn migration_scripts() -> Vec<MigrationScript> {
             description: "cloud mode and remove webdav".to_string(),
             sql: include_str!("../../migrations/V3.0.0__cloud_mode_and_remove_webdav.sql"),
         },
+        MigrationScript {
+            version: "3.0.2".to_string(),
+            description: "self update settings".to_string(),
+            sql: include_str!("../../migrations/V3.0.2__self_update_settings.sql"),
+        },
     ]
 }
 

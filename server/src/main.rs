@@ -13,11 +13,7 @@ use task_reminder_server::routes::build_router;
 use task_reminder_server::state::AppState;
 
 #[derive(Parser, Debug)]
-#[command(
-    name = "task-reminder-server",
-    version,
-    about = "任务提醒云端服务"
-)]
+#[command(name = "task-reminder-server", version, about = "任务提醒云端服务")]
 struct Cli {
     #[command(subcommand)]
     command: Option<Command>,

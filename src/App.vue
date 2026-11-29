@@ -11,6 +11,7 @@
       <AppSidebar v-model="activeTab" />
 
       <section class="content">
+        <UpdateReadyBanner />
         <Transition name="fade" mode="out-in">
           <component :is="activeView" :key="activeTab" @navigate="activeTab = $event" />
         </Transition>
@@ -23,10 +24,12 @@
     <SearchPalette @navigate="activeTab = $event" />
     <ModeSwitchModal />
     <AdminUsersModal />
+    <AdminReleasesModal />
     <AccountProfileModal />
     <CloudAuthOverlay />
     <!-- 放在最后：确认框需要叠在设置类弹窗之上。 -->
     <SharedDialogs />
+    <UpdateDialogs />
   </div>
 </template>
 
@@ -43,6 +46,10 @@ import SearchPalette from "./components/SearchPalette.vue";
 import CloudAuthOverlay from "./components/CloudAuthOverlay.vue";
 import ModeSwitchModal from "./components/ModeSwitchModal.vue";
 import AdminUsersModal from "./components/AdminUsersModal.vue";
+import AdminReleasesModal from "./components/AdminReleasesModal.vue";
+import UpdateDialogs from "./components/UpdateDialogs.vue";
+import UpdateReadyBanner from "./components/UpdateReadyBanner.vue";
+import type { UpdaterSnapshot } from "./types";
 import AccountProfileModal from "./components/AccountProfileModal.vue";
 import TodayView from "./views/TodayView.vue";
 import CalendarView from "./views/CalendarView.vue";
@@ -95,7 +102,7 @@ const { isLightTheme, uiScale, windowOpacity, emitCurrentUiState } = useUiPrefs(
 const { loadSettings, applyQuickAddShortcut, openSettings } = useSettings();
 const { cloudStatus, refreshCloudStatus } = useCloud();
 const { openSearch } = useSearchPalette();
-const { handleCheckForUpdates, maybeAutoCheckForUpdates, releaseAvailableUpdateHandle, syncUpdatePreferencesDraft } = useUpdater();
+const { initializeUpdater, applyStatus, checkForUpdates, openUpdateDialog, showBanner } = useUpdater();
 
 const handleCreateStickyNote = async () => {
   if (creatingQuickStickyNote.value) {
@@ -174,7 +181,6 @@ const handleShortcut = (event: KeyboardEvent) => {
 window.addEventListener("keydown", handleShortcut);
 
 onMounted(async () => {
-  syncUpdatePreferencesDraft();
   try {
     const { getVersion } = await import("@tauri-apps/api/app");
     appVersion.value = await getVersion();
@@ -200,11 +206,8 @@ onMounted(async () => {
     console.error("[main] 读取节假日数据范围失败", error);
   }
   await applyQuickAddShortcut();
-  try {
-    await maybeAutoCheckForUpdates();
-  } catch (error) {
-    console.error("[main] 自动检查更新失败", error);
-  }
+  await listenSafely<UpdaterSnapshot>("updater-status", applyStatus);
+  await initializeUpdater();
   await listenSafely<CloudStatus>("cloud-status", payload => {
     cloudStatus.value = payload;
   });
@@ -217,13 +220,17 @@ onMounted(async () => {
   await listenSafely("tray-create-sticky-note", () => handleCreateStickyNote());
   await listenSafely("tray-check-update", async () => {
     await openSettings();
-    await handleCheckForUpdates(true);
+    document.getElementById("software-update-settings")?.focus();
+    await checkForUpdates();
+  });
+  await listenSafely("tray-ready-update", () => {
+    showBanner();
+    openUpdateDialog("install");
   });
 });
 
 onBeforeUnmount(() => {
   window.removeEventListener("keydown", handleShortcut);
   unlisteners.forEach(unlisten => unlisten());
-  void releaseAvailableUpdateHandle();
 });
 </script>

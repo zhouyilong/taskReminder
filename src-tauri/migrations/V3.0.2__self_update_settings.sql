@@ -1,0 +1,1 @@
+ALTER TABLE settings ADD COLUMN auto_update_enabled INTEGER NOT NULL DEFAULT 1;

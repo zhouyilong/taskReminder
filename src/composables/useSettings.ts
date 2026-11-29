@@ -4,7 +4,6 @@ import { api } from "../api";
 import { errorMessage } from "../format";
 import type { AppSettings } from "../types";
 import { useUiPrefs } from "./useUiPrefs";
-import { useUpdater } from "./useUpdater";
 
 const settingsDraft = reactive<AppSettings>({
   autoStartEnabled: false,
@@ -29,6 +28,7 @@ const settingsDraft = reactive<AppSettings>({
   stickyToggleShortcut: "",
   stickySnapEnabled: true,
   holidayAutoUpdate: true,
+  autoUpdateEnabled: true,
   completedRetentionDays: 30,
   autoBackupKeep: 7,
   attentionEffect: "banner",
@@ -71,7 +71,6 @@ const applyQuickAddShortcut = async () => {
 
 const openSettings = async () => {
   await loadSettings();
-  useUpdater().syncUpdatePreferencesDraft();
   settingsOpen.value = true;
 };
 

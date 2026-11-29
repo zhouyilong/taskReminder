@@ -153,6 +153,7 @@ fn build_menu(
     next: Option<&NextReminder>,
     now: NaiveDateTime,
     pending: usize,
+    update_version: Option<&str>,
 ) -> tauri::Result<Menu<Wry>> {
     let mut builder = MenuBuilder::new(app);
     if pending > 0 {
@@ -180,7 +181,13 @@ fn build_menu(
         .text("new_note", "新建便签")
         .text("sticky_show", "显示全部便签")
         .text("sticky_hide", "隐藏全部便签")
-        .text("check_update", "检查更新")
+        .text(
+            "check_update",
+            update_version.map_or_else(
+                || "检查更新".to_string(),
+                |version| format!("立即更新至 v{version}"),
+            ),
+        )
         .text("sync_now", "立即同步")
         .separator()
         .text("quit", "退出")
@@ -272,15 +279,20 @@ fn refresh(app: &AppHandle) {
         .map(|settings| quiet_hours::is_quiet_now(&settings))
         .unwrap_or(false);
     let pending = state.scheduler.queue().snapshot().len();
-    let tooltip = tooltip_text(&app_title(), next.as_ref(), now, quiet, pending);
+    let update_version = state.updater.ready_version();
+    let mut tooltip = tooltip_text(&app_title(), next.as_ref(), now, quiet, pending);
+    if let Some(version) = &update_version {
+        tooltip.push_str(&format!("\n新版本 v{version} 已就绪"));
+    }
     let menu_key = format!(
-        "{}|{}|{}",
+        "{}|{}|{}|{}",
         pending,
         next_line(next.as_ref(), now),
         next.as_ref()
             .filter(|item| item.is_task)
             .map(|item| item.id.as_str())
-            .unwrap_or("")
+            .unwrap_or(""),
+        update_version.as_deref().unwrap_or("")
     );
 
     let mut cache = tray_cache().lock().unwrap_or_else(|e| e.into_inner());
@@ -288,7 +300,7 @@ fn refresh(app: &AppHandle) {
         cache.tooltip = tooltip;
     }
     if cache.menu_key != menu_key {
-        match build_menu(app, next.as_ref(), now, pending)
+        match build_menu(app, next.as_ref(), now, pending, update_version.as_deref())
             .and_then(|menu| tray.set_menu(Some(menu)))
         {
             Ok(()) => cache.menu_key = menu_key,
@@ -368,7 +380,7 @@ fn snooze_next(app: &AppHandle, task_id: &str) {
 }
 
 pub fn setup_tray(app: &AppHandle) -> Result<(), tauri::Error> {
-    let menu = build_menu(app, None, time::now(), 0)?;
+    let menu = build_menu(app, None, time::now(), 0, None)?;
 
     let mut tray_builder = TrayIconBuilder::with_id(TRAY_ID)
         .menu(&menu)
@@ -405,7 +417,16 @@ pub fn setup_tray(app: &AppHandle) -> Result<(), tauri::Error> {
             }
             "check_update" => {
                 show_main(app);
-                let _ = app.emit("tray-check-update", ());
+                let ready = app
+                    .try_state::<AppState>()
+                    .and_then(|state| state.updater.ready_version())
+                    .is_some();
+                let event = if ready {
+                    "tray-ready-update"
+                } else {
+                    "tray-check-update"
+                };
+                let _ = app.emit(event, ());
             }
             "sync_now" => {
                 if let Some(state) = app.try_state::<AppState>() {

@@ -49,7 +49,9 @@ pub async fn cloud_set_server_url(
     state: State<'_, AppState>,
     server_url: String,
 ) -> ApiResult<CloudStatus> {
-    into_api(state.sync.set_server_url(&server_url).await)
+    let result = into_api(state.sync.set_server_url(&server_url).await);
+    state.updater.server_changed();
+    result
 }
 
 #[tauri::command]
@@ -57,12 +59,14 @@ pub async fn cloud_login(
     state: State<'_, AppState>,
     payload: CloudLoginPayload,
 ) -> ApiResult<CloudStatus> {
-    into_api(
+    let result = into_api(
         state
             .sync
             .login(payload.server_url, &payload.username, &payload.password)
             .await,
-    )
+    );
+    state.updater.server_changed();
+    result
 }
 
 #[tauri::command]

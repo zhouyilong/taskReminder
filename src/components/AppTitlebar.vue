@@ -20,13 +20,12 @@
         <span class="sync-dot" aria-hidden="true"></span>{{ modeBadge.label }}
       </button>
       <button
-        v-if="updateTagLabel"
-        class="tag tag-button update-tag"
+        v-if="capsuleVisible && status?.release"
+        class="tag tag-button release-capsule"
         type="button"
-        :title="updateTagLabel"
-        @click="openSettings"
+        @click="showBanner"
       >
-        {{ updateTagLabel }}
+        更新就绪 v{{ status.release.version }}
       </button>
     </div>
     <div class="titlebar-actions">
@@ -132,7 +131,7 @@ const emit = defineEmits<{ (e: "create-sticky-note"): void }>();
 const { openSettings } = useSettings();
 const { cloudStatus, isCloudMode, cloudSyncing, modeBadge, startSwitchToLocal, syncCloudNow } = useCloud();
 const { isLightTheme, toggleTheme } = useUiPrefs();
-const { updateTagLabel } = useUpdater();
+const { status, capsuleVisible, showBanner } = useUpdater();
 const { openSearch } = useSearchPalette();
 
 const isWindowMaximized = ref(false);

@@ -120,6 +120,13 @@
 
   const seed = window.__TAURI_MOCK_SEED__ ?? defaultSeed();
   const state = {
+    updater: {
+      revision: 0, phase: "idle", release: null, currentVersion: "3.0.2",
+      serverUrl: "https://updates.example.test", secureTransport: true, platformSupported: true,
+      lastCheckAt: null, downloadedBytes: 0, error: null, ...(seed.updater ?? {})
+    },
+    latestRelease: seed.latestRelease ?? null,
+    releases: seed.releases ?? [],
     tasks: seed.tasks ?? [],
     recurringTasks: seed.recurringTasks ?? [],
     reminderRecords: seed.reminderRecords ?? [],
@@ -147,6 +154,7 @@
       stickyToggleShortcut: "",
       stickySnapEnabled: true,
       holidayAutoUpdate: true,
+      autoUpdateEnabled: true,
       completedRetentionDays: 30,
       autoBackupKeep: 7,
       attentionEffect: "banner",
@@ -275,6 +283,11 @@
     for (const handlerId of listeners.get(event) ?? []) {
       callbacks.get(handlerId)?.({ event, id: handlerId, payload });
     }
+  };
+  const setUpdaterStatus = patch => {
+    state.updater = { ...state.updater, ...patch, revision: state.updater.revision + 1 };
+    emit("updater-status", state.updater);
+    return state.updater;
   };
   const dataChanged = () => setTimeout(() => emit("data-updated", null), 0);
 
@@ -692,7 +705,39 @@
     },
     "plugin:event|emit": ({ event, payload }) => emit(event, payload),
     "plugin:event|emit_to": ({ event, payload }) => emit(event, payload),
-    "plugin:updater|check": () => null,
+    get_updater_status: () => state.updater,
+    check_for_updates: () => setUpdaterStatus({
+      phase: state.latestRelease ? (state.settings.autoUpdateEnabled ? "downloading" : "available") : "idle",
+      release: state.latestRelease, lastCheckAt: now(), downloadedBytes: 0, error: null
+    }),
+    download_update: () => setUpdaterStatus({ phase: "downloading", downloadedBytes: 0, error: null }),
+    cancel_update_download: () => setUpdaterStatus({ phase: "available", downloadedBytes: 0 }),
+    install_ready_update: () => setUpdaterStatus({ phase: "installing" }),
+    acknowledge_updater_quit: () => null,
+    admin_list_releases: () => state.releases,
+    admin_pick_release_file: () => ({
+      path: "/mock/任务提醒_3.0.3_x64_zh-CN.msi",
+      fileName: "任务提醒_3.0.3_x64_zh-CN.msi", fileSize: 2048, guessedVersion: "3.0.3"
+    }),
+    admin_upload_release: ({ upload }) => {
+      const release = {
+        id: newId("release"), version: upload.version, platform: upload.platform, notes: upload.notes,
+        isPublished: upload.isPublished, isLatestPublished: upload.isPublished, publishedAt: now(),
+        downloadCount: 0, fileSize: 2048, sha256: "ab".repeat(32)
+      };
+      state.releases.unshift(release);
+      emit("admin-release-upload-progress", { uploadedBytes: 2048, totalBytes: 2048 });
+      return release;
+    },
+    admin_update_release: ({ id, update }) => {
+      const release = state.releases.find(entry => entry.id === id);
+      Object.assign(release, update);
+      if (update.isPublished !== undefined) release.isLatestPublished = update.isPublished;
+      return release;
+    },
+    admin_delete_release: ({ id }) => {
+      state.releases = state.releases.filter(entry => entry.id !== id);
+    },
     "plugin:window|get_all_windows": () => ["main"],
     "plugin:webview|get_all_webviews": () => [{ windowLabel: "main", label: "main" }]
   };
@@ -720,7 +765,7 @@
     "save_settings"
   ]);
 
-  window.__TAURI_MOCK__ = { state, calls, emit };
+  window.__TAURI_MOCK__ = { state, calls, emit, setUpdaterStatus };
   window.__TAURI_INTERNALS__ = {
     metadata: {
       currentWindow: { label: "main" },

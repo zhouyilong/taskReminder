@@ -852,6 +852,16 @@ impl CloudSyncService {
         }
     }
 
+    pub async fn push_before_exit(&self) -> Result<(), AppError> {
+        if self.db.is_cloud_active() {
+            let _guard = self.sync_lock.lock().await;
+            if self.db.is_cloud_active() {
+                self.push_pending_locked().await?;
+            }
+        }
+        Ok(())
+    }
+
     async fn push_pending_locked(&self) -> Result<bool, AppError> {
         let pending = self.db.list_pending_mutations()?;
         if pending.is_empty() {
@@ -936,7 +946,7 @@ impl CloudSyncService {
         Ok(())
     }
 
-    async fn ensure_access_token(&self) -> Result<String, AppError> {
+    pub(crate) async fn ensure_access_token(&self) -> Result<String, AppError> {
         if let Some(token) = self
             .access_token
             .lock()
@@ -948,7 +958,7 @@ impl CloudSyncService {
         self.refresh_token_now().await
     }
 
-    async fn refresh_token_now(&self) -> Result<String, AppError> {
+    pub(crate) async fn refresh_token_now(&self) -> Result<String, AppError> {
         let refresh_token = self.db.load_refresh_token()?;
         if refresh_token.trim().is_empty() {
             return Err(AppError::Auth(
@@ -981,7 +991,7 @@ impl CloudSyncService {
         Ok(auth.access_token)
     }
 
-    async fn authed_json<B: Serialize, R: DeserializeOwned>(
+    pub(crate) async fn authed_json<B: Serialize, R: DeserializeOwned>(
         &self,
         method: Method,
         path: &str,
@@ -1020,7 +1030,7 @@ impl CloudSyncService {
         parse_response(resp).await
     }
 
-    async fn authed_empty(&self, method: Method, path: &str) -> Result<(), AppError> {
+    pub(crate) async fn authed_empty(&self, method: Method, path: &str) -> Result<(), AppError> {
         let base = self.server_base_url()?;
         let url = format!("{}{}", base, path);
         let token = self.ensure_access_token().await?;
@@ -1062,7 +1072,9 @@ impl CloudSyncService {
     }
 }
 
-async fn parse_response<T: DeserializeOwned>(resp: reqwest::Response) -> Result<T, AppError> {
+pub(crate) async fn parse_response<T: DeserializeOwned>(
+    resp: reqwest::Response,
+) -> Result<T, AppError> {
     if resp.status().is_success() {
         resp.json::<T>()
             .await

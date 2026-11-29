@@ -1,6 +1,6 @@
 <template>
   <div class="sticky-note-item-root" :style="rootStyle">
-    <article v-if="note" class="paper-note paper-note-window">
+    <article v-if="note" class="paper-note paper-note-window" :inert="preparingUpdate">
       <!-- Invisible resize borders -->
       <div class="resize-edge resize-top" @mousedown.stop.prevent="startResize('North')"></div>
       <div class="resize-edge resize-right" @mousedown.stop.prevent="startResize('East')"></div>
@@ -321,6 +321,9 @@ const MIN_WINDOW_OPACITY = 0.3;
 const MAX_WINDOW_OPACITY = 1.0;
 const DEFAULT_WINDOW_OPACITY = 1.0;
 let storageHandler: ((event: StorageEvent) => void) | null = null;
+const preparingUpdate = ref(false);
+let unlistenPrepareQuit: UnlistenFn | null = null;
+let unlistenUpdaterStatus: UnlistenFn | null = null;
 let unlistenRefresh: UnlistenFn | null = null;
 let unlistenSettingsUpdated: UnlistenFn | null = null;
 let unlistenSettingsUpdatedGeneric: UnlistenFn | null = null;
@@ -697,7 +700,7 @@ const clearAutoSaveTrackers = () => {
 };
 
 /** 保存还没保存的标题与正文；返回是否已全部保存（没有改动也算成功）。 */
-const flushPendingSave = async (force = false): Promise<boolean> => {
+const saveStickyChanges = async (force: boolean): Promise<boolean> => {
   if (!note.value) {
     return true;
   }
@@ -748,6 +751,13 @@ const flushPendingSave = async (force = false): Promise<boolean> => {
     saveHint.value = "保存失败";
     return false;
   }
+};
+
+let saveInFlight = Promise.resolve(true);
+const flushPendingSave = (force = false) => {
+  const save = () => saveStickyChanges(force);
+  saveInFlight = saveInFlight.then(save, save);
+  return saveInFlight;
 };
 
 /**
@@ -1044,6 +1054,24 @@ const loadCurrentNoteWithRetry = async () => {
 };
 
 onMounted(async () => {
+  try {
+    unlistenPrepareQuit = await listen<string>("updater-prepare-quit", async ({ payload }) => {
+      let saved = false;
+      try {
+        await settleEditorInput();
+        preparingUpdate.value = true;
+        clearAutoSaveTrackers();
+        saved = await flushPendingSave(true);
+      } finally {
+        await api.acknowledgeUpdaterQuit(payload, saved);
+      }
+    }, { target: { kind: "WebviewWindow", label: windowRef.label } });
+    unlistenUpdaterStatus = await listen<{ phase: string }>("updater-status", ({ payload }) => {
+      if (payload.phase !== "installing") preparingUpdate.value = false;
+    });
+  } catch (error) {
+    console.warn("[sticky-note-item] 监听更新退出失败", error);
+  }
   window.addEventListener("mousedown", closeColorMenu);
   window.addEventListener("blur", savePendingNow);
   window.addEventListener("pagehide", savePendingNow);
@@ -1207,6 +1235,8 @@ onMounted(async () => {
 });
 
 onBeforeUnmount(() => {
+  unlistenPrepareQuit?.();
+  unlistenUpdaterStatus?.();
   unlistenColorUpdated?.();
   unlistenFocus?.();
   window.clearTimeout(copyStateTimer);

@@ -56,7 +56,7 @@
 - `docs/ROADMAP.md`：路线图与版本变更记录；`docs/task/`：版本需求与技术策划文档；`docs/release-notes/`：各版本发布说明。
 - `.github/workflows/ci.yml`：四个任务——`holidays`（校验节假日数据只追加）、`server & core`（MySQL 8.0 + workspace `fmt`/`clippy`/`test`）、`check`（Ubuntu + Windows：`pnpm build`、`pnpm test`、`src-tauri` 的 `fmt`/`clippy`/`test`）、`e2e`（Playwright Chromium）。
 - `.github/workflows/server-docker.yml`：推送 `v*` tag 或手动触发构建并推送多架构服务端 Docker 镜像。
-- `scripts/`：`tauri.mjs`（Tauri CLI / VS Dev Shell 包装）、`check-holidays.mjs`（+ `holidays-check.mjs` / `*.spec.mjs`）、`check-release-version.mjs`；其余旧 GitHub Release 脚本（`build-updater.ps1`、`write-updater-manifest.mjs`、`release-assets.mjs`）待 v3.0.2 客户端自更新切换完成后一并移除。
+- `scripts/`：`tauri.mjs`（Tauri CLI / VS Dev Shell 包装）、`check-holidays.mjs`（+ `holidays-check.mjs` / `*.spec.mjs`）、`check-release-version.mjs`、`upload-release.mjs`（云端 MSI 发布）。
 
 ---
 
@@ -103,10 +103,18 @@
    - `src-tauri/migrations/` 与 `server/migrations/`：历史迁移版本号只追加、不修改。
 4. **发布说明与路线图**：在 `docs/release-notes/v<版本>.md` 编写发布说明，并在 `docs/ROADMAP.md` 补充变更记录。
 
-### 云端更新包上传与管理接口（已上线 `server/`，不再使用 GitHub Release）
-更新包全部托管在自建云端服务（数据库表 `app_releases` + 持久化目录 `UPDATES_STORAGE_DIR`），不再通过 GitHub Release 分发更新。
+### 打包并上传到自建云端
 
-- **服务地址**：默认官方服务地址定义在 `src-tauri/src/cloud/mod.rs` 的 `DEFAULT_SERVER_URL`（可通过环境变量 `SERVER_URL` 指定目标环境）。
+1. 按上节同步版本号并运行版本校验。
+2. 编写 `docs/release-notes/v<版本>.md`。
+3. 在 Windows 执行 `pnpm tauri build --bundles msi`。
+4. 设置 `TASKREMINDER_SERVER_URL` 和 `TASKREMINDER_RELEASE_TOKEN`，再执行 `pnpm release:upload`。也可以用 `TASKREMINDER_ADMIN_USERNAME` 和 `TASKREMINDER_ADMIN_PASSWORD` 登录。脚本默认按版本查找 MSI 与发布说明，可用 `--version`、`--file`、`--notes` 覆盖。用 `--draft` 上传未发布版本，明确传入 `--overwrite` 才覆盖同版本。
+
+### 云端更新包上传与管理接口
+
+自建服务通过 `app_releases` 表和 `UPDATES_STORAGE_DIR` 持久卷托管全部更新包。更新、发布脚本与桌面管理复用该服务。
+
+- **服务地址**：客户端复用设置中的云端地址，默认值由 `DEFAULT_SERVER_URL` 定义。下载与安装、管理与上传使用 HTTPS，本机回环地址可用 HTTP 联调。
 - **鉴权方式（管理接口二选一）**：
   1. 静态发布令牌：`X-Release-Token: <RELEASE_UPLOAD_TOKEN>`（服务端配置 `RELEASE_UPLOAD_TOKEN` 环境变量后生效，推荐用于本地脚本或 AI 自动上传）。
   2. 管理员 JWT：`Authorization: Bearer <access_token>`（通过 `POST /api/v1/auth/login` 使用 `admin` 账号登录获取）。
@@ -134,7 +142,7 @@
     -F "notes=<docs/release-notes/v3.0.2.md" \
     -F "is_published=true"
 
-  # 方式 2：使用管理员账号 JWT（先登录取 accessToken，再携带 Authorization: Bearer 上传）
+  # 方式 2：用 POST "$SERVER_URL/api/v1/auth/login" 登录，上传时改用 Authorization: Bearer $ADMIN_ACCESS_TOKEN
   ```
 - **服务端 Docker 部署**：在部署目录执行 `docker compose -f deploy/docker-compose.yml up -d --build server`；服务启动时自动执行 `server/migrations/` 中的增量 SQL 迁移，无需手动跑 SQL（升级前建议先用 `mysqldump --no-tablespaces` 备份）。
 
@@ -151,6 +159,8 @@
 ---
 
 ## 核心约束与踩坑记录
+
+- **客户端自更新**：`src-tauri/src/updater/` 持有状态、下载与缓存。设置 `auto_update_enabled` 仅影响自动检查与下载。安装前必须确认就绪版本、二次校验、等便签保存回执，并在旧进程退出后启动 MSI。开发模式默认关闭后台自动检查，联调用 `TASKREMINDER_UPDATER_DEV_AUTO=1`。
 
 ### 1. 双模式存储、云端同步与数据一致性
 - **双库隔离（v3.0.0）**：本机设备级设置（`settings` 表）始终存放在主库 `taskreminder.db`，不受模式与账号切换影响；业务库在本地模式指向 `taskreminder.db`，在云端模式热切换至 `accounts/<user_id>.db`。模式切换合并完成后，原 `taskreminder.db` 保留不动，并记录 `last_merged_account_id` 防止跨账号串号。

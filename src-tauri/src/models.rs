@@ -53,6 +53,8 @@ pub struct AppSettings {
     /// 每天从项目仓库检查节假日数据更新。
     #[serde(default = "default_true")]
     pub holiday_auto_update: bool,
+    #[serde(default = "default_true")]
+    pub auto_update_enabled: bool,
     /// 已完成待办的保留天数（`COMPLETED_RETENTION_OPTIONS`），0 为永久保留。
     #[serde(default = "default_completed_retention_days")]
     pub completed_retention_days: i64,

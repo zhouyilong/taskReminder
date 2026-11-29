@@ -163,7 +163,7 @@ impl DbManager {
                    notification_screen, attention_intensity, attention_color,
                    auto_backup_keep, app_mode, cloud_server_url, cloud_user_id,
                    cloud_username, cloud_nickname, cloud_user_role, cloud_must_change_password,
-                   last_merged_account_id, last_merged_username
+                   last_merged_account_id, last_merged_username, auto_update_enabled
                    FROM settings WHERE id = 1";
         let mut stmt = conn.prepare(sql)?;
         let settings = stmt.query_row([], |row| {
@@ -253,6 +253,7 @@ impl DbManager {
                 cloud_must_change_password: row.get::<_, Option<i64>>(37)?.unwrap_or(0) == 1,
                 last_merged_account_id: row.get::<_, Option<String>>(38)?.unwrap_or_default(),
                 last_merged_username: row.get::<_, Option<String>>(39)?.unwrap_or_default(),
+                auto_update_enabled: row.get(40)?,
             })
         })?;
         Ok(settings)
@@ -273,7 +274,7 @@ impl DbManager {
                  sticky_snap_enabled = ?, holiday_auto_update = ?, completed_retention_days = ?,
                  attention_effect = ?, attention_until_handled = ?, attention_repeat_minutes = ?,
                  notification_screen = ?, attention_intensity = ?, attention_color = ?,
-                 auto_backup_keep = ?
+                 auto_backup_keep = ?, auto_update_enabled = ?
              WHERE id = 1",
             params![
                 if settings.auto_start_enabled { 1 } else { 0 },
@@ -305,6 +306,7 @@ impl DbManager {
                 attention::normalize_intensity(settings.attention_intensity),
                 attention::normalize_color(&settings.attention_color),
                 normalize_auto_backup_keep(settings.auto_backup_keep),
+                settings.auto_update_enabled,
             ],
         )?;
         Ok(())
