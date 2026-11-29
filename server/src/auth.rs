@@ -12,6 +12,7 @@ use rand::Rng;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use sqlx::Row;
+use subtle::ConstantTimeEq;
 use task_reminder_core::kinds::UserRole;
 
 use crate::error::{ServerError, ServerResult};
@@ -232,6 +233,28 @@ impl FromRequestParts<AppState> for AdminUser {
             return Err(ServerError::Forbidden("需要管理员权限".to_string()));
         }
         Ok(AdminUser(user))
+    }
+}
+
+/// 发布令牌只在更新包管理路由生效。
+pub struct ReleaseAdmin(pub Option<String>);
+
+impl FromRequestParts<AppState> for ReleaseAdmin {
+    type Rejection = ServerError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> ServerResult<Self> {
+        if let (Some(expected), Some(token)) = (
+            &state.config.release_upload_token,
+            parts.headers.get("x-release-token"),
+        ) {
+            let expected = Sha256::digest(expected.as_bytes());
+            let actual = Sha256::digest(token.as_bytes());
+            if bool::from(expected.as_slice().ct_eq(actual.as_slice())) {
+                return Ok(Self(None));
+            }
+        }
+        let AdminUser(user) = AdminUser::from_request_parts(parts, state).await?;
+        Ok(Self(Some(user.user_id)))
     }
 }
 

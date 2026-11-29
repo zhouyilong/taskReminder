@@ -2,6 +2,8 @@
 //! 覆盖：管理员初始化、登录/续期/登出、角色权限与立即吊销、跨账号同 UUID 隔离、
 //! 并发 push 严格递增 sync_seq、LWW 冲突裁决、墓碑不复活、模式切换 merge。
 
+mod updates;
+
 use std::sync::Arc;
 
 use axum::{
@@ -27,8 +29,18 @@ use task_reminder_server::events::EventHub;
 use task_reminder_server::routes::build_router;
 use task_reminder_server::state::AppState;
 
-async fn setup_test_app() -> Option<(axum::Router, sqlx::MySqlPool)> {
+static TEST_DATABASE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+struct TestApp {
+    app: axum::Router,
+    pool: sqlx::MySqlPool,
+    config: ServerConfig,
+    storage: tempfile::TempDir,
+}
+
+async fn setup_test_app() -> Option<TestApp> {
     let url = std::env::var("TEST_DATABASE_URL").ok()?;
+    let _ = tracing_subscriber::fmt().with_test_writer().try_init();
     let pool = MySqlPoolOptions::new()
         .max_connections(10)
         .connect(&url)
@@ -41,7 +53,12 @@ async fn setup_test_app() -> Option<(axum::Router, sqlx::MySqlPool)> {
         .execute(&pool)
         .await
         .unwrap();
+    sqlx::query("DELETE FROM app_releases")
+        .execute(&pool)
+        .await
+        .unwrap();
 
+    let storage = tempfile::tempdir().unwrap();
     let config = ServerConfig {
         server_addr: "127.0.0.1:0".to_string(),
         database_url: url,
@@ -50,17 +67,29 @@ async fn setup_test_app() -> Option<(axum::Router, sqlx::MySqlPool)> {
         init_admin_password: Some("AdminPass123!".to_string()),
         access_token_ttl_minutes: 30,
         refresh_token_ttl_days: 30,
+        updates_storage_dir: storage.path().to_path_buf(),
+        updates_max_upload_bytes: 20 * 1024 * 1024,
+        release_upload_token: Some(updates::RELEASE_TOKEN.to_string()),
     };
     ensure_initial_admin(&pool, &config)
         .await
         .expect("初始化管理员失败");
 
-    let state = AppState {
-        pool: pool.clone(),
+    let app = test_router(pool.clone(), config.clone());
+    Some(TestApp {
+        app,
+        pool,
+        config,
+        storage,
+    })
+}
+
+fn test_router(pool: sqlx::MySqlPool, config: ServerConfig) -> axum::Router {
+    build_router(AppState {
+        pool,
         config: Arc::new(config),
         events: EventHub::new(),
-    };
-    Some((build_router(state), pool))
+    })
 }
 
 async fn send_json<B: Serialize>(
@@ -133,7 +162,8 @@ fn sample_task(id: &str, desc: &str, updated_at: &str, deleted_at: Option<&str>)
 
 #[tokio::test]
 async fn full_auth_admin_sync_and_isolation_flow() {
-    let Some((app, _pool)) = setup_test_app().await else {
+    let _database = TEST_DATABASE.lock().await;
+    let Some(TestApp { app, .. }) = setup_test_app().await else {
         eprintln!("跳过 MySQL 集成测试：未设置 TEST_DATABASE_URL");
         return;
     };

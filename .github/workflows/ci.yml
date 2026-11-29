@@ -33,6 +33,21 @@ jobs:
   server:
     name: server & core
     runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: ci-root-password
+          MYSQL_DATABASE: task_reminder_ci
+          MYSQL_USER: task_ci
+          MYSQL_PASSWORD: ci-db-password
+        ports:
+          - 3306/tcp
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 --silent"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
     steps:
       - uses: actions/checkout@v4
 
@@ -49,7 +64,9 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
 
       - name: cargo test (workspace)
-        run: cargo test --workspace
+        env:
+          TEST_DATABASE_URL: mysql://task_ci:ci-db-password@127.0.0.1:${{ job.services.mysql.ports[3306] }}/task_reminder_ci
+        run: cargo test --workspace --locked
 
   check:
     name: check (${{ matrix.os }})
