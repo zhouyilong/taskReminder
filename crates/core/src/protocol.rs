@@ -11,6 +11,47 @@ use crate::lww::effective_compare_time;
 /// 当前协议与库结构版本。
 pub const SCHEMA_VERSION: &str = "3.0.0";
 
+pub const WINDOWS_X86_64: &str = "windows-x86_64";
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LatestReleaseResponse {
+    pub has_update: bool,
+    pub release: Option<ReleaseInfo>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReleaseInfo {
+    pub id: String,
+    pub version: String,
+    pub platform: String,
+    pub file_name: String,
+    pub file_size: u64,
+    pub sha256: String,
+    pub notes: String,
+    pub published_at: String,
+    /// API path relative to the origin of the update service.
+    pub download_url: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AdminReleaseSummary {
+    #[serde(flatten)]
+    pub release: ReleaseInfo,
+    pub is_published: bool,
+    pub is_latest_published: bool,
+    pub download_count: u64,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateAdminReleaseRequest {
+    pub notes: Option<String>,
+    pub is_published: Option<bool>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HealthResponse {

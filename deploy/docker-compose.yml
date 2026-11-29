@@ -38,7 +38,13 @@ services:
       INIT_ADMIN_PASSWORD: ${INIT_ADMIN_PASSWORD:-}
       ACCESS_TOKEN_TTL_MINUTES: ${ACCESS_TOKEN_TTL_MINUTES:-30}
       REFRESH_TOKEN_TTL_DAYS: ${REFRESH_TOKEN_TTL_DAYS:-30}
+      UPDATES_STORAGE_DIR: /var/lib/task-reminder/updates
+      UPDATES_MAX_UPLOAD_MB: ${UPDATES_MAX_UPLOAD_MB:-100}
+      RELEASE_UPLOAD_TOKEN: ${RELEASE_UPLOAD_TOKEN:-}
       RUST_LOG: ${RUST_LOG:-info,task_reminder_server=info}
+    volumes:
+      - updates_data:/var/lib/task-reminder/updates
 
 volumes:
   mysql_data:
+  updates_data:

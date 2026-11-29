@@ -2,6 +2,7 @@ pub mod admin;
 pub mod auth;
 pub mod sync;
 pub mod system;
+mod updates;
 
 use axum::{
     extract::DefaultBodyLimit,
@@ -18,6 +19,7 @@ use crate::state::AppState;
 const MAX_BODY_BYTES: usize = 16 * 1024 * 1024;
 
 pub fn build_router(state: AppState) -> Router {
+    let upload_limit = DefaultBodyLimit::max(state.config.release_upload_body_limit());
     let api = Router::new()
         // 系统
         .route("/health", get(system::health))
@@ -46,12 +48,23 @@ pub fn build_router(state: AppState) -> Router {
         .route(
             "/admin/users/{id}/reset-password",
             post(admin::reset_password),
-        );
+        )
+        .route("/updates/latest", get(updates::latest))
+        .route(
+            "/admin/releases",
+            post(updates::upload).layer(upload_limit).get(updates::list),
+        )
+        .route(
+            "/admin/releases/{id}",
+            patch(updates::patch).delete(updates::delete),
+        )
+        .layer(CompressionLayer::new())
+        // MSI 流保留原始长度与字节，供客户端显示进度与校验。
+        .route("/updates/download/{id}", get(updates::download));
 
     Router::new()
         .nest("/api/v1", api)
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
-        .layer(CompressionLayer::new())
         .layer(
             CorsLayer::new()
                 .allow_origin(Any)
