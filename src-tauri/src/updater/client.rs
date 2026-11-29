@@ -17,17 +17,10 @@ pub fn client() -> Result<Client, reqwest::Error> {
         .build()
 }
 
-/// 安装包及其校验值必须来自经验证的 TLS，明文仅用于回环地址联调。
-pub fn require_secure_server(server: &str) -> Result<(), AppError> {
+pub fn require_update_server(server: &str) -> Result<(), AppError> {
     let url = Url::parse(server).map_err(|_| AppError::Invalid("更新服务地址无效".into()))?;
-    let loopback = url.host_str().is_some_and(|host| {
-        host == "localhost"
-            || host
-                .trim_matches(['[', ']'])
-                .parse::<std::net::IpAddr>()
-                .is_ok_and(|ip| ip.is_loopback())
-    });
-    if (url.scheme() == "https" || (url.scheme() == "http" && loopback))
+    if matches!(url.scheme(), "http" | "https")
+        && url.has_host()
         && url.username().is_empty()
         && url.password().is_none()
         && url.query().is_none()
@@ -36,9 +29,24 @@ pub fn require_secure_server(server: &str) -> Result<(), AppError> {
         Ok(())
     } else {
         Err(AppError::Invalid(
-            "更新服务需要 HTTPS（本机回环地址可使用 HTTP）".into(),
+            "更新服务地址必须是不含账号、查询参数的 http:// 或 https:// 地址".into(),
         ))
     }
+}
+
+/// 公网 HTTP 无法防止安装包与校验值在传输中被一并篡改，界面据此提示风险。
+pub fn is_secure_transport(server: &str) -> bool {
+    Url::parse(server).is_ok_and(|url| {
+        url.scheme() == "https"
+            || (url.scheme() == "http"
+                && url.host_str().is_some_and(|host| {
+                    host == "localhost"
+                        || host
+                            .trim_matches(['[', ']'])
+                            .parse::<std::net::IpAddr>()
+                            .is_ok_and(|ip| ip.is_loopback())
+                }))
+    })
 }
 
 fn network_error(err: reqwest::Error) -> AppError {
@@ -88,7 +96,7 @@ pub async fn download(
     cancellation: &CancellationToken,
     mut progress: impl FnMut(u64),
 ) -> Result<Option<TempPath>, AppError> {
-    require_secure_server(server)?;
+    require_update_server(server)?;
     let response = tokio::select! {
         biased;
         _ = cancellation.cancelled() => return Ok(None),

@@ -33,10 +33,8 @@ function validateVersion(version) {
 
 function serverAddress(raw) {
   const url = new URL(raw.trim());
-  const isLoopback = url.hostname === "localhost" || url.hostname === "[::1]" || /^127\./.test(url.hostname) && /^\d+(?:\.\d+){3}$/.test(url.hostname);
-  if (!(url.protocol === "https:" || (url.protocol === "http:" && isLoopback))
-    || url.username || url.password || url.search || url.hash) {
-    throw new Error("发布服务需要 HTTPS（本机回环地址可使用 HTTP）。请检查 TASKREMINDER_SERVER_URL。");
+  if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
+    throw new Error("发布服务地址必须是不含账号、查询参数的 http:// 或 https:// 地址。请检查 TASKREMINDER_SERVER_URL。");
   }
   return url.href.replace(/\/+$/, "");
 }

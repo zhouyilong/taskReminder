@@ -46,10 +46,12 @@ test("logs in as an admin when token is absent and honors explicit overrides", a
   });
 });
 
-test("invalid SemVer and unencrypted external publication fail before uploading", async () => {
+test("invalid SemVer and malformed server addresses fail before uploading", async () => {
   const env = { TASKREMINDER_SERVER_URL: "http://updates.example.test", TASKREMINDER_RELEASE_TOKEN: "test-token" };
   await expect(uploadRelease({ version: "../3.0.2" }, { env })).rejects.toThrow("SemVer");
-  await expect(uploadRelease({ version: "3.0.2" }, { env })).rejects.toThrow("HTTPS");
+  for (const url of ["ftp://updates.example.test", "http://user:secret@updates.example.test", "http://updates.example.test/?token=1"]) {
+    await expect(uploadRelease({ version: "3.0.2" }, { env: { ...env, TASKREMINDER_SERVER_URL: url } })).rejects.toThrow("http://");
+  }
 });
 
 async function fixture(run) {

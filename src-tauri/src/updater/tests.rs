@@ -177,21 +177,38 @@ async fn cancelling_download_removes_partial_file() {
 }
 
 #[test]
-fn accepts_only_https_or_local_loopback_for_msi() {
+fn accepts_http_or_https_update_server() {
     for url in [
         "https://example.test",
+        "http://example.test",
+        "http://104.168.101.151:8080",
         "http://127.0.0.1:5200",
         "http://[::1]:5200",
     ] {
-        assert!(client::require_secure_server(url).is_ok(), "{url}");
+        assert!(client::require_update_server(url).is_ok(), "{url}");
     }
     for url in [
-        "http://example.test",
-        "http://192.168.1.2",
+        "ftp://example.test",
         "https://user:secret@example.test",
-        "https://example.test/path?token=1",
+        "http://example.test/path?token=1",
+        "https://example.test#part",
     ] {
-        assert!(client::require_secure_server(url).is_err(), "{url}");
+        assert!(client::require_update_server(url).is_err(), "{url}");
+    }
+}
+
+#[test]
+fn marks_only_https_or_loopback_as_secure_transport() {
+    for url in [
+        "https://example.test",
+        "http://localhost:5200",
+        "http://127.0.0.1:5200",
+        "http://[::1]:5200",
+    ] {
+        assert!(client::is_secure_transport(url), "{url}");
+    }
+    for url in ["http://example.test", "http://192.168.1.2"] {
+        assert!(!client::is_secure_transport(url), "{url}");
     }
 }
 

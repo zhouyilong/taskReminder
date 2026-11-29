@@ -114,7 +114,7 @@
 
 自建服务通过 `app_releases` 表和 `UPDATES_STORAGE_DIR` 持久卷托管全部更新包。更新、发布脚本与桌面管理复用该服务。
 
-- **服务地址**：客户端复用设置中的云端地址，默认值由 `DEFAULT_SERVER_URL` 定义。下载与安装、管理与上传使用 HTTPS，本机回环地址可用 HTTP 联调。
+- **服务地址**：客户端复用设置中的云端地址，默认值由 `DEFAULT_SERVER_URL` 定义。下载与安装、管理与上传支持 `http://` / `https://`（`updater::client::require_update_server`）；`secureTransport`（`is_secure_transport`：HTTPS 或本机回环）仅用于界面提示明文风险，不阻止下载。
 - **鉴权方式（管理接口二选一）**：
   1. 静态发布令牌：`X-Release-Token: <RELEASE_UPLOAD_TOKEN>`（服务端配置 `RELEASE_UPLOAD_TOKEN` 环境变量后生效，推荐用于本地脚本或 AI 自动上传）。
   2. 管理员 JWT：`Authorization: Bearer <access_token>`（通过 `POST /api/v1/auth/login` 使用 `admin` 账号登录获取）。

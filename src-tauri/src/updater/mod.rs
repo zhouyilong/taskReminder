@@ -81,7 +81,7 @@ impl UpdaterService {
                 release: None,
                 current_version: CURRENT_VERSION,
                 platform_supported: installer::SUPPORTED,
-                secure_transport: client::require_secure_server(&server_url).is_ok(),
+                secure_transport: client::is_secure_transport(&server_url),
                 server_url,
                 last_check_at: None,
                 downloaded_bytes: 0,
@@ -188,7 +188,7 @@ impl UpdaterService {
         };
         let root = self.root.clone();
         let cached = tauri::async_runtime::spawn_blocking(move || {
-            if installer::SUPPORTED && client::require_secure_server(&server).is_ok() {
+            if installer::SUPPORTED && client::require_update_server(&server).is_ok() {
                 cache::restore(&root, &server, CURRENT_VERSION)
             } else {
                 cache::prune(&root, None);
@@ -219,7 +219,7 @@ impl UpdaterService {
         }
         self.cancel();
         self.publish(|status| {
-            status.secure_transport = client::require_secure_server(&server).is_ok();
+            status.secure_transport = client::is_secure_transport(&server);
             status.server_url = server;
             status.release = None;
             status.last_check_at = None;
@@ -267,7 +267,7 @@ impl UpdaterService {
             if status.server_url != server {
                 status.release = None;
             }
-            status.secure_transport = client::require_secure_server(&server).is_ok();
+            status.secure_transport = client::is_secure_transport(&server);
             status.server_url.clone_from(&server);
             status.phase = Phase::Checking;
             status.error = None;
@@ -292,7 +292,7 @@ impl UpdaterService {
         if let Some(existing) = cache::read(&self.root) {
             if installer::SUPPORTED
                 && cache::same_package(&existing, &server, &release)
-                && client::require_secure_server(&server).is_ok()
+                && client::require_update_server(&server).is_ok()
             {
                 let ready = CachedRelease {
                     server_url: server.clone(),
@@ -315,7 +315,7 @@ impl UpdaterService {
         }
         self.show_release(&server, Phase::Available, Some(release.clone()));
         if installer::SUPPORTED
-            && client::require_secure_server(&server).is_ok()
+            && client::require_update_server(&server).is_ok()
             && self.db.load_settings()?.auto_update_enabled
         {
             self.download_impl(&server, release).await?;
@@ -433,7 +433,7 @@ impl UpdaterService {
     }
 
     async fn install_impl(&self, server: &str, release: &ReleaseInfo) -> Result<(), AppError> {
-        client::require_secure_server(server)?;
+        client::require_update_server(server)?;
         if self.server_url()? != server {
             return Err(AppError::Invalid("更新服务地址已变更，请重新检查".into()));
         }

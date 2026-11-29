@@ -113,7 +113,7 @@ fn release_target(state: &AppState) -> Result<String, AppError> {
         return Err(AppError::Auth("需要管理员权限".into()));
     }
     let target = crate::cloud::resolve_server_url(&settings.cloud_server_url)?;
-    client::require_secure_server(&target)?;
+    client::require_update_server(&target)?;
     Ok(target)
 }
 

@@ -20,7 +20,7 @@
       <p class="software-release-notes">{{ status.release.notes || "暂无更新说明" }}</p>
     </div>
     <p v-if="status && !status.platformSupported" class="field-hint">当前平台可查看版本信息。一键安装支持 Windows x64。</p>
-    <p v-if="insecureServer" class="field-hint">下载安装包需要 HTTPS 更新服务地址。</p>
+    <p v-if="insecureServer" class="field-hint">当前更新服务使用 HTTP 明文传输，安装包可能在传输中被篡改，建议配置 HTTPS。</p>
     <p v-if="actionError || status?.error" class="software-release-error" role="alert">{{ actionError || status?.error }}</p>
     <template v-if="phase === 'downloading'">
       <progress class="software-update-progress" aria-label="更新包下载进度" :value="downloadProgress.percent" max="100" />
@@ -53,7 +53,7 @@ const phase = computed(() => status.value?.phase ?? "idle");
 const version = computed(() => status.value?.currentVersion || props.appVersion);
 const showRelease = computed(() => ["available", "ready", "error"].includes(phase.value));
 const insecureServer = computed(() => status.value && !status.value.secureTransport);
-const canDownload = computed(() => status.value?.platformSupported && status.value.release && !insecureServer.value
+const canDownload = computed(() => status.value?.platformSupported && status.value.release
   && (phase.value === "available" || phase.value === "error"));
 const statusText = computed(() => ({
   idle: status.value?.lastCheckAt ? "当前已是最新版本" : "等待检查更新",
