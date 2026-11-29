@@ -3229,25 +3229,44 @@ html.sticky-note-mode.is-linux .paper-note {
   cursor: move;
 }
 
-.paper-note-title-input {
-  flex: 1;
+/* 标题宽度随文字伸缩：隐藏的 ::after 按同样字号撑开网格，标题之后的空白都留给拖动。
+   上限 = 内容宽度 - 按钮组（约 158px）- 至少 28px 拖动空白；窄便签时至少保留 45% 给标题。 */
+.paper-note-title-field {
+  display: inline-grid;
+  grid-template-columns: minmax(0, auto);
   min-width: 0;
-  border: none;
-  background: transparent;
-  color: var(--sticky-title);
+  max-width: max(calc(100% - 186px * var(--sticky-ui-scale)), 45%);
+  -webkit-app-region: no-drag;
+}
+
+.paper-note-title-field::after,
+.paper-note-title-input {
+  grid-area: 1 / 1;
   font-family: var(--font-sans);
   font-size: calc(15px * var(--sticky-ui-scale));
   font-weight: 700;
   letter-spacing: -0.01em;
+}
+
+.paper-note-title-field::after {
+  content: attr(data-value) " ";
+  min-width: 0;
+  overflow: hidden;
+  white-space: pre;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.paper-note-title-input {
+  width: 100%;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: var(--sticky-title);
   outline: none;
   padding: 0;
   text-overflow: ellipsis;
   -webkit-app-region: no-drag;
-}
-
-/* 锚定后图钉常驻，标题给按钮组让出位置。 */
-.paper-note-header-pinned .paper-note-title-input {
-  margin-right: calc(144px * var(--sticky-ui-scale));
 }
 
 .paper-note-title-input::placeholder {

@@ -9,8 +9,8 @@ type UpdaterMock = {
 };
 
 const release: ReleaseInfo = {
-  id: "41672844-514c-4458-bb72-710eb1e13e1e", version: "3.0.3", platform: "windows-x86_64",
-  fileName: "TaskReminderApp_3.0.3_x64_zh-CN.msi", fileSize: 2048, sha256: "ab".repeat(32),
+  id: "41672844-514c-4458-bb72-710eb1e13e1e", version: "3.0.4", platform: "windows-x86_64",
+  fileName: "TaskReminderApp_3.0.4_x64_zh-CN.msi", fileSize: 2048, sha256: "ab".repeat(32),
   notes: "改进便签保存", publishedAt: "2026-11-28T06:00:00Z", downloadUrl: "/api/v1/updates/download/package"
 };
 
@@ -55,7 +55,7 @@ test("ready banner persists across tabs, collapses, and requires confirmation", 
       .setUpdaterStatus({ phase: "ready", release: candidate });
   }, release);
   const banner = app.locator(".release-banner");
-  await expect(banner.getByText(/v3.0.3 已下载完成/)).toBeVisible();
+  await expect(banner.getByText(/v3.0.4 已下载完成/)).toBeVisible();
   await app.setViewportSize({ width: 880, height: 760 });
   await app.getByRole("button", { name: "切换主题" }).click();
   await expect(app.locator(".app")).toHaveClass(/light-theme/);
@@ -63,7 +63,7 @@ test("ready banner persists across tabs, collapses, and requires confirmation", 
   await app.getByRole("button", { name: "日历", exact: true }).click();
   await expect(banner).toBeVisible();
   await banner.getByRole("button", { name: "稍后" }).click();
-  const capsule = app.getByRole("button", { name: "更新就绪 v3.0.3" });
+  const capsule = app.getByRole("button", { name: "更新就绪 v3.0.4" });
   await expect(banner).toHaveCount(0);
   await capsule.click();
   await banner.getByRole("button", { name: "更新内容" }).click();
@@ -89,7 +89,7 @@ test("administrator can upload, edit, take down and delete an MSI", async ({ app
   await app.getByRole("button", { name: "更新包管理" }).click();
   const manager = app.locator(".modal").filter({ hasText: "更新包管理" });
   await manager.getByRole("button", { name: "选择 MSI 安装包" }).click();
-  await expect(manager.getByLabel("版本号")).toHaveValue("3.0.3");
+  await expect(manager.getByLabel("版本号")).toHaveValue("3.0.4");
   await manager.getByLabel("更新说明", { exact: true }).fill("测试版说明");
   await manager.getByRole("button", { name: "上传更新包" }).click();
   await expect(manager.getByText("当前最新")).toBeVisible();
@@ -102,7 +102,7 @@ test("administrator can upload, edit, take down and delete an MSI", async ({ app
   await expect(manager.getByText("已下架")).toBeVisible();
   await manager.getByRole("button", { name: "删除", exact: true }).click();
   const confirmation = app.locator(".modal").filter({ hasText: "删除更新包" });
-  await expect(confirmation.getByText(/确定删除 v3.0.3/)).toBeVisible();
+  await expect(confirmation.getByText(/确定删除 v3.0.4/)).toBeVisible();
   await confirmation.getByRole("button", { name: "确认删除" }).click();
   await expect(manager.getByText("暂无更新包")).toBeVisible();
 });

@@ -22,7 +22,7 @@ services:
     build:
       context: ..
       dockerfile: server/Dockerfile
-    image: task-reminder-server:3.0.2
+    image: task-reminder-server:3.0.3
     container_name: task-reminder-server
     restart: unless-stopped
     depends_on:

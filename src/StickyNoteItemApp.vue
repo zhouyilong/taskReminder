@@ -16,15 +16,20 @@
         data-tauri-drag-region
         :class="{ 'paper-note-header-pinned': isPinned }"
       >
-        <input
-          v-model="note.title"
-          class="paper-note-title-input"
-          type="text"
-          placeholder="便签标题"
-          :title="note.title && note.title.trim() ? note.title : '便签'"
-          @mousedown.stop
-          @input="handleTitleInput"
-        />
+        <span class="paper-note-title-field" :data-value="note.title || '便签标题'">
+          <input
+            ref="titleInputRef"
+            v-model="note.title"
+            class="paper-note-title-input"
+            type="text"
+            placeholder="便签标题"
+            :title="note.title && note.title.trim() ? note.title : '便签'"
+            @mousedown.stop="handleTitleMouseDown"
+            @keydown="handleTitleKeydown"
+            @blur="handleTitleBlur"
+            @input="handleTitleInput"
+          />
+        </span>
         <div class="paper-note-actions">
           <button
             class="paper-note-action copy"
@@ -262,6 +267,7 @@ import { NOTE_TEXT_COLORS, type NoteTextColor } from "./noteTextColor";
 import { copyText } from "./clipboard";
 import type { AppSettings, StickyNote, UiStatePayload } from "./types";
 import { STICKY_COLOR_OPTIONS, resolveStickyColor, stickyColorClass, stickyDotClass as dotClass } from "./stickies";
+import { caretIndexAt, exceedsDragThreshold } from "./stickyTitleDrag";
 
 // @tauri-apps/api 未导出该类型，这里按 startResizeDragging 的参数定义同名联合类型。
 type ResizeDirection =
@@ -828,6 +834,85 @@ const handleContentInput = () => {
   scheduleAutoSave();
 };
 
+const titleInputRef = ref<HTMLInputElement | null>(null);
+let titlePress: { screenX: number; screenY: number; offsetX: number } | null = null;
+let titleMeasureContext: CanvasRenderingContext2D | null = null;
+
+const measureTitlePrefix = (input: HTMLInputElement) => {
+  titleMeasureContext ??= document.createElement("canvas").getContext("2d");
+  const context = titleMeasureContext;
+  if (!context) {
+    return null;
+  }
+  const style = getComputedStyle(input);
+  context.font = style.font;
+  if ("letterSpacing" in context) {
+    context.letterSpacing = style.letterSpacing === "normal" ? "0px" : style.letterSpacing;
+  }
+  return (prefix: string) => context.measureText(prefix).width;
+};
+
+const endTitlePress = () => {
+  titlePress = null;
+  window.removeEventListener("mousemove", handleTitlePressMove);
+  window.removeEventListener("mouseup", handleTitlePressUp);
+};
+
+const handleTitlePressMove = (event: MouseEvent) => {
+  if (!titlePress) {
+    return;
+  }
+  if (!exceedsDragThreshold(event.screenX - titlePress.screenX, event.screenY - titlePress.screenY)) {
+    return;
+  }
+  endTitlePress();
+  void windowRef.startDragging().catch((error) => {
+    console.error("[sticky-note-item] 拖动便签失败", error);
+  });
+};
+
+const handleTitlePressUp = () => {
+  const press = titlePress;
+  endTitlePress();
+  const input = titleInputRef.value;
+  if (!press || !input) {
+    return;
+  }
+  input.focus();
+  const measure = measureTitlePrefix(input);
+  const caret = measure ? caretIndexAt(input.value, press.offsetX, measure) : input.value.length;
+  input.setSelectionRange(caret, caret);
+};
+
+// 标题未聚焦时按住即可拖动窗口，原地松开才进入编辑；已在编辑时保留原生的选字行为。
+const handleTitleMouseDown = (event: MouseEvent) => {
+  const input = event.currentTarget as HTMLInputElement;
+  if (event.button !== 0 || document.activeElement === input) {
+    return;
+  }
+  event.preventDefault();
+  endTitlePress();
+  titlePress = {
+    screenX: event.screenX,
+    screenY: event.screenY,
+    offsetX: event.clientX - input.getBoundingClientRect().left + input.scrollLeft
+  };
+  window.addEventListener("mousemove", handleTitlePressMove);
+  window.addEventListener("mouseup", handleTitlePressUp);
+};
+
+const handleTitleKeydown = (event: KeyboardEvent) => {
+  if (event.isComposing || (event.key !== "Enter" && event.key !== "Escape")) {
+    return;
+  }
+  event.preventDefault();
+  (event.currentTarget as HTMLInputElement).blur();
+};
+
+const handleTitleBlur = (event: FocusEvent) => {
+  (event.currentTarget as HTMLInputElement).scrollLeft = 0;
+};
+
 // 正在关闭或完成时忽略重复点击。
 let closing = false;
 
@@ -1241,6 +1326,7 @@ onBeforeUnmount(() => {
   unlistenFocus?.();
   window.clearTimeout(copyStateTimer);
   window.removeEventListener("mousedown", closeColorMenu);
+  endTitlePress();
   window.removeEventListener("blur", savePendingNow);
   window.removeEventListener("pagehide", savePendingNow);
   document.removeEventListener("visibilitychange", handleVisibilityChange);
