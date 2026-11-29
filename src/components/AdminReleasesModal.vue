@@ -6,13 +6,13 @@
         <span v-if="selected" class="field-hint">{{ selected.fileName }} · {{ formatBytes(selected.fileSize) }}</span>
       </div>
       <div class="release-fields">
-        <label>版本号<input v-model.trim="version" class="input" placeholder="3.0.3" required :disabled="busy"></label>
+        <label>版本号<input v-model.trim="version" class="input" placeholder="3.0.4" required :disabled="busy"></label>
         <label>平台<select v-model="platform" class="select" :disabled="busy"><option>windows-x86_64</option></select></label>
       </div>
       <label>更新说明<textarea v-model="notes" class="input" rows="3" :disabled="busy" /></label>
       <div class="release-actions">
-        <label><input v-model="isPublished" type="checkbox" :disabled="busy"> 上传后立即发布</label>
-        <label><input v-model="overwrite" type="checkbox" :disabled="busy"> 允许覆盖同版本</label>
+        <label class="release-check"><input v-model="isPublished" type="checkbox" :disabled="busy"> 上传后立即发布</label>
+        <label class="release-check"><input v-model="overwrite" type="checkbox" :disabled="busy"> 允许覆盖同版本</label>
       </div>
       <template v-if="uploading">
         <progress :value="uploadProgress.uploadedBytes" :max="uploadProgress.totalBytes || 1" aria-label="更新包上传进度" />
@@ -73,7 +73,7 @@
   </Modal>
 
   <Modal :open="open && !!deleting" title="删除更新包" hide-footer @close="closeDelete">
-    <p>确定删除 v{{ deleting?.version }} 的发布记录和服务器上的安装包？</p>
+    <p class="modal-text release-delete-confirm">确定删除 v{{ deleting?.version }} 的发布记录和服务器上的安装包？</p>
     <p v-if="error" class="release-error" role="alert">{{ error }}</p>
     <div class="modal-actions">
       <button type="button" class="button secondary" :disabled="busy" @click="closeDelete">取消</button>
@@ -224,10 +224,33 @@ async function copyHash(release: AdminReleaseSummary) {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  color: var(--text-base);
 }
-.release-form .release-actions label { display: block; }
-.release-form textarea { resize: vertical; }
-.release-form progress { width: 100%; accent-color: var(--primary); }
+.release-form label {
+  font-size: var(--font-meta);
+  font-weight: 600;
+  color: var(--text-muted);
+}
+.release-form .release-actions label.release-check {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--font-body);
+  font-weight: 500;
+  color: var(--text-base);
+  cursor: pointer;
+}
+.release-form textarea {
+  height: auto;
+  min-height: 82px;
+  resize: vertical;
+}
+.release-form progress {
+  width: 100%;
+  height: 8px;
+  accent-color: var(--primary);
+}
 .release-fields {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
@@ -242,11 +265,25 @@ async function copyHash(release: AdminReleaseSummary) {
 .release-list-heading { justify-content: space-between; }
 .release-entry {
   display: grid;
-  gap: 7px;
-  padding: 10px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
   background: var(--bg-surface);
+  color: var(--text-base);
+}
+.release-entry strong {
+  color: var(--text-title);
+  font-size: 14px;
+}
+.release-entry code {
+  padding: 2px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg-muted);
+  color: var(--text-base);
+  font-size: 12px;
+  font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
 }
 .release-entry .latest-release {
   border-color: var(--primary-border);
@@ -255,10 +292,18 @@ async function copyHash(release: AdminReleaseSummary) {
 }
 .admin-release-notes {
   margin: 0;
-  max-height: 100px;
+  max-height: 120px;
   overflow: auto;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  line-height: 1.55;
+  color: var(--text-base);
 }
-.release-error { color: var(--danger-text); }
+.release-delete-confirm {
+  margin: 4px 0 8px;
+}
+.release-error {
+  color: var(--danger-text);
+  margin: 0;
+}
 </style>

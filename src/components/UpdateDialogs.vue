@@ -4,7 +4,7 @@
     <div v-if="dialogRelease" class="modal-section">
       <strong class="cell-title">v{{ dialogRelease.version }}</strong>
       <p class="release-notes" :class="{ summary: dialog === 'install' }">{{ dialogRelease.notes || "暂无更新说明" }}</p>
-      <p v-if="dialog === 'install'">应用将退出并开始安装，完成后自动重启。</p>
+      <p v-if="dialog === 'install'" class="modal-text release-install-hint">应用将退出并开始安装，完成后自动重启。</p>
       <p v-if="dialog === 'install' && actionError" class="release-error" role="alert">{{ actionError }}</p>
     </div>
     <div class="modal-actions">
@@ -28,12 +28,15 @@ const { dialog, dialogRelease, status, actionError, ready, confirmingInstall, cl
 
 <style scoped>
 .release-notes {
-  margin: 8px 0;
+  margin: 4px 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   max-height: 330px;
   overflow: auto;
+  line-height: 1.6;
+  color: var(--text-base);
 }
 .release-notes.summary { max-height: 130px; }
-.release-error { color: var(--danger-text); }
+.release-install-hint { margin: 2px 0 0; }
+.release-error { color: var(--danger-text); margin: 0; }
 </style>

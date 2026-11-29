@@ -13,6 +13,16 @@ const uiScale = ref(Number(safeStorage.getItem("uiScale") ?? "1"));
 const windowOpacity = ref(Number(safeStorage.getItem("windowOpacity") ?? "1"));
 const isSidebarCollapsed = ref(safeStorage.getItem("sidebarCollapsed") === "1");
 
+const syncDocumentTheme = (light: boolean) => {
+  if (typeof document === "undefined") {
+    return;
+  }
+  document.documentElement.classList.toggle("light-theme", light);
+  document.body?.classList.toggle("light-theme", light);
+};
+
+watch(isLightTheme, syncDocumentTheme, { immediate: true });
+
 const emitCurrentUiState = async () => {
   const payload: UiStatePayload = {
     uiScale: uiScale.value,
