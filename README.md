@@ -140,6 +140,7 @@ curl -fsS http://127.0.0.1:8080/api/v1/health
   docker exec task-reminder-server task-reminder-server admin list
   docker exec task-reminder-server task-reminder-server admin reset-password --username admin
   ```
+- **桌面软件更新**：默认后台检查并下载。主窗口显示就绪横幅，经确认后才安装和重启。下载与发布使用 HTTPS，本机回环地址可用 HTTP 联调。
 - **云端更新包托管**：服务端默认挂载持久卷 `updates_data` 到 `/var/lib/task-reminder/updates`，支持通过管理员 JWT 或可选 `RELEASE_UPLOAD_TOKEN`（`X-Release-Token` 头）经 `POST /api/v1/admin/releases` 上传与管理 MSI 安装包。详细接口与发布步骤见 [AGENTS.md](AGENTS.md)。
 
 ---

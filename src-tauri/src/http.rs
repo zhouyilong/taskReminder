@@ -1,6 +1,6 @@
 //! HTTP 客户端的统一入口（云端同步 REST/SSE、节假日数据下载）。
 //!
-//! reqwest 使用 rustls + ring，与 `tauri-plugin-updater` 共用同一套 TLS 依赖；证书按系统信任库校验。
+//! reqwest 使用 rustls + ring，证书按系统信任库校验。
 
 fn ensure_rustls_provider() {
     let _ = rustls::crypto::ring::default_provider().install_default();

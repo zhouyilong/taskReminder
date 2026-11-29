@@ -1326,3 +1326,26 @@ fn v2_2_6_upgrades_losslessly_to_v3_0_0_local_mode_and_clears_webdav_secrets() {
     drop(db);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn v302_migration_defaults_auto_update_on_and_persists_opt_out() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("legacy.db");
+    let connection = rusqlite::Connection::open(&path).unwrap();
+    super::migrations::create_schema_up_to(&connection, "3.0.0").unwrap();
+    drop(connection);
+
+    let db = DbManager::new(path.clone()).unwrap();
+    let mut settings = db.load_settings().unwrap();
+    assert!(settings.auto_update_enabled);
+    settings.auto_update_enabled = false;
+    db.save_settings(&settings).unwrap();
+    drop(db);
+    assert!(
+        !DbManager::new(path)
+            .unwrap()
+            .load_settings()
+            .unwrap()
+            .auto_update_enabled
+    );
+}

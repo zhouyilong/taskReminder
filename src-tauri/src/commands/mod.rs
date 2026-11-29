@@ -9,6 +9,7 @@ pub mod sticky;
 pub mod system;
 pub mod tasks;
 pub mod trash;
+pub mod updater;
 
 use crate::errors::AppError;
 

@@ -26,10 +26,47 @@ import type {
   BackupListPayload,
   AttentionEffect,
   NotificationScreen,
-  TodoStickyState
+  TodoStickyState,
+  UpdaterSnapshot,
+  AdminReleaseSummary,
+  PickedReleaseFile,
+  ReleaseUpload
 } from "./types";
 
 export const api = {
+  async getUpdaterStatus(): Promise<UpdaterSnapshot> {
+    return invoke("get_updater_status");
+  },
+  async checkForUpdates(): Promise<UpdaterSnapshot> {
+    return invoke("check_for_updates");
+  },
+  async downloadUpdate(): Promise<UpdaterSnapshot> {
+    return invoke("download_update");
+  },
+  async cancelUpdateDownload(): Promise<UpdaterSnapshot> {
+    return invoke("cancel_update_download");
+  },
+  async installReadyUpdate(releaseId: string): Promise<void> {
+    return invoke("install_ready_update", { releaseId });
+  },
+  async acknowledgeUpdaterQuit(id: string, saved: boolean): Promise<void> {
+    return invoke("acknowledge_updater_quit", { id, saved });
+  },
+  async adminListReleases(): Promise<AdminReleaseSummary[]> {
+    return invoke("admin_list_releases");
+  },
+  async adminPickReleaseFile(): Promise<PickedReleaseFile | null> {
+    return invoke("admin_pick_release_file");
+  },
+  async adminUploadRelease(upload: ReleaseUpload): Promise<AdminReleaseSummary> {
+    return invoke("admin_upload_release", { upload });
+  },
+  async adminUpdateRelease(id: string, update: { notes?: string; isPublished?: boolean }): Promise<AdminReleaseSummary> {
+    return invoke("admin_update_release", { id, update });
+  },
+  async adminDeleteRelease(id: string): Promise<void> {
+    return invoke("admin_delete_release", { id });
+  },
   async listActiveTasks(): Promise<Task[]> {
     return invoke("list_active_tasks");
   },

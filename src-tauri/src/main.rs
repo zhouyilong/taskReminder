@@ -27,6 +27,7 @@ mod sync;
 mod sync_schema;
 mod time;
 mod tray;
+mod updater;
 mod windows;
 
 use std::sync::{Arc, Mutex};
@@ -36,6 +37,7 @@ use tauri::Manager;
 use crate::cloud::CloudSyncService;
 use crate::commands::{
     cloud as cloud_cmd, data, notification, recurring, settings, sticky, system, tasks, trash,
+    updater as update_cmd,
 };
 use crate::db::DbManager;
 use crate::errors::AppError;
@@ -46,10 +48,8 @@ use crate::state::AppState;
 
 fn main() {
     tauri::Builder::default()
-        .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
-        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .on_window_event(windows::handle_window_event)
         .invoke_handler(tauri::generate_handler![
@@ -87,6 +87,17 @@ fn main() {
             recurring::check_holiday_updates,
             settings::get_settings,
             settings::save_settings,
+            update_cmd::get_updater_status,
+            update_cmd::check_for_updates,
+            update_cmd::download_update,
+            update_cmd::cancel_update_download,
+            update_cmd::install_ready_update,
+            update_cmd::acknowledge_updater_quit,
+            update_cmd::admin_list_releases,
+            update_cmd::admin_pick_release_file,
+            update_cmd::admin_update_release,
+            update_cmd::admin_delete_release,
+            update_cmd::admin_upload_release,
             sticky::list_sticky_note_summaries,
             sticky::show_sticky_note,
             sticky::get_sticky_note_by_window_label,
@@ -157,16 +168,11 @@ fn main() {
                 } else {
                     "任务提醒"
                 };
-                match InstanceLock::try_lock(&lock_path)? {
-                    Some(lock) => {
-                        app.manage(lock);
-                    }
-                    None => {
-                        eprintln!("{}: 应用已经在运行", dialog_title);
-                        app_handle.exit(0);
-                        return Ok(());
-                    }
-                }
+                let Some(instance_lock) = InstanceLock::try_lock(&lock_path)? else {
+                    eprintln!("{}: 应用已经在运行", dialog_title);
+                    app_handle.exit(0);
+                    return Ok(());
+                };
 
                 tray::setup_tray(app_handle).map_err(|e| AppError::System(e.to_string()))?;
 
@@ -220,13 +226,18 @@ fn main() {
                 }
                 let db_for_restore = db.clone();
 
+                let updater =
+                    updater::UpdaterService::new(app_handle.clone(), db.clone(), &data_dir);
                 let state = AppState {
                     db,
                     scheduler,
                     sync,
+                    updater: updater.clone(),
+                    instance_lock: Arc::new(Mutex::new(Some(instance_lock))),
                     ui_state: Arc::new(Mutex::new(None)),
                 };
                 app.manage(state);
+                updater.start();
                 tray::request_refresh(app_handle);
                 // 快捷键被占用等失败不应阻止应用启动，设置界面可重新应用并查看原因。
                 if let Ok(settings) = db_for_restore.load_settings() {

@@ -32,7 +32,11 @@ pub fn save_settings(
     state: State<AppState>,
     settings: AppSettings,
 ) -> ApiResult<()> {
+    let was_enabled = into_api(state.db.load_settings())?.auto_update_enabled;
     into_api(state.db.save_settings(&settings))?;
+    if settings.auto_update_enabled && !was_enabled {
+        state.updater.automatic_enabled();
+    }
     let mut sanitized_settings = settings.clone();
     sanitized_settings.sticky_note_opacity =
         normalize_sticky_note_opacity(sanitized_settings.sticky_note_opacity);

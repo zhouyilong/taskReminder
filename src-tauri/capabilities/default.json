@@ -29,8 +29,6 @@
     "core:window:allow-start-resize-dragging",
     "core:window:allow-set-always-on-bottom",
     "core:window:allow-set-always-on-top",
-    "core:window:allow-is-always-on-top",
-    "process:default",
-    "updater:default"
+    "core:window:allow-is-always-on-top"
   ]
 }

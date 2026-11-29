@@ -142,6 +142,7 @@ export interface AppSettings {
   stickySnapEnabled: boolean;
   /** 每天从项目仓库检查节假日数据更新（本机设置）。 */
   holidayAutoUpdate: boolean;
+  autoUpdateEnabled: boolean;
   /** 已完成待办的保留天数：30（默认，另限最近 100 条）/ 90 / 365 / 0（永久），本机设置。 */
   completedRetentionDays: number;
   /** 每日自动备份保留的份数：7（默认）/ 14 / 30，本机设置。 */
@@ -334,3 +335,57 @@ export type TaskBatchPayload =
   | { action: "setPriority"; priority: number }
   | { action: "setProject"; project: string }
   | { action: "setReminder"; reminderTime: string | null };
+
+
+export interface ReleaseInfo {
+  id: string;
+  version: string;
+  platform: string;
+  fileName: string;
+  fileSize: number;
+  sha256: string;
+  notes: string;
+  publishedAt: string;
+  downloadUrl: string;
+}
+
+export interface AdminReleaseSummary extends ReleaseInfo {
+  isPublished: boolean;
+  isLatestPublished: boolean;
+  downloadCount: number;
+}
+
+export interface PickedReleaseFile {
+  path: string;
+  fileName: string;
+  fileSize: number;
+  guessedVersion: string | null;
+}
+
+export type ReleaseUpload = {
+  filePath: string;
+  version: string;
+  platform: string;
+  notes: string;
+  isPublished: boolean;
+  overwrite: boolean;
+};
+
+export type ReleaseUploadProgress = { uploadedBytes: number; totalBytes: number };
+
+export type UpdaterPhase =
+  | "idle" | "checking" | "available" | "downloading"
+  | "verifying" | "ready" | "installing" | "error";
+
+export interface UpdaterSnapshot {
+  revision: number;
+  phase: UpdaterPhase;
+  release: ReleaseInfo | null;
+  currentVersion: string;
+  platformSupported: boolean;
+  serverUrl: string;
+  secureTransport: boolean;
+  lastCheckAt: string | null;
+  downloadedBytes: number;
+  error: string | null;
+}
