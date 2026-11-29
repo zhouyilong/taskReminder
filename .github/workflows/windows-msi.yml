@@ -1,0 +1,135 @@
+name: Build Windows MSI
+
+# 在云端 Windows Runner 上构建 x86_64 MSI 安装包，上传为可下载的 Actions Artifact，
+# 并支持在配置仓库 Secrets 后自动上传至自建更新服务。
+#
+# 仓库 Secrets（Settings → Secrets and variables → Actions → Repository secrets）：
+#   TASKREMINDER_SERVER_URL     自建更新服务地址（如 https://... 或 http://...）
+#   TASKREMINDER_RELEASE_TOKEN  与服务端 RELEASE_UPLOAD_TOKEN 一致的发布令牌
+#
+# 注意：Secrets 加密存储在 GitHub 后台，日志中自动脱敏，切勿写入工作流文件或代码库。
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      upload_to_server:
+        description: "同时自动上传到自建更新服务（需配置 TASKREMINDER_RELEASE_TOKEN Secret）"
+        type: boolean
+        default: true
+      draft:
+        description: "上传为未发布草稿（不立即推送给客户端）"
+        type: boolean
+        default: false
+      overwrite:
+        description: "同版本已存在时允许覆盖"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-msi-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-msi:
+    name: Windows x86_64 MSI
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Check release versions
+        shell: bash
+        run: |
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            node scripts/check-release-version.mjs "${GITHUB_REF_NAME}"
+          else
+            GITHUB_REF_NAME="" node scripts/check-release-version.mjs
+          fi
+          version="$(node -p "require('./package.json').version")"
+          echo "APP_VERSION=${version}" >> "$GITHUB_ENV"
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Frontend unit tests
+        run: pnpm test
+
+      - name: Build Windows MSI
+        run: pnpm tauri build --bundles msi
+
+      - name: Verify MSI artifact
+        shell: bash
+        run: |
+          shopt -s nullglob
+          files=(src-tauri/target/release/bundle/msi/*.msi)
+          if [ ${#files[@]} -eq 0 ]; then
+            echo "::error::未在 src-tauri/target/release/bundle/msi/ 下找到生成的 .msi 安装包"
+            exit 1
+          fi
+          ls -lh "${files[@]}"
+
+      - name: Upload MSI artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: task-reminder-windows-x64-v${{ env.APP_VERSION }}
+          path: src-tauri/target/release/bundle/msi/*.msi
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Upload release to self-hosted update server
+        if: github.event_name == 'push' || inputs.upload_to_server
+        shell: bash
+        env:
+          TASKREMINDER_SERVER_URL: ${{ secrets.TASKREMINDER_SERVER_URL }}
+          TASKREMINDER_RELEASE_TOKEN: ${{ secrets.TASKREMINDER_RELEASE_TOKEN }}
+          UPLOAD_DRAFT: ${{ github.event_name == 'workflow_dispatch' && inputs.draft || 'false' }}
+          UPLOAD_OVERWRITE: ${{ github.event_name == 'workflow_dispatch' && inputs.overwrite || 'false' }}
+        run: |
+          if [ -z "$TASKREMINDER_RELEASE_TOKEN" ]; then
+            if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
+              echo "::error::已勾选自动上传，但仓库未配置 TASKREMINDER_RELEASE_TOKEN Secret（MSI 已保存至上方 Actions Artifact，可直接下载）"
+              exit 1
+            fi
+            echo "::notice::仓库未配置 TASKREMINDER_RELEASE_TOKEN Secret，已跳过自动上传至自建更新服务（MSI 已保存至 Actions Artifact）"
+            exit 0
+          fi
+
+          args=()
+          if [ "$UPLOAD_DRAFT" = "true" ]; then
+            args+=(--draft)
+          fi
+          if [ "$UPLOAD_OVERWRITE" = "true" ]; then
+            args+=(--overwrite)
+          fi
+
+          output="$(node scripts/upload-release.mjs "${args[@]}")"
+          echo "$output"
+          {
+            echo "### Windows x86_64 MSI 构建与发布结果"
+            echo ""
+            echo "- 版本：\`v${APP_VERSION}\`"
+            echo "- 构建产物：已上传至本页底部的 Actions Artifact（\`task-reminder-windows-x64-v${APP_VERSION}\`）"
+            echo "- 自建更新服务上传结果："
+            echo '```text'
+            echo "$output"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
