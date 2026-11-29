@@ -5,7 +5,7 @@ use crate::errors::AppError;
 pub const SUPPORTED: bool = cfg!(all(windows, target_arch = "x86_64"));
 
 #[cfg(windows)]
-const HELPER_START_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+const HELPER_START_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
 #[cfg(all(windows, target_arch = "x86_64"))]
 pub fn launch(package: &Path, log_dir: &Path) -> Result<(), AppError> {
