@@ -941,26 +941,16 @@ impl CloudSyncService {
         }
 
         let device_id = self.db.load_settings()?.device_id;
-        let batches = changes.split_into_batches(SYNC_BATCH_MAX_ROWS, SYNC_BATCH_MAX_BYTES);
-        let mut total_applied_wins = 0usize;
-
-        for batch in batches {
-            let batch_keys = change_set_keys(&batch);
-            let resp: SyncPushResponse = self
-                .authed_sync_json(
+        let total_applied_wins =
+            push_change_batches(&self.db, &device_id, changes, |req| async move {
+                self.authed_sync_json::<_, SyncPushResponse>(
                     Method::POST,
                     "/api/v1/sync/push",
-                    Some(&SyncPushRequest {
-                        device_id: device_id.clone(),
-                        changes: batch,
-                    }),
+                    Some(&req),
                 )
-                .await?;
-
-            total_applied_wins += self.db.apply_remote_changes(&resp.server_wins)?;
-            self.db.clear_pending_mutations(&batch_keys)?;
-            self.db.set_last_server_seq(resp.server_seq)?;
-        }
+                .await
+            })
+            .await?;
 
         Ok(total_applied_wins > 0)
     }
@@ -1192,6 +1182,34 @@ fn change_set_keys(changes: &SyncChangeSet) -> Vec<(String, String)> {
     keys
 }
 
+/// 按批推送本机变更，写回服务端胜出版本并清理已推送的待推送记录，返回写回的行数。
+///
+/// 推送响应里的 `server_seq` 是该账号的全局序号，可能已包含其他设备推送、本机尚未拉取的变更，
+/// 所以这里不推进 `last_server_seq`，游标只由增量 Pull 推进，避免跳过这些变更。
+async fn push_change_batches<F, Fut>(
+    db: &DbManager,
+    device_id: &str,
+    changes: SyncChangeSet,
+    mut send: F,
+) -> Result<usize, AppError>
+where
+    F: FnMut(SyncPushRequest) -> Fut,
+    Fut: std::future::Future<Output = Result<SyncPushResponse, AppError>>,
+{
+    let mut total_applied_wins = 0usize;
+    for batch in changes.split_into_batches(SYNC_BATCH_MAX_ROWS, SYNC_BATCH_MAX_BYTES) {
+        let batch_keys = change_set_keys(&batch);
+        let resp = send(SyncPushRequest {
+            device_id: device_id.to_string(),
+            changes: batch,
+        })
+        .await?;
+        total_applied_wins += db.apply_remote_changes(&resp.server_wins)?;
+        db.clear_pending_mutations(&batch_keys)?;
+    }
+    Ok(total_applied_wins)
+}
+
 fn should_retry_transport(err: &reqwest::Error) -> bool {
     err.is_timeout() || err.is_connect() || err.is_request() || err.is_body()
 }
@@ -1404,6 +1422,44 @@ mod tests {
                 ("reminder_records".into(), "rec1".into()),
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn push_does_not_advance_pull_cursor_past_other_devices_changes() {
+        let dir = std::env::temp_dir().join(format!("taskreminder-cloud-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = DbManager::new(dir.join("taskreminder.db")).unwrap();
+        db.switch_to_account("user-1").unwrap();
+        // 本机已拉取到序号 10；其他设备随后推送了 11..=41，本机尚未拉取。
+        db.set_last_server_seq(10).unwrap();
+        let task = db.create_task("offline edit", None).unwrap();
+        let pending = db.list_pending_mutations().unwrap();
+        assert_eq!(pending, vec![("tasks".to_string(), task.id.clone())]);
+        let changes = db.load_sync_rows_for_keys(&pending).unwrap();
+
+        let calls = AtomicUsize::new(0);
+        let wins = push_change_batches(&db, "dev-a", changes, |req| {
+            calls.fetch_add(1, Ordering::SeqCst);
+            assert_eq!(req.device_id, "dev-a");
+            assert_eq!(req.changes.tasks.len(), 1);
+            async {
+                Ok::<_, AppError>(SyncPushResponse {
+                    server_seq: 42,
+                    accepted: 1,
+                    rejected: 0,
+                    server_wins: SyncChangeSet::default(),
+                })
+            }
+        })
+        .await
+        .unwrap();
+
+        assert_eq!(wins, 0);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert!(db.list_pending_mutations().unwrap().is_empty());
+        // 游标保持不变，随后的 Pull 才能从 10 之后补齐其他设备的变更。
+        assert_eq!(db.get_cloud_sync_state().unwrap().last_server_seq, 10);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]
