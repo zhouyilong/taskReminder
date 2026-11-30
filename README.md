@@ -128,8 +128,9 @@ pnpm tauri build
 # 1. 复制并编辑环境变量配置（修改数据库密码、JWT_SECRET 等）
 cp deploy/.env.example deploy/.env
 
-# 2. 启动 MySQL 8.0 与云端服务（服务启动时自动执行数据库迁移与初始管理员创建）
-docker compose -f deploy/docker-compose.yml up -d --build
+# 2. 拉取预构建镜像并启动 MySQL 8.0 与云端服务（服务启动时自动执行数据库迁移与初始管理员创建）
+docker compose -f deploy/docker-compose.yml pull
+docker compose -f deploy/docker-compose.yml up -d
 
 # 3. 验证服务健康状态
 curl -fsS http://127.0.0.1:8080/api/v1/health

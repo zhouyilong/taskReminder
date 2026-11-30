@@ -1,0 +1,19 @@
+# 排除与服务端 Rust 构建无关的目录与产物，缩小 Docker Build Context
+.git
+.github
+.claude
+.codex
+.idea
+.DS_Store
+node_modules
+target
+**/target
+dist
+test-results
+src
+src-tauri
+e2e
+docs
+design
+deploy
+scripts

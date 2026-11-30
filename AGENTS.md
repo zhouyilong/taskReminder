@@ -56,7 +56,7 @@
 - `docs/ROADMAP.md`：路线图与版本变更记录；`docs/task/`：版本需求与技术策划文档；`docs/release-notes/`：各版本发布说明。
 - `.github/workflows/ci.yml`：四个任务——`holidays`（校验节假日数据只追加）、`server & core`（MySQL 8.0 + workspace `fmt`/`clippy`/`test`）、`check`（Ubuntu + Windows：`pnpm build`、`pnpm test`、`src-tauri` 的 `fmt`/`clippy`/`test`）、`e2e`（Playwright Chromium）。
 - `.github/workflows/windows-msi.yml`：推送 `v*` tag 或手动触发，在 `windows-latest` 上构建 Windows x86_64 MSI 并上传为 Actions Artifact，配置仓库 Secrets（`TASKREMINDER_SERVER_URL`、`TASKREMINDER_RELEASE_TOKEN`）后可自动调用 `scripts/upload-release.mjs` 上传至自建更新服务。
-- `.github/workflows/server-docker.yml`：推送 `v*` tag 或手动触发构建并推送多架构服务端 Docker 镜像。
+- `.github/workflows/server-docker.yml`：推送 `v*` tag 或手动触发构建并推送服务端 Docker 镜像（`ghcr.io/zhouyilong/task-reminder-server:<版本>` 与 `:latest`，默认仅构建 `linux/amd64`；手动触发时可通过 `platforms` 输入指定多架构）。
 - `scripts/`：`tauri.mjs`（Tauri CLI / VS Dev Shell 包装）、`check-holidays.mjs`（+ `holidays-check.mjs` / `*.spec.mjs`）、`check-release-version.mjs`、`upload-release.mjs`（云端 MSI 发布）。
 
 ---
@@ -97,7 +97,7 @@
    - 根目录 `Cargo.toml`（`[workspace.package].version`，统一控制 `crates/core` 与 `server`）
 2. **必须联动更新的配套文件**：
    - `Cargo.lock`：同步更新 `task_reminder_core` 与 `task_reminder_server` 的 `version`（否则 CI 与 `server/Dockerfile` 的 `--locked` 构建会失败）。
-   - `deploy/docker-compose.yml`：同步更新 `image: task-reminder-server:<版本>`。
+   - `deploy/docker-compose.yml`：同步更新默认镜像 `image: ${SERVER_IMAGE:-ghcr.io/zhouyilong/task-reminder-server:<版本>}`。
    - `e2e/tauri-mock.js`：同步更新模拟返回的客户端与服务端 `version`。
 3. **不要随应用版本误改的独立版本**：
    - `crates/core/src/protocol.rs` 的 `SCHEMA_VERSION`（当前 `3.0.0`）：仅代表云端业务同步数据结构/协议版本，普通迭代**不要改动**（`server/tests/integration.rs` 也会校验它）。
@@ -145,7 +145,32 @@
 
   # 方式 2：用 POST "$SERVER_URL/api/v1/auth/login" 登录，上传时改用 Authorization: Bearer $ADMIN_ACCESS_TOKEN
   ```
-- **服务端 Docker 部署**：在部署目录执行 `docker compose -f deploy/docker-compose.yml up -d --build server`；服务启动时自动执行 `server/migrations/` 中的增量 SQL 迁移，无需手动跑 SQL（升级前建议先用 `mysqldump --no-tablespaces` 备份）。
+
+### 云端服务部署与更新（GHCR 镜像）
+
+- **镜像来源**：推送 `v<版本>` tag 或手动触发 `.github/workflows/server-docker.yml` 后，GitHub Actions 自动构建并推送服务端镜像 `ghcr.io/zhouyilong/task-reminder-server:<版本>` 与 `:latest`（默认仅构建 `linux/amd64` 以匹配当前云主机并跳过 QEMU 仿真；如需多架构可在手动触发时传入 `platforms=linux/amd64,linux/arm64`）。云端直接拉取预构建镜像，不再在云主机上从源码编译 Rust。
+- **部署配置**：`deploy/docker-compose.yml` 默认使用 `image: ${SERVER_IMAGE:-ghcr.io/zhouyilong/task-reminder-server:<版本>}`；如需临时指定版本或回滚，可通过 `deploy/.env` 或命令前传入 `SERVER_IMAGE=...` 覆盖。
+- **线上标准更新步骤**（服务器地址见 `DEFAULT_SERVER_URL`，默认部署目录 `/root/workspace/task-reminder/deploy`）：
+  1. **备份数据库**（升级前先在部署目录上级 `backups/` 保留一份 SQL 备份）：
+     ```bash
+     set -a && source /root/workspace/task-reminder/deploy/.env && set +a
+     mkdir -p /root/workspace/task-reminder/backups
+     docker exec -e MYSQL_PWD="$MYSQL_PASSWORD" task-reminder-mysql mysqldump --no-tablespaces -u"$MYSQL_USER" "$MYSQL_DATABASE" \
+       > /root/workspace/task-reminder/backups/task_reminder-$(date +%Y%m%d-%H%M%S).sql
+     ```
+  2. **同步配置并拉取镜像**：将最新的 `deploy/docker-compose.yml` 同步到服务器（或在服务端直接指定 `SERVER_IMAGE=ghcr.io/zhouyilong/task-reminder-server:<版本>`），在部署目录执行：
+     ```bash
+     cd /root/workspace/task-reminder/deploy
+     docker compose pull server
+     docker compose up -d server
+     ```
+     服务启动时会自动执行 `server/migrations/` 中的增量 SQL 迁移，无需手动执行 SQL。
+  3. **验收检查**：检查容器日志并访问健康接口确认版本号与状态：
+     ```bash
+     docker logs --tail 50 task-reminder-server
+     curl -fsS http://127.0.0.1:8080/api/v1/health
+     ```
+- **本地从源码构建（可选兜底）**：仅在需要离线或本地调试构建镜像时，在仓库根目录执行 `docker build -f server/Dockerfile -t ghcr.io/zhouyilong/task-reminder-server:<版本> .`。
 
 ---
 
