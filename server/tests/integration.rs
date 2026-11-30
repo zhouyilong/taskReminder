@@ -14,12 +14,12 @@ use http_body_util::BodyExt;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use sqlx::mysql::MySqlPoolOptions;
-use task_reminder_core::kinds::{TaskStatus, TaskType, UserRole};
+use task_reminder_core::kinds::{ReminderAction, ReminderKind, TaskStatus, TaskType, UserRole};
 use task_reminder_core::protocol::{
     AdminCreateUserRequest, AdminResetPasswordRequest, AdminUpdateUserRequest, AdminUserSummary,
     AuthTokenResponse, ChangePasswordRequest, HealthResponse, LoginRequest, RefreshRequest,
     SyncChangeSet, SyncMergeRequest, SyncMergeResponse, SyncPullResponse, SyncPushRequest,
-    SyncPushResponse, SyncTaskRow, UpdateProfileRequest, UserInfo,
+    SyncPushResponse, SyncReminderRecordRow, SyncTaskRow, UpdateProfileRequest, UserInfo,
 };
 use tower::ServiceExt;
 
@@ -577,4 +577,117 @@ async fn full_auth_admin_sync_and_isolation_flow() {
     )
     .await;
     assert_eq!(st, StatusCode::NO_CONTENT);
+}
+
+#[tokio::test]
+async fn large_batch_merge_and_push_preserves_all_records() {
+    let _database = TEST_DATABASE.lock().await;
+    let Some(TestApp { app, .. }) = setup_test_app().await else {
+        eprintln!("跳过 MySQL 集成测试：未设置 TEST_DATABASE_URL");
+        return;
+    };
+
+    let (st, bytes) = send_json(
+        &app,
+        Method::POST,
+        "/api/v1/auth/login",
+        None,
+        Some(&LoginRequest {
+            username: "admin".to_string(),
+            password: "AdminPass123!".to_string(),
+            device_id: "dev-bulk-1".to_string(),
+            device_name: "Bulk Tester".to_string(),
+        }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let auth: AuthTokenResponse = parse_json(&bytes);
+
+    let make_record = |idx: usize, updated_at: &str| SyncReminderRecordRow {
+        id: format!("bulk-rec-{idx:04}"),
+        reminder_id: "rem-1".to_string(),
+        description: format!("提醒记录 #{idx}"),
+        reminder_type: ReminderKind::Recurring,
+        trigger_time: "2026-11-30T08:00:00".to_string(),
+        close_time: Some(updated_at.to_string()),
+        action: ReminderAction::Dismissed,
+        updated_at: Some(updated_at.to_string()),
+        deleted_at: None,
+    };
+
+    // 1. 一次 merge 写入 650 条提醒记录（跨越多个 SQL 批次）
+    let merge_records: Vec<SyncReminderRecordRow> = (0..650)
+        .map(|i| make_record(i, "2026-11-30T09:00:00"))
+        .collect();
+    let (st, bytes) = send_json(
+        &app,
+        Method::POST,
+        "/api/v1/sync/merge",
+        Some(&auth.access_token),
+        Some(&SyncMergeRequest {
+            device_id: "dev-bulk-1".to_string(),
+            changes: SyncChangeSet {
+                reminder_records: merge_records,
+                ..Default::default()
+            },
+        }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let merge_resp: SyncMergeResponse = parse_json(&bytes);
+    assert_eq!(merge_resp.summary.uploaded, 650);
+    assert_eq!(merge_resp.server_seq, 650);
+
+    // 2. 分批 push 新增 + 覆盖 + 重复 ID 场景
+    let mut push_records: Vec<SyncReminderRecordRow> = (650..1200)
+        .map(|i| make_record(i, "2026-11-30T10:00:00"))
+        .collect();
+    push_records.push(make_record(0, "2026-11-30T10:05:00"));
+    push_records.push(make_record(0, "2026-11-30T10:10:00"));
+    let (st, bytes) = send_json(
+        &app,
+        Method::POST,
+        "/api/v1/sync/push",
+        Some(&auth.access_token),
+        Some(&SyncPushRequest {
+            device_id: "dev-bulk-2".to_string(),
+            changes: SyncChangeSet {
+                reminder_records: push_records,
+                ..Default::default()
+            },
+        }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let push_resp: SyncPushResponse = parse_json(&bytes);
+    assert_eq!(push_resp.accepted, 552);
+    assert_eq!(push_resp.rejected, 0);
+
+    // 3. 分页 pull 拉回全部 1200 条并确认 rec-0000 保留最新时间戳
+    let mut since = 0i64;
+    let mut pulled = std::collections::HashMap::new();
+    loop {
+        let (st, bytes) = send_json::<()>(
+            &app,
+            Method::GET,
+            &format!("/api/v1/sync/pull?since={since}&limit=500"),
+            Some(&auth.access_token),
+            None,
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+        let resp: SyncPullResponse = parse_json(&bytes);
+        for rec in resp.changes.reminder_records {
+            pulled.insert(rec.id.clone(), rec);
+        }
+        since = resp.server_seq;
+        if !resp.has_more {
+            break;
+        }
+    }
+    assert_eq!(pulled.len(), 1200);
+    assert_eq!(
+        pulled.get("bulk-rec-0000").unwrap().updated_at.as_deref(),
+        Some("2026-11-30T10:10:00")
+    );
 }

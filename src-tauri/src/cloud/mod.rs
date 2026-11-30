@@ -1,5 +1,7 @@
 //! 客户端云端同步引擎（方案 B：统一本地 SQLite + 账号镜像库 + 增量推拉 + SSE 实时通知）。
 
+use std::collections::HashSet;
+use std::path::Path;
 use std::sync::{
     atomic::{AtomicU64, Ordering},
     Arc, Mutex,
@@ -13,9 +15,8 @@ use task_reminder_core::kinds::AppMode;
 use task_reminder_core::protocol::{
     AdminCreateUserRequest, AdminResetPasswordRequest, AdminUpdateUserRequest, AdminUserSummary,
     ApiErrorBody, AuthTokenResponse, ChangePasswordRequest, HealthResponse, LoginRequest,
-    LogoutRequest, RefreshRequest, ServerTimeResponse, SyncMergeRequest, SyncMergeResponse,
-    SyncMergeSummary, SyncPullResponse, SyncPushRequest, SyncPushResponse, UpdateProfileRequest,
-    UserInfo,
+    LogoutRequest, RefreshRequest, ServerTimeResponse, SyncChangeSet, SyncMergeSummary,
+    SyncPullResponse, SyncPushRequest, SyncPushResponse, UpdateProfileRequest, UserInfo,
 };
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::Notify;
@@ -24,7 +25,7 @@ use crate::backup;
 use crate::db::DbManager;
 use crate::errors::AppError;
 use crate::http;
-use crate::models::{BusinessDataCounts, CloudStatus};
+use crate::models::{AppSettings, BusinessDataCounts, CloudStatus};
 use crate::state::AppState;
 use crate::time;
 use crate::tray;
@@ -38,8 +39,17 @@ pub const DEFAULT_SERVER_URL: &str = match option_env!("TASK_REMINDER_DEFAULT_SE
 
 /// 写穿推送防抖时长（毫秒），合并高频连续编辑。
 const PUSH_DEBOUNCE_MS: u64 = 350;
+/// 普通接口单次请求超时时长。
+const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+/// 同步接口（分批 Push / Pull）单次请求超时时长。
+const SYNC_REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 /// 单次 Pull 最大拉取条数。
 const PULL_BATCH_LIMIT: i64 = 500;
+/// 单次 Push / 合并上传最大行数与估算字节上限，避免大数据集单包超时或触发服务端请求体限制。
+const SYNC_BATCH_MAX_ROWS: usize = 200;
+const SYNC_BATCH_MAX_BYTES: usize = 1024 * 1024;
+/// 幂等同步请求遇到瞬时网络错误时的最大重试次数。
+const SYNC_MAX_RETRIES: usize = 2;
 
 /// 规范化服务端地址：空值回退至内置官方地址，校验 `http://` / `https://` 前缀并去掉末尾 `/`。
 pub fn resolve_server_url(configured: &str) -> Result<String, AppError> {
@@ -159,11 +169,15 @@ pub struct CloudSyncService {
 impl CloudSyncService {
     pub fn new(app: AppHandle, db: DbManager) -> Self {
         let client = http::async_client_builder()
-            .timeout(Duration::from_secs(20))
+            .connect_timeout(Duration::from_secs(15))
+            .timeout(DEFAULT_REQUEST_TIMEOUT)
+            .pool_idle_timeout(Duration::from_secs(30))
+            .tcp_keepalive(Duration::from_secs(30))
             .build()
             .expect("构建 HTTP 客户端失败");
         let sse_client = http::async_client_builder()
             .connect_timeout(Duration::from_secs(15))
+            .tcp_keepalive(Duration::from_secs(30))
             .build()
             .expect("构建 SSE HTTP 客户端失败");
         Self {
@@ -321,7 +335,7 @@ impl CloudSyncService {
             .get(format!("{}/api/v1/health", base))
             .send()
             .await
-            .map_err(|e| AppError::Sync(format!("无法连接到服务端: {}", e)))?;
+            .map_err(|e| format_network_error("无法连接到服务端", &e))?;
         parse_response(resp).await
     }
 
@@ -370,7 +384,7 @@ impl CloudSyncService {
             .json(&req)
             .send()
             .await
-            .map_err(|e| AppError::Sync(format!("连接服务端失败: {}", e)))?;
+            .map_err(|e| format_network_error("连接服务端失败", &e))?;
         let auth: AuthTokenResponse = parse_response(resp).await?;
 
         self.apply_auth_response(&auth)?;
@@ -571,34 +585,42 @@ impl CloudSyncService {
         let local_path = self.db.local_db_path();
         let _ = backup::create_backup(&local_path, &time::now(), backup::keep_count(&self.db));
 
+        let was_local = settings.app_mode == AppMode::Local;
         // 切换到账号镜像库
         self.db.switch_to_account(&settings.cloud_user_id)?;
         self.set_runtime_state("syncing", None);
         self.emit_status();
 
-        let merge_summary = if merge_local {
-            // 原 tasks.db 保持不动，导出其完整业务数据提交合并
-            let local_dataset = DbManager::export_all_sync_rows_from(&local_path)?;
-            let resp: SyncMergeResponse = self
-                .authed_json(
-                    Method::POST,
-                    "/api/v1/sync/merge",
-                    Some(&SyncMergeRequest {
-                        device_id: settings.device_id.clone(),
-                        changes: local_dataset.clone(),
-                    }),
-                )
-                .await?;
-            // 先把本地行与远端胜出/独有行合入当前账号镜像库
-            self.db.apply_remote_changes(&local_dataset)?;
-            self.db.apply_remote_changes(&resp.remote_changes)?;
-            self.db.set_last_server_seq(resp.server_seq)?;
-            self.db
-                .record_last_merged_account(&settings.cloud_user_id, &settings.cloud_username)?;
-            Some(resp.summary)
-        } else {
-            self.pull_incremental_locked().await?;
-            None
+        let switch_result: Result<Option<SyncMergeSummary>, AppError> = async {
+            if merge_local {
+                let summary = self
+                    .merge_local_dataset_batched(&local_path, &settings)
+                    .await?;
+                self.db.record_last_merged_account(
+                    &settings.cloud_user_id,
+                    &settings.cloud_username,
+                )?;
+                Ok(Some(summary))
+            } else {
+                self.pull_incremental_locked().await?;
+                Ok(None)
+            }
+        }
+        .await;
+
+        let merge_summary = match switch_result {
+            Ok(summary) => summary,
+            Err(err) => {
+                // 切换失败时回滚活动库指针，避免留在未完成初始化的账号镜像库上
+                if was_local {
+                    self.db.switch_to_local();
+                    self.set_runtime_state("local", None);
+                } else {
+                    self.set_runtime_state("offline", Some(err.to_string()));
+                }
+                self.emit_status();
+                return Err(err);
+            }
         };
 
         self.db.set_app_mode(AppMode::Cloud)?;
@@ -613,6 +635,41 @@ impl CloudSyncService {
             status: self.get_status()?,
             merge_summary,
         })
+    }
+
+    async fn merge_local_dataset_batched(
+        &self,
+        local_path: &Path,
+        settings: &AppSettings,
+    ) -> Result<SyncMergeSummary, AppError> {
+        // 原本地库保持不动，导出完整业务数据后按行数与体积分批推送，
+        // 避免单次全量合并请求体积过大或服务端逐行写库超时，同时兼容旧版服务端。
+        let local_dataset = DbManager::export_all_sync_rows_from(local_path)?;
+        let batches = local_dataset.split_into_batches(SYNC_BATCH_MAX_ROWS, SYNC_BATCH_MAX_BYTES);
+
+        let mut summary = SyncMergeSummary::default();
+        for batch in batches {
+            let resp: SyncPushResponse = self
+                .authed_sync_json(
+                    Method::POST,
+                    "/api/v1/sync/push",
+                    Some(&SyncPushRequest {
+                        device_id: settings.device_id.clone(),
+                        changes: batch.clone(),
+                    }),
+                )
+                .await?;
+            summary.uploaded += resp.accepted;
+            summary.server_wins += resp.rejected;
+            // 先写入本地批次，再应用服务端胜出版本；此处不推进 last_server_seq，
+            // 留待随后的分页 pull 补齐云端已有数据并推进游标。
+            self.db.apply_remote_changes(&batch)?;
+            self.db.apply_remote_changes(&resp.server_wins)?;
+        }
+
+        let pulled_rows = self.pull_incremental_count_locked().await?;
+        summary.server_only = pulled_rows;
+        Ok(summary)
     }
 
     pub async fn preview_switch_to_local(&self) -> Result<SwitchToLocalPreview, AppError> {
@@ -742,7 +799,7 @@ impl CloudSyncService {
             .header(reqwest::header::ACCEPT, "text/event-stream")
             .send()
             .await
-            .map_err(|e| AppError::Sync(format!("SSE 连接失败: {}", e)))?;
+            .map_err(|e| format_network_error("SSE 连接失败", &e))?;
 
         if resp.status() == StatusCode::UNAUTHORIZED || resp.status() == StatusCode::FORBIDDEN {
             // 尝试刷新一次令牌，若刷新也失败则判定认证失效
@@ -872,22 +929,47 @@ impl CloudSyncService {
             self.db.clear_pending_mutations(&pending)?;
             return Ok(false);
         }
-        let device_id = self.db.load_settings()?.device_id;
-        let resp: SyncPushResponse = self
-            .authed_json(
-                Method::POST,
-                "/api/v1/sync/push",
-                Some(&SyncPushRequest { device_id, changes }),
-            )
-            .await?;
 
-        let applied_wins = self.db.apply_remote_changes(&resp.server_wins)?;
-        self.db.clear_pending_mutations(&pending)?;
-        self.db.set_last_server_seq(resp.server_seq)?;
-        Ok(applied_wins > 0)
+        let loaded_keys: HashSet<(String, String)> =
+            change_set_keys(&changes).into_iter().collect();
+        let orphaned: Vec<(String, String)> = pending
+            .into_iter()
+            .filter(|key| !loaded_keys.contains(key))
+            .collect();
+        if !orphaned.is_empty() {
+            self.db.clear_pending_mutations(&orphaned)?;
+        }
+
+        let device_id = self.db.load_settings()?.device_id;
+        let batches = changes.split_into_batches(SYNC_BATCH_MAX_ROWS, SYNC_BATCH_MAX_BYTES);
+        let mut total_applied_wins = 0usize;
+
+        for batch in batches {
+            let batch_keys = change_set_keys(&batch);
+            let resp: SyncPushResponse = self
+                .authed_sync_json(
+                    Method::POST,
+                    "/api/v1/sync/push",
+                    Some(&SyncPushRequest {
+                        device_id: device_id.clone(),
+                        changes: batch,
+                    }),
+                )
+                .await?;
+
+            total_applied_wins += self.db.apply_remote_changes(&resp.server_wins)?;
+            self.db.clear_pending_mutations(&batch_keys)?;
+            self.db.set_last_server_seq(resp.server_seq)?;
+        }
+
+        Ok(total_applied_wins > 0)
     }
 
     async fn pull_incremental_locked(&self) -> Result<bool, AppError> {
+        Ok(self.pull_incremental_count_locked().await? > 0)
+    }
+
+    async fn pull_incremental_count_locked(&self) -> Result<usize, AppError> {
         let mut since = self.db.get_cloud_sync_state()?.last_server_seq;
         let mut total_applied = 0usize;
         loop {
@@ -895,8 +977,9 @@ impl CloudSyncService {
                 "/api/v1/sync/pull?since={}&limit={}",
                 since, PULL_BATCH_LIMIT
             );
-            let resp: SyncPullResponse =
-                self.authed_json::<(), _>(Method::GET, &path, None).await?;
+            let resp: SyncPullResponse = self
+                .authed_sync_json::<(), _>(Method::GET, &path, None)
+                .await?;
             total_applied += self.db.apply_remote_changes(&resp.changes)?;
             since = resp.server_seq.max(since);
             self.db.set_last_server_seq(since)?;
@@ -904,7 +987,7 @@ impl CloudSyncService {
                 break;
             }
         }
-        Ok(total_applied > 0)
+        Ok(total_applied)
     }
 
     async fn calibrate_clock(&self) {
@@ -972,7 +1055,7 @@ impl CloudSyncService {
             .json(&RefreshRequest { refresh_token })
             .send()
             .await
-            .map_err(|e| AppError::Sync(format!("无法连接云端服务: {}", e)))?;
+            .map_err(|e| format_network_error("无法连接云端服务", &e))?;
 
         if resp.status() == StatusCode::UNAUTHORIZED || resp.status() == StatusCode::FORBIDDEN {
             self.access_token
@@ -997,33 +1080,56 @@ impl CloudSyncService {
         path: &str,
         body: Option<&B>,
     ) -> Result<R, AppError> {
+        self.authed_json_with_options(method, path, body, DEFAULT_REQUEST_TIMEOUT, 0)
+            .await
+    }
+
+    async fn authed_sync_json<B: Serialize, R: DeserializeOwned>(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<&B>,
+    ) -> Result<R, AppError> {
+        self.authed_json_with_options(method, path, body, SYNC_REQUEST_TIMEOUT, SYNC_MAX_RETRIES)
+            .await
+    }
+
+    async fn authed_json_with_options<B: Serialize, R: DeserializeOwned>(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<&B>,
+        timeout: Duration,
+        max_retries: usize,
+    ) -> Result<R, AppError> {
         let base = self.server_base_url()?;
         let url = format!("{}{}", base, path);
         let token = self.ensure_access_token().await?;
 
-        let mut req = self
-            .client
-            .request(method.clone(), &url)
-            .bearer_auth(&token);
-        if let Some(b) = body {
-            req = req.json(b);
-        }
-        let resp = req
-            .send()
-            .await
-            .map_err(|e| AppError::Sync(format!("网络请求失败: {}", e)))?;
+        let resp = send_json_with_retry(
+            &self.client,
+            method.clone(),
+            &url,
+            &token,
+            body,
+            timeout,
+            max_retries,
+        )
+        .await?;
 
         if resp.status() == StatusCode::UNAUTHORIZED {
             // Access Token 失效：尝试用 Refresh Token 刷新一次并重发
             let fresh = self.refresh_token_now().await?;
-            let mut retry = self.client.request(method, &url).bearer_auth(&fresh);
-            if let Some(b) = body {
-                retry = retry.json(b);
-            }
-            let retry_resp = retry
-                .send()
-                .await
-                .map_err(|e| AppError::Sync(format!("网络请求失败: {}", e)))?;
+            let retry_resp = send_json_with_retry(
+                &self.client,
+                method,
+                &url,
+                &fresh,
+                body,
+                timeout,
+                max_retries,
+            )
+            .await?;
             return parse_response(retry_resp).await;
         }
 
@@ -1041,7 +1147,7 @@ impl CloudSyncService {
             .bearer_auth(&token)
             .send()
             .await
-            .map_err(|e| AppError::Sync(format!("网络请求失败: {}", e)))?;
+            .map_err(|e| format_network_error("网络请求失败", &e))?;
 
         let resp = if resp.status() == StatusCode::UNAUTHORIZED {
             let fresh = self.refresh_token_now().await?;
@@ -1050,7 +1156,7 @@ impl CloudSyncService {
                 .bearer_auth(&fresh)
                 .send()
                 .await
-                .map_err(|e| AppError::Sync(format!("网络请求失败: {}", e)))?
+                .map_err(|e| format_network_error("网络请求失败", &e))?
         } else {
             resp
         };
@@ -1072,13 +1178,84 @@ impl CloudSyncService {
     }
 }
 
+fn change_set_keys(changes: &SyncChangeSet) -> Vec<(String, String)> {
+    let mut keys = Vec::with_capacity(changes.total_rows());
+    for row in &changes.tasks {
+        keys.push(("tasks".to_string(), row.id.clone()));
+    }
+    for row in &changes.recurring_tasks {
+        keys.push(("recurring_tasks".to_string(), row.id.clone()));
+    }
+    for row in &changes.reminder_records {
+        keys.push(("reminder_records".to_string(), row.id.clone()));
+    }
+    keys
+}
+
+fn should_retry_transport(err: &reqwest::Error) -> bool {
+    err.is_timeout() || err.is_connect() || err.is_request() || err.is_body()
+}
+
+async fn send_json_with_retry<B: Serialize>(
+    client: &reqwest::Client,
+    method: Method,
+    url: &str,
+    bearer_token: &str,
+    body: Option<&B>,
+    timeout: Duration,
+    max_retries: usize,
+) -> Result<reqwest::Response, AppError> {
+    let mut attempt = 0usize;
+    loop {
+        let mut req = client
+            .request(method.clone(), url)
+            .bearer_auth(bearer_token)
+            .timeout(timeout);
+        if let Some(b) = body {
+            req = req.json(b);
+        }
+        match req.send().await {
+            Ok(resp) => return Ok(resp),
+            Err(err) if attempt < max_retries && should_retry_transport(&err) => {
+                attempt += 1;
+                tokio::time::sleep(Duration::from_millis((attempt as u64) * 600)).await;
+            }
+            Err(err) => return Err(format_network_error("网络请求失败", &err)),
+        }
+    }
+}
+
+fn format_error_chain(err: &dyn std::error::Error) -> String {
+    let mut parts = Vec::new();
+    let mut current: Option<&dyn std::error::Error> = Some(err);
+    while let Some(e) = current {
+        let text = e.to_string();
+        if !text.trim().is_empty() && parts.last().map(String::as_str) != Some(text.as_str()) {
+            parts.push(text);
+        }
+        current = e.source();
+    }
+    parts.join(": ")
+}
+
+fn format_network_error(prefix: &str, err: &reqwest::Error) -> AppError {
+    let kind = if err.is_timeout() {
+        "请求超时"
+    } else if err.is_connect() {
+        "无法连接到服务端"
+    } else {
+        prefix
+    };
+    AppError::Sync(format!("{}: {}", kind, format_error_chain(err)))
+}
+
 pub(crate) async fn parse_response<T: DeserializeOwned>(
     resp: reqwest::Response,
 ) -> Result<T, AppError> {
     if resp.status().is_success() {
         resp.json::<T>()
             .await
-            .map_err(|e| AppError::Sync(format!("解析服务端响应失败: {}", e)))
+            .map_err(|e| AppError::Sync(format!("解析服务端响应失败: {}", format_error_chain(&e))))
     } else {
         Err(status_to_error(resp).await)
     }
@@ -1096,12 +1273,193 @@ async fn extract_error_message(resp: reqwest::Response) -> Option<String> {
 
 async fn status_to_error(resp: reqwest::Response) -> AppError {
     let status = resp.status();
-    let msg = extract_error_message(resp)
-        .await
-        .unwrap_or_else(|| format!("服务端返回错误 (HTTP {})", status.as_u16()));
+    let msg = extract_error_message(resp).await.unwrap_or_else(|| {
+        if status == StatusCode::PAYLOAD_TOO_LARGE {
+            "请求数据过大，超出服务端限制 (HTTP 413)".to_string()
+        } else {
+            format!("服务端返回错误 (HTTP {})", status.as_u16())
+        }
+    });
     if status == StatusCode::UNAUTHORIZED {
         AppError::Auth(msg)
     } else {
         AppError::Sync(msg)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use task_reminder_core::kinds::{
+        ReminderAction, ReminderKind, RepeatMode, TaskStatus, TaskType,
+    };
+    use task_reminder_core::protocol::{SyncRecurringTaskRow, SyncReminderRecordRow, SyncTaskRow};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    #[derive(Debug)]
+    struct InnerErr(&'static str);
+    impl std::fmt::Display for InnerErr {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str(self.0)
+        }
+    }
+    impl std::error::Error for InnerErr {}
+
+    #[derive(Debug)]
+    struct OuterErr(&'static str, InnerErr);
+    impl std::fmt::Display for OuterErr {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str(self.0)
+        }
+    }
+    impl std::error::Error for OuterErr {
+        fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+            Some(&self.1)
+        }
+    }
+
+    #[test]
+    fn format_error_chain_includes_nested_sources() {
+        let err = OuterErr("error sending request", InnerErr("operation timed out"));
+        assert_eq!(
+            format_error_chain(&err),
+            "error sending request: operation timed out"
+        );
+    }
+
+    #[test]
+    fn change_set_keys_covers_all_three_tables() {
+        let set = SyncChangeSet {
+            tasks: vec![SyncTaskRow {
+                id: "t1".into(),
+                description: "d".into(),
+                task_type: TaskType::OneTime,
+                status: TaskStatus::Pending,
+                created_at: "2026-11-30T09:00:00".into(),
+                completed_at: None,
+                reminder_time: None,
+                updated_at: None,
+                deleted_at: None,
+                sticky_content: String::new(),
+                sticky_pos_x: 48.0,
+                sticky_pos_y: 76.0,
+                sticky_is_open: false,
+                sticky_width: 420.0,
+                sticky_height: 300.0,
+                tags: String::new(),
+                priority: 0,
+                due_at: None,
+                sticky_color: String::new(),
+                sort_order: None,
+                project: String::new(),
+                urgent: false,
+            }],
+            recurring_tasks: vec![SyncRecurringTaskRow {
+                id: "r1".into(),
+                description: "r".into(),
+                task_type: TaskType::Recurring,
+                status: TaskStatus::Pending,
+                created_at: "2026-11-30T09:00:00".into(),
+                completed_at: None,
+                interval_minutes: 60,
+                last_triggered: None,
+                next_trigger: "2026-11-30T10:00:00".into(),
+                is_paused: false,
+                start_time: None,
+                end_time: None,
+                updated_at: None,
+                deleted_at: None,
+                repeat_mode: RepeatMode::IntervalRange,
+                schedule_time: None,
+                schedule_weekday: None,
+                schedule_day: None,
+                cron_expression: None,
+                schedule_weekdays: None,
+                tags: String::new(),
+                ends_on: None,
+                remaining_count: None,
+                temp_trigger: None,
+                temp_replaces: None,
+            }],
+            reminder_records: vec![SyncReminderRecordRow {
+                id: "rec1".into(),
+                reminder_id: "r1".into(),
+                description: "rec".into(),
+                reminder_type: ReminderKind::Recurring,
+                trigger_time: "2026-11-30T09:00:00".into(),
+                close_time: None,
+                action: ReminderAction::Dismissed,
+                updated_at: None,
+                deleted_at: None,
+            }],
+        };
+
+        assert_eq!(
+            change_set_keys(&set),
+            vec![
+                ("tasks".into(), "t1".into()),
+                ("recurring_tasks".into(), "r1".into()),
+                ("reminder_records".into(), "rec1".into()),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn send_json_with_retry_recovers_from_transient_connection_drop() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let hits = Arc::new(AtomicUsize::new(0));
+        let server_hits = hits.clone();
+
+        let server = tokio::spawn(async move {
+            loop {
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    break;
+                };
+                let n = server_hits.fetch_add(1, Ordering::SeqCst);
+                let mut buf = [0u8; 1024];
+                let _ = socket.read(&mut buf).await;
+                if n == 0 {
+                    // 第一次模拟瞬时断连
+                    drop(socket);
+                    continue;
+                }
+                let body = r#"{"serverSeq":1,"accepted":1,"rejected":0,"serverWins":{"tasks":[],"recurringTasks":[],"reminderRecords":[]}}"#;
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = socket.write_all(resp.as_bytes()).await;
+                break;
+            }
+        });
+
+        let client = http::async_client_builder()
+            .timeout(Duration::from_secs(5))
+            .build()
+            .unwrap();
+        let payload = SyncPushRequest {
+            device_id: "dev-1".into(),
+            changes: SyncChangeSet::default(),
+        };
+        let resp = send_json_with_retry(
+            &client,
+            Method::POST,
+            &format!("http://{}/api/v1/sync/push", addr),
+            "test-token",
+            Some(&payload),
+            Duration::from_secs(5),
+            2,
+        )
+        .await
+        .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let parsed: SyncPushResponse = parse_response(resp).await.unwrap();
+        assert_eq!(parsed.accepted, 1);
+        assert_eq!(hits.load(Ordering::SeqCst), 2);
+        server.await.unwrap();
     }
 }
