@@ -11,7 +11,7 @@ use axum::{
 };
 use futures_core::Stream;
 use serde::Deserialize;
-use sqlx::{MySql, Row, Transaction};
+use sqlx::{MySql, QueryBuilder, Row, Transaction};
 use task_reminder_core::kinds::{ReminderAction, ReminderKind, RepeatMode, TaskStatus, TaskType};
 use task_reminder_core::lww::is_incoming_newer;
 use task_reminder_core::protocol::{
@@ -28,6 +28,9 @@ use crate::state::AppState;
 
 const DEFAULT_PULL_LIMIT: i64 = 500;
 const MAX_PULL_LIMIT: i64 = 2000;
+const SQL_IN_CHUNK_SIZE: usize = 500;
+const SQL_UPSERT_MAX_ROWS: usize = 200;
+const SQL_UPSERT_MAX_BYTES: usize = 2 * 1024 * 1024;
 
 #[derive(Deserialize)]
 pub struct PullQuery {
@@ -155,189 +158,359 @@ const SELECT_RECURRING_COLS: &str = "id, description, type, status, created_at, 
 const SELECT_RECORD_COLS: &str = "id, reminder_id, description, type, trigger_time, close_time,
     action, updated_at, deleted_at, server_seq";
 
-async fn upsert_task(
+struct PendingUpserts<'a, T> {
+    rows: Vec<(&'a T, i64)>,
+    index_by_id: HashMap<&'a str, usize>,
+}
+
+impl<'a, T> Default for PendingUpserts<'a, T> {
+    fn default() -> Self {
+        Self {
+            rows: Vec::new(),
+            index_by_id: HashMap::new(),
+        }
+    }
+}
+
+impl<'a, T> PendingUpserts<'a, T> {
+    fn record(&mut self, id: &'a str, row: &'a T, seq: i64) {
+        if let Some(&idx) = self.index_by_id.get(id) {
+            self.rows[idx] = (row, seq);
+        } else {
+            let idx = self.rows.len();
+            self.rows.push((row, seq));
+            self.index_by_id.insert(id, idx);
+        }
+    }
+}
+
+fn slice_sql_batches<'a, T, F>(
+    rows: &'a [(&'a T, i64)],
+    max_rows: usize,
+    max_bytes: usize,
+    mut estimate: F,
+) -> Vec<&'a [(&'a T, i64)]>
+where
+    F: FnMut(&T) -> usize,
+{
+    if rows.is_empty() {
+        return Vec::new();
+    }
+    let max_rows = max_rows.max(1);
+    let max_bytes = max_bytes.max(1);
+    let mut batches = Vec::new();
+    let mut start = 0usize;
+    let mut count = 0usize;
+    let mut bytes = 0usize;
+
+    for (idx, (row, _)) in rows.iter().enumerate() {
+        let row_bytes = estimate(row);
+        if count > 0 && (count >= max_rows || bytes.saturating_add(row_bytes) > max_bytes) {
+            batches.push(&rows[start..idx]);
+            start = idx;
+            count = 0;
+            bytes = 0;
+        }
+        count += 1;
+        bytes = bytes.saturating_add(row_bytes);
+    }
+    if start < rows.len() {
+        batches.push(&rows[start..]);
+    }
+    batches
+}
+
+async fn fetch_existing_tasks(
     tx: &mut Transaction<'_, MySql>,
     user_id: &str,
-    row: &SyncTaskRow,
-    seq: i64,
+    ids: &[&str],
+) -> Result<HashMap<String, SyncTaskRow>, sqlx::Error> {
+    let mut existing = HashMap::new();
+    if ids.is_empty() {
+        return Ok(existing);
+    }
+    for chunk in ids.chunks(SQL_IN_CHUNK_SIZE) {
+        let mut qb = QueryBuilder::<MySql>::new(format!(
+            "SELECT {} FROM tasks WHERE user_id = ",
+            SELECT_TASK_COLS
+        ));
+        qb.push_bind(user_id);
+        qb.push(" AND id IN (");
+        let mut separated = qb.separated(", ");
+        for id in chunk {
+            separated.push_bind(*id);
+        }
+        separated.push_unseparated(")");
+        let rows = qb.build().fetch_all(&mut **tx).await?;
+        for r in &rows {
+            let (item, _) = task_from_row(r)?;
+            existing.insert(item.id.clone(), item);
+        }
+    }
+    Ok(existing)
+}
+
+async fn fetch_existing_recurring(
+    tx: &mut Transaction<'_, MySql>,
+    user_id: &str,
+    ids: &[&str],
+) -> Result<HashMap<String, SyncRecurringTaskRow>, sqlx::Error> {
+    let mut existing = HashMap::new();
+    if ids.is_empty() {
+        return Ok(existing);
+    }
+    for chunk in ids.chunks(SQL_IN_CHUNK_SIZE) {
+        let mut qb = QueryBuilder::<MySql>::new(format!(
+            "SELECT {} FROM recurring_tasks WHERE user_id = ",
+            SELECT_RECURRING_COLS
+        ));
+        qb.push_bind(user_id);
+        qb.push(" AND id IN (");
+        let mut separated = qb.separated(", ");
+        for id in chunk {
+            separated.push_bind(*id);
+        }
+        separated.push_unseparated(")");
+        let rows = qb.build().fetch_all(&mut **tx).await?;
+        for r in &rows {
+            let (item, _) = recurring_from_row(r)?;
+            existing.insert(item.id.clone(), item);
+        }
+    }
+    Ok(existing)
+}
+
+async fn fetch_existing_records(
+    tx: &mut Transaction<'_, MySql>,
+    user_id: &str,
+    ids: &[&str],
+) -> Result<HashMap<String, SyncReminderRecordRow>, sqlx::Error> {
+    let mut existing = HashMap::new();
+    if ids.is_empty() {
+        return Ok(existing);
+    }
+    for chunk in ids.chunks(SQL_IN_CHUNK_SIZE) {
+        let mut qb = QueryBuilder::<MySql>::new(format!(
+            "SELECT {} FROM reminder_records WHERE user_id = ",
+            SELECT_RECORD_COLS
+        ));
+        qb.push_bind(user_id);
+        qb.push(" AND id IN (");
+        let mut separated = qb.separated(", ");
+        for id in chunk {
+            separated.push_bind(*id);
+        }
+        separated.push_unseparated(")");
+        let rows = qb.build().fetch_all(&mut **tx).await?;
+        for r in &rows {
+            let (item, _) = record_from_row(r)?;
+            existing.insert(item.id.clone(), item);
+        }
+    }
+    Ok(existing)
+}
+
+async fn upsert_tasks_batch(
+    tx: &mut Transaction<'_, MySql>,
+    user_id: &str,
+    rows: &[(&SyncTaskRow, i64)],
 ) -> Result<(), sqlx::Error> {
-    sqlx::query(
-        "INSERT INTO tasks (
-            user_id, id, description, type, status, created_at, completed_at, reminder_time,
-            updated_at, deleted_at, sticky_content, sticky_pos_x, sticky_pos_y, sticky_is_open,
-            sticky_width, sticky_height, tags, priority, due_at, sticky_color, sort_order,
-            project, urgent, server_seq
-        ) VALUES (
-            ?, ?, ?, ?, ?, ?, ?, ?,
-            ?, ?, ?, ?, ?, ?,
-            ?, ?, ?, ?, ?, ?, ?,
-            ?, ?, ?
-        ) ON DUPLICATE KEY UPDATE
-            description = VALUES(description),
-            type = VALUES(type),
-            status = VALUES(status),
-            created_at = VALUES(created_at),
-            completed_at = VALUES(completed_at),
-            reminder_time = VALUES(reminder_time),
-            updated_at = VALUES(updated_at),
-            deleted_at = VALUES(deleted_at),
-            sticky_content = VALUES(sticky_content),
-            sticky_pos_x = VALUES(sticky_pos_x),
-            sticky_pos_y = VALUES(sticky_pos_y),
-            sticky_is_open = VALUES(sticky_is_open),
-            sticky_width = VALUES(sticky_width),
-            sticky_height = VALUES(sticky_height),
-            tags = VALUES(tags),
-            priority = VALUES(priority),
-            due_at = VALUES(due_at),
-            sticky_color = VALUES(sticky_color),
-            sort_order = VALUES(sort_order),
-            project = VALUES(project),
-            urgent = VALUES(urgent),
-            server_seq = VALUES(server_seq)",
-    )
-    .bind(user_id)
-    .bind(&row.id)
-    .bind(&row.description)
-    .bind(row.task_type.as_str())
-    .bind(row.status.as_str())
-    .bind(&row.created_at)
-    .bind(&row.completed_at)
-    .bind(&row.reminder_time)
-    .bind(&row.updated_at)
-    .bind(&row.deleted_at)
-    .bind(&row.sticky_content)
-    .bind(row.sticky_pos_x)
-    .bind(row.sticky_pos_y)
-    .bind(if row.sticky_is_open { 1i8 } else { 0i8 })
-    .bind(row.sticky_width)
-    .bind(row.sticky_height)
-    .bind(&row.tags)
-    .bind(row.priority as i32)
-    .bind(&row.due_at)
-    .bind(&row.sticky_color)
-    .bind(row.sort_order)
-    .bind(&row.project)
-    .bind(if row.urgent { 1i8 } else { 0i8 })
-    .bind(seq)
-    .execute(&mut **tx)
-    .await?;
+    for batch in slice_sql_batches(
+        rows,
+        SQL_UPSERT_MAX_ROWS,
+        SQL_UPSERT_MAX_BYTES,
+        SyncTaskRow::estimated_json_bytes,
+    ) {
+        let mut qb = QueryBuilder::<MySql>::new(
+            "INSERT INTO tasks (
+                user_id, id, description, type, status, created_at, completed_at, reminder_time,
+                updated_at, deleted_at, sticky_content, sticky_pos_x, sticky_pos_y, sticky_is_open,
+                sticky_width, sticky_height, tags, priority, due_at, sticky_color, sort_order,
+                project, urgent, server_seq
+            ) ",
+        );
+        qb.push_values(batch, |mut b, (row, seq)| {
+            b.push_bind(user_id)
+                .push_bind(&row.id)
+                .push_bind(&row.description)
+                .push_bind(row.task_type.as_str())
+                .push_bind(row.status.as_str())
+                .push_bind(&row.created_at)
+                .push_bind(&row.completed_at)
+                .push_bind(&row.reminder_time)
+                .push_bind(&row.updated_at)
+                .push_bind(&row.deleted_at)
+                .push_bind(&row.sticky_content)
+                .push_bind(row.sticky_pos_x)
+                .push_bind(row.sticky_pos_y)
+                .push_bind(if row.sticky_is_open { 1i8 } else { 0i8 })
+                .push_bind(row.sticky_width)
+                .push_bind(row.sticky_height)
+                .push_bind(&row.tags)
+                .push_bind(row.priority as i32)
+                .push_bind(&row.due_at)
+                .push_bind(&row.sticky_color)
+                .push_bind(row.sort_order)
+                .push_bind(&row.project)
+                .push_bind(if row.urgent { 1i8 } else { 0i8 })
+                .push_bind(*seq);
+        });
+        qb.push(
+            " ON DUPLICATE KEY UPDATE
+                description = VALUES(description),
+                type = VALUES(type),
+                status = VALUES(status),
+                created_at = VALUES(created_at),
+                completed_at = VALUES(completed_at),
+                reminder_time = VALUES(reminder_time),
+                updated_at = VALUES(updated_at),
+                deleted_at = VALUES(deleted_at),
+                sticky_content = VALUES(sticky_content),
+                sticky_pos_x = VALUES(sticky_pos_x),
+                sticky_pos_y = VALUES(sticky_pos_y),
+                sticky_is_open = VALUES(sticky_is_open),
+                sticky_width = VALUES(sticky_width),
+                sticky_height = VALUES(sticky_height),
+                tags = VALUES(tags),
+                priority = VALUES(priority),
+                due_at = VALUES(due_at),
+                sticky_color = VALUES(sticky_color),
+                sort_order = VALUES(sort_order),
+                project = VALUES(project),
+                urgent = VALUES(urgent),
+                server_seq = VALUES(server_seq)",
+        );
+        qb.build().execute(&mut **tx).await?;
+    }
     Ok(())
 }
 
-async fn upsert_recurring(
+async fn upsert_recurring_batch(
     tx: &mut Transaction<'_, MySql>,
     user_id: &str,
-    row: &SyncRecurringTaskRow,
-    seq: i64,
+    rows: &[(&SyncRecurringTaskRow, i64)],
 ) -> Result<(), sqlx::Error> {
-    sqlx::query(
-        "INSERT INTO recurring_tasks (
-            user_id, id, description, type, status, created_at, completed_at,
-            interval_minutes, last_triggered, next_trigger, is_paused, start_time, end_time,
-            updated_at, deleted_at, repeat_mode, schedule_time, schedule_weekday, schedule_day,
-            cron_expression, schedule_weekdays, tags, ends_on, remaining_count, temp_trigger,
-            temp_replaces, server_seq
-        ) VALUES (
-            ?, ?, ?, ?, ?, ?, ?,
-            ?, ?, ?, ?, ?, ?,
-            ?, ?, ?, ?, ?, ?,
-            ?, ?, ?, ?, ?, ?,
-            ?, ?
-        ) ON DUPLICATE KEY UPDATE
-            description = VALUES(description),
-            type = VALUES(type),
-            status = VALUES(status),
-            created_at = VALUES(created_at),
-            completed_at = VALUES(completed_at),
-            interval_minutes = VALUES(interval_minutes),
-            last_triggered = VALUES(last_triggered),
-            next_trigger = VALUES(next_trigger),
-            is_paused = VALUES(is_paused),
-            start_time = VALUES(start_time),
-            end_time = VALUES(end_time),
-            updated_at = VALUES(updated_at),
-            deleted_at = VALUES(deleted_at),
-            repeat_mode = VALUES(repeat_mode),
-            schedule_time = VALUES(schedule_time),
-            schedule_weekday = VALUES(schedule_weekday),
-            schedule_day = VALUES(schedule_day),
-            cron_expression = VALUES(cron_expression),
-            schedule_weekdays = VALUES(schedule_weekdays),
-            tags = VALUES(tags),
-            ends_on = VALUES(ends_on),
-            remaining_count = VALUES(remaining_count),
-            temp_trigger = VALUES(temp_trigger),
-            temp_replaces = VALUES(temp_replaces),
-            server_seq = VALUES(server_seq)",
-    )
-    .bind(user_id)
-    .bind(&row.id)
-    .bind(&row.description)
-    .bind(row.task_type.as_str())
-    .bind(row.status.as_str())
-    .bind(&row.created_at)
-    .bind(&row.completed_at)
-    .bind(row.interval_minutes as i32)
-    .bind(&row.last_triggered)
-    .bind(&row.next_trigger)
-    .bind(if row.is_paused { 1i8 } else { 0i8 })
-    .bind(&row.start_time)
-    .bind(&row.end_time)
-    .bind(&row.updated_at)
-    .bind(&row.deleted_at)
-    .bind(row.repeat_mode.as_str())
-    .bind(&row.schedule_time)
-    .bind(row.schedule_weekday.map(|v| v as i32))
-    .bind(row.schedule_day.map(|v| v as i32))
-    .bind(&row.cron_expression)
-    .bind(row.schedule_weekdays.map(|v| v as i32))
-    .bind(&row.tags)
-    .bind(&row.ends_on)
-    .bind(row.remaining_count.map(|v| v as i32))
-    .bind(&row.temp_trigger)
-    .bind(&row.temp_replaces)
-    .bind(seq)
-    .execute(&mut **tx)
-    .await?;
+    for batch in slice_sql_batches(
+        rows,
+        SQL_UPSERT_MAX_ROWS,
+        SQL_UPSERT_MAX_BYTES,
+        SyncRecurringTaskRow::estimated_json_bytes,
+    ) {
+        let mut qb = QueryBuilder::<MySql>::new(
+            "INSERT INTO recurring_tasks (
+                user_id, id, description, type, status, created_at, completed_at,
+                interval_minutes, last_triggered, next_trigger, is_paused, start_time, end_time,
+                updated_at, deleted_at, repeat_mode, schedule_time, schedule_weekday, schedule_day,
+                cron_expression, schedule_weekdays, tags, ends_on, remaining_count, temp_trigger,
+                temp_replaces, server_seq
+            ) ",
+        );
+        qb.push_values(batch, |mut b, (row, seq)| {
+            b.push_bind(user_id)
+                .push_bind(&row.id)
+                .push_bind(&row.description)
+                .push_bind(row.task_type.as_str())
+                .push_bind(row.status.as_str())
+                .push_bind(&row.created_at)
+                .push_bind(&row.completed_at)
+                .push_bind(row.interval_minutes as i32)
+                .push_bind(&row.last_triggered)
+                .push_bind(&row.next_trigger)
+                .push_bind(if row.is_paused { 1i8 } else { 0i8 })
+                .push_bind(&row.start_time)
+                .push_bind(&row.end_time)
+                .push_bind(&row.updated_at)
+                .push_bind(&row.deleted_at)
+                .push_bind(row.repeat_mode.as_str())
+                .push_bind(&row.schedule_time)
+                .push_bind(row.schedule_weekday.map(|v| v as i32))
+                .push_bind(row.schedule_day.map(|v| v as i32))
+                .push_bind(&row.cron_expression)
+                .push_bind(row.schedule_weekdays.map(|v| v as i32))
+                .push_bind(&row.tags)
+                .push_bind(&row.ends_on)
+                .push_bind(row.remaining_count.map(|v| v as i32))
+                .push_bind(&row.temp_trigger)
+                .push_bind(&row.temp_replaces)
+                .push_bind(*seq);
+        });
+        qb.push(
+            " ON DUPLICATE KEY UPDATE
+                description = VALUES(description),
+                type = VALUES(type),
+                status = VALUES(status),
+                created_at = VALUES(created_at),
+                completed_at = VALUES(completed_at),
+                interval_minutes = VALUES(interval_minutes),
+                last_triggered = VALUES(last_triggered),
+                next_trigger = VALUES(next_trigger),
+                is_paused = VALUES(is_paused),
+                start_time = VALUES(start_time),
+                end_time = VALUES(end_time),
+                updated_at = VALUES(updated_at),
+                deleted_at = VALUES(deleted_at),
+                repeat_mode = VALUES(repeat_mode),
+                schedule_time = VALUES(schedule_time),
+                schedule_weekday = VALUES(schedule_weekday),
+                schedule_day = VALUES(schedule_day),
+                cron_expression = VALUES(cron_expression),
+                schedule_weekdays = VALUES(schedule_weekdays),
+                tags = VALUES(tags),
+                ends_on = VALUES(ends_on),
+                remaining_count = VALUES(remaining_count),
+                temp_trigger = VALUES(temp_trigger),
+                temp_replaces = VALUES(temp_replaces),
+                server_seq = VALUES(server_seq)",
+        );
+        qb.build().execute(&mut **tx).await?;
+    }
     Ok(())
 }
 
-async fn upsert_record(
+async fn upsert_records_batch(
     tx: &mut Transaction<'_, MySql>,
     user_id: &str,
-    row: &SyncReminderRecordRow,
-    seq: i64,
+    rows: &[(&SyncReminderRecordRow, i64)],
 ) -> Result<(), sqlx::Error> {
-    sqlx::query(
-        "INSERT INTO reminder_records (
-            user_id, id, reminder_id, description, type, trigger_time, close_time,
-            action, updated_at, deleted_at, server_seq
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON DUPLICATE KEY UPDATE
-            reminder_id = VALUES(reminder_id),
-            description = VALUES(description),
-            type = VALUES(type),
-            trigger_time = VALUES(trigger_time),
-            close_time = VALUES(close_time),
-            action = VALUES(action),
-            updated_at = VALUES(updated_at),
-            deleted_at = VALUES(deleted_at),
-            server_seq = VALUES(server_seq)",
-    )
-    .bind(user_id)
-    .bind(&row.id)
-    .bind(&row.reminder_id)
-    .bind(&row.description)
-    .bind(row.reminder_type.as_str())
-    .bind(&row.trigger_time)
-    .bind(&row.close_time)
-    .bind(row.action.as_str())
-    .bind(&row.updated_at)
-    .bind(&row.deleted_at)
-    .bind(seq)
-    .execute(&mut **tx)
-    .await?;
+    for batch in slice_sql_batches(
+        rows,
+        SQL_UPSERT_MAX_ROWS,
+        SQL_UPSERT_MAX_BYTES,
+        SyncReminderRecordRow::estimated_json_bytes,
+    ) {
+        let mut qb = QueryBuilder::<MySql>::new(
+            "INSERT INTO reminder_records (
+                user_id, id, reminder_id, description, type, trigger_time, close_time,
+                action, updated_at, deleted_at, server_seq
+            ) ",
+        );
+        qb.push_values(batch, |mut b, (row, seq)| {
+            b.push_bind(user_id)
+                .push_bind(&row.id)
+                .push_bind(&row.reminder_id)
+                .push_bind(&row.description)
+                .push_bind(row.reminder_type.as_str())
+                .push_bind(&row.trigger_time)
+                .push_bind(&row.close_time)
+                .push_bind(row.action.as_str())
+                .push_bind(&row.updated_at)
+                .push_bind(&row.deleted_at)
+                .push_bind(*seq);
+        });
+        qb.push(
+            " ON DUPLICATE KEY UPDATE
+                reminder_id = VALUES(reminder_id),
+                description = VALUES(description),
+                type = VALUES(type),
+                trigger_time = VALUES(trigger_time),
+                close_time = VALUES(close_time),
+                action = VALUES(action),
+                updated_at = VALUES(updated_at),
+                deleted_at = VALUES(deleted_at),
+                server_seq = VALUES(server_seq)",
+        );
+        qb.build().execute(&mut **tx).await?;
+    }
     Ok(())
 }
 
@@ -461,33 +634,40 @@ pub async fn push(
     let mut rejected = 0usize;
     let mut server_wins = SyncChangeSet::default();
 
-    let select_task_one = format!(
-        "SELECT {} FROM tasks WHERE user_id = ? AND id = ?",
-        SELECT_TASK_COLS
-    );
+    // 1. tasks
+    let task_ids: Vec<&str> = {
+        let mut seen = HashSet::new();
+        payload
+            .changes
+            .tasks
+            .iter()
+            .filter_map(|r| {
+                if !r.id.trim().is_empty() && seen.insert(r.id.as_str()) {
+                    Some(r.id.as_str())
+                } else {
+                    None
+                }
+            })
+            .collect()
+    };
+    let mut existing_tasks = fetch_existing_tasks(&mut tx, &auth.user_id, &task_ids).await?;
+    let mut task_upserts = PendingUpserts::default();
     for incoming in &payload.changes.tasks {
         if incoming.id.trim().is_empty() {
             continue;
         }
-        let existing = sqlx::query(&select_task_one)
-            .bind(&auth.user_id)
-            .bind(&incoming.id)
-            .fetch_optional(&mut *tx)
-            .await?
-            .map(|r| task_from_row(&r))
-            .transpose()?
-            .map(|(r, _)| r);
-
-        match existing {
+        match existing_tasks.get(&incoming.id) {
             None => {
                 seq += 1;
-                upsert_task(&mut tx, &auth.user_id, incoming, seq).await?;
+                task_upserts.record(&incoming.id, incoming, seq);
+                existing_tasks.insert(incoming.id.clone(), incoming.clone());
                 accepted += 1;
             }
-            Some(ref existing_row) => {
+            Some(existing_row) => {
                 if is_incoming_newer(existing_row.compare_time(), incoming.compare_time()) {
                     seq += 1;
-                    upsert_task(&mut tx, &auth.user_id, incoming, seq).await?;
+                    task_upserts.record(&incoming.id, incoming, seq);
+                    existing_tasks.insert(incoming.id.clone(), incoming.clone());
                     accepted += 1;
                 } else if existing_row == incoming {
                     accepted += 1;
@@ -498,34 +678,42 @@ pub async fn push(
             }
         }
     }
+    upsert_tasks_batch(&mut tx, &auth.user_id, &task_upserts.rows).await?;
 
-    let select_rec_one = format!(
-        "SELECT {} FROM recurring_tasks WHERE user_id = ? AND id = ?",
-        SELECT_RECURRING_COLS
-    );
+    // 2. recurring_tasks
+    let rec_ids: Vec<&str> = {
+        let mut seen = HashSet::new();
+        payload
+            .changes
+            .recurring_tasks
+            .iter()
+            .filter_map(|r| {
+                if !r.id.trim().is_empty() && seen.insert(r.id.as_str()) {
+                    Some(r.id.as_str())
+                } else {
+                    None
+                }
+            })
+            .collect()
+    };
+    let mut existing_recs = fetch_existing_recurring(&mut tx, &auth.user_id, &rec_ids).await?;
+    let mut rec_upserts = PendingUpserts::default();
     for incoming in &payload.changes.recurring_tasks {
         if incoming.id.trim().is_empty() {
             continue;
         }
-        let existing = sqlx::query(&select_rec_one)
-            .bind(&auth.user_id)
-            .bind(&incoming.id)
-            .fetch_optional(&mut *tx)
-            .await?
-            .map(|r| recurring_from_row(&r))
-            .transpose()?
-            .map(|(r, _)| r);
-
-        match existing {
+        match existing_recs.get(&incoming.id) {
             None => {
                 seq += 1;
-                upsert_recurring(&mut tx, &auth.user_id, incoming, seq).await?;
+                rec_upserts.record(&incoming.id, incoming, seq);
+                existing_recs.insert(incoming.id.clone(), incoming.clone());
                 accepted += 1;
             }
-            Some(ref existing_row) => {
+            Some(existing_row) => {
                 if is_incoming_newer(existing_row.compare_time(), incoming.compare_time()) {
                     seq += 1;
-                    upsert_recurring(&mut tx, &auth.user_id, incoming, seq).await?;
+                    rec_upserts.record(&incoming.id, incoming, seq);
+                    existing_recs.insert(incoming.id.clone(), incoming.clone());
                     accepted += 1;
                 } else if existing_row == incoming {
                     accepted += 1;
@@ -536,34 +724,42 @@ pub async fn push(
             }
         }
     }
+    upsert_recurring_batch(&mut tx, &auth.user_id, &rec_upserts.rows).await?;
 
-    let select_record_one = format!(
-        "SELECT {} FROM reminder_records WHERE user_id = ? AND id = ?",
-        SELECT_RECORD_COLS
-    );
+    // 3. reminder_records
+    let record_ids: Vec<&str> = {
+        let mut seen = HashSet::new();
+        payload
+            .changes
+            .reminder_records
+            .iter()
+            .filter_map(|r| {
+                if !r.id.trim().is_empty() && seen.insert(r.id.as_str()) {
+                    Some(r.id.as_str())
+                } else {
+                    None
+                }
+            })
+            .collect()
+    };
+    let mut existing_records = fetch_existing_records(&mut tx, &auth.user_id, &record_ids).await?;
+    let mut record_upserts = PendingUpserts::default();
     for incoming in &payload.changes.reminder_records {
         if incoming.id.trim().is_empty() {
             continue;
         }
-        let existing = sqlx::query(&select_record_one)
-            .bind(&auth.user_id)
-            .bind(&incoming.id)
-            .fetch_optional(&mut *tx)
-            .await?
-            .map(|r| record_from_row(&r))
-            .transpose()?
-            .map(|(r, _)| r);
-
-        match existing {
+        match existing_records.get(&incoming.id) {
             None => {
                 seq += 1;
-                upsert_record(&mut tx, &auth.user_id, incoming, seq).await?;
+                record_upserts.record(&incoming.id, incoming, seq);
+                existing_records.insert(incoming.id.clone(), incoming.clone());
                 accepted += 1;
             }
-            Some(ref existing_row) => {
+            Some(existing_row) => {
                 if is_incoming_newer(existing_row.compare_time(), incoming.compare_time()) {
                     seq += 1;
-                    upsert_record(&mut tx, &auth.user_id, incoming, seq).await?;
+                    record_upserts.record(&incoming.id, incoming, seq);
+                    existing_records.insert(incoming.id.clone(), incoming.clone());
                     accepted += 1;
                 } else if existing_row == incoming {
                     accepted += 1;
@@ -574,6 +770,7 @@ pub async fn push(
             }
         }
     }
+    upsert_records_batch(&mut tx, &auth.user_id, &record_upserts.rows).await?;
 
     if seq != initial_seq {
         sqlx::query("UPDATE users SET sync_seq = ? WHERE id = ?")
@@ -634,6 +831,7 @@ pub async fn merge(
         existing_tasks.insert(item.id.clone(), item);
     }
     let mut seen_tasks = HashSet::new();
+    let mut tasks_to_upsert = Vec::new();
     for incoming in &payload.changes.tasks {
         if incoming.id.trim().is_empty() || !seen_tasks.insert(incoming.id.clone()) {
             continue;
@@ -641,13 +839,13 @@ pub async fn merge(
         match existing_tasks.get(&incoming.id) {
             None => {
                 seq += 1;
-                upsert_task(&mut tx, &auth.user_id, incoming, seq).await?;
+                tasks_to_upsert.push((incoming, seq));
                 summary.uploaded += 1;
             }
             Some(existing) => {
                 if is_incoming_newer(existing.compare_time(), incoming.compare_time()) {
                     seq += 1;
-                    upsert_task(&mut tx, &auth.user_id, incoming, seq).await?;
+                    tasks_to_upsert.push((incoming, seq));
                     summary.updated_on_server += 1;
                 } else {
                     remote_changes.tasks.push(existing.clone());
@@ -658,6 +856,7 @@ pub async fn merge(
             }
         }
     }
+    upsert_tasks_batch(&mut tx, &auth.user_id, &tasks_to_upsert).await?;
     for (id, row) in existing_tasks {
         if !seen_tasks.contains(&id) {
             remote_changes.tasks.push(row);
@@ -679,6 +878,7 @@ pub async fn merge(
         existing_recs.insert(item.id.clone(), item);
     }
     let mut seen_recs = HashSet::new();
+    let mut recs_to_upsert = Vec::new();
     for incoming in &payload.changes.recurring_tasks {
         if incoming.id.trim().is_empty() || !seen_recs.insert(incoming.id.clone()) {
             continue;
@@ -686,13 +886,13 @@ pub async fn merge(
         match existing_recs.get(&incoming.id) {
             None => {
                 seq += 1;
-                upsert_recurring(&mut tx, &auth.user_id, incoming, seq).await?;
+                recs_to_upsert.push((incoming, seq));
                 summary.uploaded += 1;
             }
             Some(existing) => {
                 if is_incoming_newer(existing.compare_time(), incoming.compare_time()) {
                     seq += 1;
-                    upsert_recurring(&mut tx, &auth.user_id, incoming, seq).await?;
+                    recs_to_upsert.push((incoming, seq));
                     summary.updated_on_server += 1;
                 } else {
                     remote_changes.recurring_tasks.push(existing.clone());
@@ -703,6 +903,7 @@ pub async fn merge(
             }
         }
     }
+    upsert_recurring_batch(&mut tx, &auth.user_id, &recs_to_upsert).await?;
     for (id, row) in existing_recs {
         if !seen_recs.contains(&id) {
             remote_changes.recurring_tasks.push(row);
@@ -724,6 +925,7 @@ pub async fn merge(
         existing_records.insert(item.id.clone(), item);
     }
     let mut seen_records = HashSet::new();
+    let mut records_to_upsert = Vec::new();
     for incoming in &payload.changes.reminder_records {
         if incoming.id.trim().is_empty() || !seen_records.insert(incoming.id.clone()) {
             continue;
@@ -731,13 +933,13 @@ pub async fn merge(
         match existing_records.get(&incoming.id) {
             None => {
                 seq += 1;
-                upsert_record(&mut tx, &auth.user_id, incoming, seq).await?;
+                records_to_upsert.push((incoming, seq));
                 summary.uploaded += 1;
             }
             Some(existing) => {
                 if is_incoming_newer(existing.compare_time(), incoming.compare_time()) {
                     seq += 1;
-                    upsert_record(&mut tx, &auth.user_id, incoming, seq).await?;
+                    records_to_upsert.push((incoming, seq));
                     summary.updated_on_server += 1;
                 } else {
                     remote_changes.reminder_records.push(existing.clone());
@@ -748,6 +950,7 @@ pub async fn merge(
             }
         }
     }
+    upsert_records_batch(&mut tx, &auth.user_id, &records_to_upsert).await?;
     for (id, row) in existing_records {
         if !seen_records.contains(&id) {
             remote_changes.reminder_records.push(row);
@@ -819,4 +1022,44 @@ pub async fn events(
             .interval(Duration::from_secs(20))
             .text("ping"),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pending_upserts_overwrites_duplicate_id_in_place() {
+        let first = "v1";
+        let second = "v2";
+        let other = "v3";
+        let mut pending = PendingUpserts::default();
+        pending.record("id-1", &first, 1);
+        pending.record("id-2", &other, 2);
+        pending.record("id-1", &second, 3);
+
+        assert_eq!(pending.rows.len(), 2);
+        assert_eq!(*pending.rows[0].0, "v2");
+        assert_eq!(pending.rows[0].1, 3);
+        assert_eq!(*pending.rows[1].0, "v3");
+        assert_eq!(pending.rows[1].1, 2);
+    }
+
+    #[test]
+    fn slice_sql_batches_splits_by_rows_and_bytes() {
+        let items: Vec<usize> = vec![100, 100, 5_000, 100, 100, 100];
+        let pairs: Vec<(&usize, i64)> = items
+            .iter()
+            .enumerate()
+            .map(|(i, v)| (v, i as i64 + 1))
+            .collect();
+
+        let batches = slice_sql_batches(&pairs, 2, 1_000, |v| *v);
+        assert_eq!(batches.len(), 4);
+        assert_eq!(batches[0].len(), 2);
+        assert_eq!(batches[1].len(), 1);
+        assert_eq!(*batches[1][0].0, 5_000);
+        assert_eq!(batches[2].len(), 2);
+        assert_eq!(batches[3].len(), 1);
+    }
 }

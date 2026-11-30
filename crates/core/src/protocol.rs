@@ -243,6 +243,16 @@ impl SyncTaskRow {
             Some(self.created_at.as_str()),
         )
     }
+
+    pub fn estimated_json_bytes(&self) -> usize {
+        512 + self.id.len()
+            + self.description.len()
+            + self.sticky_content.len()
+            + (self.sticky_content.len() / 4)
+            + self.tags.len()
+            + self.sticky_color.len()
+            + self.project.len()
+    }
 }
 
 /// 参与同步的 `recurring_tasks` 完整行（25 个同步列）。
@@ -297,6 +307,13 @@ impl SyncRecurringTaskRow {
             Some(self.created_at.as_str()),
         )
     }
+
+    pub fn estimated_json_bytes(&self) -> usize {
+        512 + self.id.len()
+            + self.description.len()
+            + self.tags.len()
+            + self.cron_expression.as_deref().map_or(0, str::len)
+    }
 }
 
 /// 参与同步的 `reminder_records` 完整行（9 个同步列）。
@@ -323,6 +340,10 @@ impl SyncReminderRecordRow {
             Some(self.trigger_time.as_str()),
         )
     }
+
+    pub fn estimated_json_bytes(&self) -> usize {
+        320 + self.id.len() + self.reminder_id.len() + self.description.len()
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -343,6 +364,79 @@ impl SyncChangeSet {
 
     pub fn total_rows(&self) -> usize {
         self.tasks.len() + self.recurring_tasks.len() + self.reminder_records.len()
+    }
+
+    /// 按单批最大行数与估算 JSON 字节上限拆分变更集，保证大数据集分批上传且单条超大记录不被丢弃。
+    pub fn split_into_batches(&self, max_rows: usize, max_bytes: usize) -> Vec<SyncChangeSet> {
+        let max_rows = max_rows.max(1);
+        let max_bytes = max_bytes.max(1);
+
+        let mut batches = Vec::new();
+        let mut current = SyncChangeSet::default();
+        let mut current_rows = 0usize;
+        let mut current_bytes = 0usize;
+
+        let flush_if_needed = |row_bytes: usize,
+                               batches: &mut Vec<SyncChangeSet>,
+                               current: &mut SyncChangeSet,
+                               current_rows: &mut usize,
+                               current_bytes: &mut usize| {
+            if *current_rows > 0
+                && (*current_rows >= max_rows
+                    || current_bytes.saturating_add(row_bytes) > max_bytes)
+            {
+                batches.push(std::mem::take(current));
+                *current_rows = 0;
+                *current_bytes = 0;
+            }
+        };
+
+        for row in &self.tasks {
+            let row_bytes = row.estimated_json_bytes();
+            flush_if_needed(
+                row_bytes,
+                &mut batches,
+                &mut current,
+                &mut current_rows,
+                &mut current_bytes,
+            );
+            current.tasks.push(row.clone());
+            current_rows += 1;
+            current_bytes = current_bytes.saturating_add(row_bytes);
+        }
+
+        for row in &self.recurring_tasks {
+            let row_bytes = row.estimated_json_bytes();
+            flush_if_needed(
+                row_bytes,
+                &mut batches,
+                &mut current,
+                &mut current_rows,
+                &mut current_bytes,
+            );
+            current.recurring_tasks.push(row.clone());
+            current_rows += 1;
+            current_bytes = current_bytes.saturating_add(row_bytes);
+        }
+
+        for row in &self.reminder_records {
+            let row_bytes = row.estimated_json_bytes();
+            flush_if_needed(
+                row_bytes,
+                &mut batches,
+                &mut current,
+                &mut current_rows,
+                &mut current_bytes,
+            );
+            current.reminder_records.push(row.clone());
+            current_rows += 1;
+            current_bytes = current_bytes.saturating_add(row_bytes);
+        }
+
+        if !current.is_empty() {
+            batches.push(current);
+        }
+        batches
     }
 }
 
@@ -410,4 +504,100 @@ pub struct SyncEventPayload {
 pub struct ApiErrorBody {
     pub code: String,
     pub message: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_task(id: &str, sticky_len: usize) -> SyncTaskRow {
+        SyncTaskRow {
+            id: id.to_string(),
+            description: format!("task-{id}"),
+            task_type: TaskType::OneTime,
+            status: TaskStatus::Pending,
+            created_at: "2026-11-30T09:00:00".to_string(),
+            completed_at: None,
+            reminder_time: None,
+            updated_at: Some("2026-11-30T09:00:00".to_string()),
+            deleted_at: None,
+            sticky_content: "a".repeat(sticky_len),
+            sticky_pos_x: 48.0,
+            sticky_pos_y: 76.0,
+            sticky_is_open: false,
+            sticky_width: 420.0,
+            sticky_height: 300.0,
+            tags: String::new(),
+            priority: 0,
+            due_at: None,
+            sticky_color: String::new(),
+            sort_order: None,
+            project: String::new(),
+            urgent: false,
+        }
+    }
+
+    fn make_record(id: &str) -> SyncReminderRecordRow {
+        SyncReminderRecordRow {
+            id: id.to_string(),
+            reminder_id: "r-1".to_string(),
+            description: "喝水提醒".to_string(),
+            reminder_type: ReminderKind::Recurring,
+            trigger_time: "2026-11-30T09:00:00".to_string(),
+            close_time: Some("2026-11-30T09:01:00".to_string()),
+            action: ReminderAction::Dismissed,
+            updated_at: Some("2026-11-30T09:01:00".to_string()),
+            deleted_at: None,
+        }
+    }
+
+    #[test]
+    fn split_empty_change_set_returns_no_batches() {
+        let batches = SyncChangeSet::default().split_into_batches(200, 1024 * 1024);
+        assert!(batches.is_empty());
+    }
+
+    #[test]
+    fn split_large_dataset_respects_row_limit_and_preserves_all_rows() {
+        let mut set = SyncChangeSet::default();
+        for i in 0..27 {
+            set.tasks.push(make_task(&format!("t-{i}"), 64));
+        }
+        for i in 0..3284 {
+            set.reminder_records.push(make_record(&format!("rec-{i}")));
+        }
+
+        let batches = set.split_into_batches(200, 1024 * 1024);
+        assert_eq!(batches.len(), 17);
+        assert!(batches
+            .iter()
+            .all(|b| !b.is_empty() && b.total_rows() <= 200));
+        let total: usize = batches.iter().map(SyncChangeSet::total_rows).sum();
+        assert_eq!(total, 27 + 3284);
+        assert_eq!(batches[0].tasks.len(), 27);
+        assert_eq!(batches[0].reminder_records.len(), 173);
+    }
+
+    #[test]
+    fn split_respects_byte_limit_and_keeps_oversized_row() {
+        let set = SyncChangeSet {
+            tasks: vec![
+                make_task("small-1", 100),
+                make_task("huge-1", 80_000),
+                make_task("small-2", 100),
+                make_task("small-3", 100),
+            ],
+            ..Default::default()
+        };
+
+        let batches = set.split_into_batches(200, 4_096);
+        assert_eq!(batches.len(), 3);
+        assert_eq!(batches[0].tasks.len(), 1);
+        assert_eq!(batches[0].tasks[0].id, "small-1");
+        assert_eq!(batches[1].tasks.len(), 1);
+        assert_eq!(batches[1].tasks[0].id, "huge-1");
+        assert_eq!(batches[2].tasks.len(), 2);
+        assert_eq!(batches[2].tasks[0].id, "small-2");
+        assert_eq!(batches[2].tasks[1].id, "small-3");
+    }
 }
