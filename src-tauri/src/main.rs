@@ -149,6 +149,7 @@ fn main() {
             cloud_cmd::cloud_change_password,
             cloud_cmd::preview_switch_to_cloud,
             cloud_cmd::switch_to_cloud,
+            cloud_cmd::start_cloud_merge,
             cloud_cmd::preview_switch_to_local,
             cloud_cmd::switch_to_local,
             cloud_cmd::admin_list_users,

@@ -297,8 +297,44 @@ html.sticky-note-mode.is-linux #sticky-todo-list {
   font-size: 11px;
   font-weight: 600;
   color: var(--text-muted);
+  font-family: var(--font-sans);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  position: relative;
+  gap: 5px;
+  cursor: default;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.app-version.is-clickable {
+  cursor: pointer;
+}
+
+/* 有新版本：版本号胶囊高亮 + 右上角红点，点击直接更新 */
+.app-version.has-update {
+  background: var(--primary-soft);
+  border-color: var(--primary-border);
+  color: var(--primary-text);
+}
+
+.app-version.is-clickable:hover {
+  border-color: var(--primary);
+  color: var(--text-title);
+}
+
+.app-version-hint {
+  font-weight: 700;
+}
+
+.app-version-dot {
+  position: absolute;
+  top: -2px;
+  right: -2px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--danger);
+  box-shadow: 0 0 0 1.5px var(--bg-elevated);
 }
 
 .dev-tag {
@@ -6257,6 +6293,37 @@ button.task-tag:disabled {
   background: var(--warning);
 }
 
+/* 全局同步 / 后台合并中：圆点替换为旋转加载圈 */
+.mode-badge.is-busy {
+  cursor: default;
+}
+
+.mode-badge-label {
+  font-variant-numeric: tabular-nums;
+}
+
+.sync-spinner {
+  width: 9px;
+  height: 9px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  border: 1.5px solid var(--primary-border);
+  border-top-color: var(--primary);
+  animation: sync-spin 0.8s linear infinite;
+}
+
+@keyframes sync-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sync-spinner {
+    animation-duration: 2.4s;
+  }
+}
+
 .cloud-section-header {
   display: flex;
   align-items: baseline;
@@ -6600,9 +6667,4 @@ button.task-tag:disabled {
   flex-wrap: wrap;
 }
 
-.titlebar .release-capsule {
-  background: var(--primary-soft);
-  border-color: var(--primary-border);
-  color: var(--primary-text);
-  white-space: nowrap;
-}
+

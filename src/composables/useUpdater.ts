@@ -6,16 +6,12 @@ import type { ReleaseInfo, UpdaterSnapshot } from "../types";
 
 const status = shallowRef<UpdaterSnapshot | null>(null);
 const actionError = ref("");
-const dismissedReleaseId = ref("");
 const dialog = ref<"notes" | "install" | null>(null);
 const dialogRelease = shallowRef<ReleaseInfo | null>(null);
 const confirmingInstall = ref(false);
 const adminReleasesOpen = ref(false);
 
 const ready = computed(() => status.value?.phase === "ready" && Boolean(status.value.release));
-const bannerVisible = computed(() => status.value?.phase === "installing"
-  || (ready.value && status.value?.release?.id !== dismissedReleaseId.value));
-const capsuleVisible = computed(() => ready.value && !bannerVisible.value);
 const downloadProgress = computed(() => {
   const total = status.value?.release?.fileSize ?? 0;
   const downloaded = status.value?.downloadedBytes ?? 0;
@@ -27,9 +23,6 @@ const downloadProgress = computed(() => {
 
 function applyStatus(snapshot: UpdaterSnapshot) {
   if (status.value && snapshot.revision < status.value.revision) return;
-  if (snapshot.release?.id !== status.value?.release?.id && snapshot.phase !== "checking") {
-    dismissedReleaseId.value = "";
-  }
   if (snapshot.revision > (status.value?.revision ?? -1)) actionError.value = "";
   status.value = snapshot;
 }
@@ -48,14 +41,6 @@ function initializeUpdater() {
     safeStorage.removeItem(`update.${key}`);
   }
   return runAction(api.getUpdaterStatus);
-}
-
-function dismissBanner() {
-  dismissedReleaseId.value = status.value?.release?.id ?? "";
-}
-
-function showBanner() {
-  dismissedReleaseId.value = "";
 }
 
 function openUpdateDialog(kind: "notes" | "install") {
@@ -88,10 +73,10 @@ async function confirmInstall() {
 }
 
 export const useUpdater = () => ({
-  status, actionError, ready, bannerVisible, capsuleVisible, downloadProgress,
+  status, actionError, ready, downloadProgress,
   dialog, dialogRelease, confirmingInstall, adminReleasesOpen, applyStatus, initializeUpdater,
   checkForUpdates: () => runAction(api.checkForUpdates),
   downloadUpdate: () => runAction(api.downloadUpdate),
   cancelUpdateDownload: () => runAction(api.cancelUpdateDownload),
-  dismissBanner, showBanner, openUpdateDialog, closeUpdateDialog, confirmInstall
+  openUpdateDialog, closeUpdateDialog, confirmInstall
 });

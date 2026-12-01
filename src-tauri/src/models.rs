@@ -268,6 +268,17 @@ pub struct CloudStatus {
     pub pending_count: usize,
     pub last_sync_time: Option<String>,
     pub error: Option<String>,
+    /// 后台合并本地数据到云端的进度；未在合并时为 None。
+    #[serde(default)]
+    pub merge: Option<CloudMergeProgress>,
+}
+
+/// 后台合并本地数据到云端的进度（`done` / `total` 为已上传 / 待上传行数）。
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudMergeProgress {
+    pub done: usize,
+    pub total: usize,
 }
 
 /// 业务库有效数据统计（用于模式切换确认弹窗展示）。

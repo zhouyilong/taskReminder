@@ -11,7 +11,7 @@
           type="button"
           class="mode-card"
           :class="{ active: !isCloudMode }"
-          :disabled="modeSwitching"
+          :disabled="modeSwitching || cloudMerging"
           @click="handleSelectMode('local')"
         >
           <div class="mode-card-title">本地模式</div>
@@ -21,13 +21,16 @@
           type="button"
           class="mode-card"
           :class="{ active: isCloudMode }"
-          :disabled="modeSwitching"
+          :disabled="modeSwitching || cloudMerging"
           @click="handleSelectMode('cloud')"
         >
           <div class="mode-card-title">云端模式</div>
           <div class="mode-card-desc">登录账号后数据存储在云端服务，支持多设备实时同步。</div>
         </button>
       </div>
+      <p v-if="cloudMerging" class="field-hint" role="status">
+        本地数据正在后台合并到云端（{{ formatMergeProgress(cloudStatus?.merge) }}），完成前暂不能切换模式或退出登录。
+      </p>
 
       <!-- 云端账号信息条 -->
       <div class="cloud-account-box">
@@ -51,10 +54,10 @@
               v-if="isCloudMode"
               type="button"
               class="button secondary compact-btn"
-              :disabled="cloudSyncing"
+              :disabled="syncIndicator"
               @click="handleManualSync"
             >
-              {{ cloudSyncing ? "同步中..." : "立即同步" }}
+              {{ syncIndicator ? "同步中..." : "立即同步" }}
             </button>
             <button type="button" class="button secondary compact-btn" @click="openProfileModal">
               资料与改密
@@ -70,7 +73,7 @@
             <button v-if="isAdmin" type="button" class="button secondary compact-btn" @click="adminReleasesOpen = true">
               更新包管理
             </button>
-            <button type="button" class="button danger compact-btn" @click="handleLogout">
+            <button type="button" class="button danger compact-btn" :disabled="cloudMerging" @click="handleLogout">
               退出登录
             </button>
           </div>
@@ -379,7 +382,7 @@ import { useCloud } from "../composables/useCloud";
 import { useSettings } from "../composables/useSettings";
 import { useUiPrefs } from "../composables/useUiPrefs";
 import { useUpdater } from "../composables/useUpdater";
-import { isInsecureRemoteUrl } from "../cloudMode";
+import { formatMergeProgress, isInsecureRemoteUrl } from "../cloudMode";
 import { syncStateLabel } from "../syncStatus";
 import { playChime } from "../notificationSound";
 import { SHORTCUT_HELP } from "../keyboard";
@@ -409,7 +412,8 @@ const {
 } = useSettings();
 const {
   cloudStatus,
-  cloudSyncing,
+  cloudMerging,
+  syncIndicator,
   isCloudMode,
   isAdmin,
   modeSwitching,

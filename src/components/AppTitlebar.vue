@@ -9,23 +9,30 @@
         </svg>
       </span>
       <span class="app-title">任务提醒<span v-if="isDevMode" class="dev-tag"> [开发]</span></span>
-      <span v-if="appVersion" class="app-version">v{{ appVersion }}</span>
+      <button
+        v-if="appVersion"
+        type="button"
+        class="app-version"
+        :class="{ 'has-update': versionBadge.highlight, 'is-clickable': !!versionBadge.action }"
+        :title="versionBadge.title"
+        :aria-label="versionBadge.title"
+        @click="handleVersionClick"
+      >
+        v{{ appVersion }}
+        <span v-if="versionBadge.hint" class="app-version-hint">{{ versionBadge.hint }}</span>
+        <span v-if="versionBadge.highlight" class="app-version-dot" aria-hidden="true"></span>
+      </button>
       <button
         type="button"
         class="tag tag-button mode-badge"
-        :class="`is-${modeBadge.tone}`"
+        :class="[`is-${modeBadge.tone}`, { 'is-busy': modeBadge.busy }]"
         :title="modeBadge.title"
+        :aria-busy="modeBadge.busy"
         @click="handleModeBadgeClick"
       >
-        <span class="sync-dot" aria-hidden="true"></span>{{ modeBadge.label }}
-      </button>
-      <button
-        v-if="capsuleVisible && status?.release"
-        class="tag tag-button release-capsule"
-        type="button"
-        @click="showBanner"
-      >
-        更新就绪 v{{ status.release.version }}
+        <span v-if="modeBadge.busy" class="sync-spinner" aria-hidden="true"></span>
+        <span v-else class="sync-dot" aria-hidden="true"></span>
+        <span class="mode-badge-label" role="status">{{ modeBadge.label }}</span>
       </button>
     </div>
     <div class="titlebar-actions">
@@ -70,8 +77,8 @@
         v-if="isCloudMode"
         class="icon-button"
         type="button"
-        :title="cloudSyncing ? '正在同步...' : '立即与云端同步'"
-        :disabled="cloudSyncing"
+        :title="syncIndicator ? '正在同步...' : '立即与云端同步'"
+        :disabled="syncIndicator || cloudMerging"
         @click="handleCloudSync"
       >
         <svg viewBox="0 0 24 24" aria-hidden="true" class="stroke-icon">
@@ -112,15 +119,16 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 import { getCurrentWindow, type Window as TauriWindow } from "@tauri-apps/api/window";
 import { useCloud } from "../composables/useCloud";
 import { useSettings } from "../composables/useSettings";
 import { useUiPrefs } from "../composables/useUiPrefs";
 import { useUpdater } from "../composables/useUpdater";
 import { useSearchPalette } from "../composables/useSearchPalette";
+import { buildVersionBadge } from "../update";
 
-defineProps<{
+const props = defineProps<{
   appVersion: string;
   isDevMode: boolean;
   creatingQuickStickyNote: boolean;
@@ -129,9 +137,12 @@ defineProps<{
 const emit = defineEmits<{ (e: "create-sticky-note"): void }>();
 
 const { openSettings } = useSettings();
-const { cloudStatus, isCloudMode, cloudSyncing, modeBadge, startSwitchToLocal, syncCloudNow } = useCloud();
+const {
+  cloudStatus, isCloudMode, cloudMerging, syncIndicator, modeBadge, startSwitchToLocal, syncCloudNow
+} = useCloud();
 const { isLightTheme, toggleTheme } = useUiPrefs();
-const { status, capsuleVisible, showBanner } = useUpdater();
+const { status, openUpdateDialog, downloadUpdate } = useUpdater();
+const versionBadge = computed(() => buildVersionBadge(status.value, props.appVersion));
 const { openSearch } = useSearchPalette();
 
 const isWindowMaximized = ref(false);
@@ -144,7 +155,20 @@ const getAppWindow = (): TauriWindow | null => {
   }
 };
 
+// 点击版本区域直接触发更新：已下载完成则打开安装确认，否则打开设置中的软件更新并开始下载。
+const handleVersionClick = async () => {
+  const action = versionBadge.value.action;
+  if (action === "install") {
+    openUpdateDialog("install");
+  } else if (action === "download") {
+    await openSettings();
+    document.getElementById("software-update-settings")?.focus();
+    await downloadUpdate();
+  }
+};
+
 const handleModeBadgeClick = async () => {
+  if (cloudMerging.value) return;
   if (cloudStatus.value?.mode === "cloud" && cloudStatus.value.state === "offline") {
     await startSwitchToLocal();
     return;

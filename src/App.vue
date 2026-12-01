@@ -11,7 +11,6 @@
       <AppSidebar v-model="activeTab" />
 
       <section class="content">
-        <UpdateReadyBanner />
         <Transition name="fade" mode="out-in">
           <component :is="activeView" :key="activeTab" @navigate="activeTab = $event" />
         </Transition>
@@ -48,8 +47,7 @@ import ModeSwitchModal from "./components/ModeSwitchModal.vue";
 import AdminUsersModal from "./components/AdminUsersModal.vue";
 import AdminReleasesModal from "./components/AdminReleasesModal.vue";
 import UpdateDialogs from "./components/UpdateDialogs.vue";
-import UpdateReadyBanner from "./components/UpdateReadyBanner.vue";
-import type { UpdaterSnapshot } from "./types";
+import type { CloudMergeFinished, UpdaterSnapshot } from "./types";
 import AccountProfileModal from "./components/AccountProfileModal.vue";
 import TodayView from "./views/TodayView.vue";
 import CalendarView from "./views/CalendarView.vue";
@@ -100,9 +98,9 @@ const creatingQuickStickyNote = ref(false);
 const { refreshAll, loadHolidayYears } = useAppData();
 const { isLightTheme, uiScale, windowOpacity, emitCurrentUiState } = useUiPrefs();
 const { loadSettings, applyQuickAddShortcut, openSettings } = useSettings();
-const { cloudStatus, refreshCloudStatus } = useCloud();
+const { cloudStatus, refreshCloudStatus, handleMergeFinished } = useCloud();
 const { openSearch } = useSearchPalette();
-const { initializeUpdater, applyStatus, checkForUpdates, openUpdateDialog, showBanner } = useUpdater();
+const { initializeUpdater, applyStatus, checkForUpdates, openUpdateDialog } = useUpdater();
 
 const handleCreateStickyNote = async () => {
   if (creatingQuickStickyNote.value) {
@@ -211,6 +209,7 @@ onMounted(async () => {
   await listenSafely<CloudStatus>("cloud-status", payload => {
     cloudStatus.value = payload;
   });
+  await listenSafely<CloudMergeFinished>("cloud-merge-finished", handleMergeFinished);
   await listenSafely("data-updated", async () => {
     await refreshAll();
     await loadSettings();
@@ -223,10 +222,7 @@ onMounted(async () => {
     document.getElementById("software-update-settings")?.focus();
     await checkForUpdates();
   });
-  await listenSafely("tray-ready-update", () => {
-    showBanner();
-    openUpdateDialog("install");
-  });
+  await listenSafely("tray-ready-update", () => openUpdateDialog("install"));
 });
 
 onBeforeUnmount(() => {

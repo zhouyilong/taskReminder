@@ -108,12 +108,16 @@ pub async fn preview_switch_to_cloud(
     into_api(state.sync.preview_switch_to_cloud().await)
 }
 
+/// 直接切换至云端模式（不合并本地数据）。
 #[tauri::command]
-pub async fn switch_to_cloud(
-    state: State<'_, AppState>,
-    merge_local: bool,
-) -> ApiResult<SwitchToCloudResult> {
-    into_api(state.sync.switch_to_cloud(merge_local).await)
+pub async fn switch_to_cloud(state: State<'_, AppState>) -> ApiResult<SwitchToCloudResult> {
+    into_api(state.sync.switch_to_cloud().await)
+}
+
+/// 在后台合并本地数据并切换至云端模式，立即返回；结束时发出 `cloud-merge-finished` 事件。
+#[tauri::command]
+pub fn start_cloud_merge(state: State<'_, AppState>) -> ApiResult<CloudStatus> {
+    into_api(state.sync.start_background_merge())
 }
 
 #[tauri::command]

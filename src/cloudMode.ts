@@ -6,6 +6,21 @@ export interface ModeBadgeView {
   tone: "local" | "connected" | "syncing" | "offline";
   actionable: boolean;
   title: string;
+  /** 正在同步或后台合并时显示加载动效。 */
+  busy: boolean;
+}
+
+export interface ModeBadgeOptions {
+  /** 前端发起的同步尚未结束（含最短展示时长），即使后端状态已回到 connected 也显示“同步中”。 */
+  syncing?: boolean;
+}
+
+/** 后台合并进度文案：总数未知时只显示“正在合并”。 */
+export function formatMergeProgress(merge?: { done: number; total: number } | null): string {
+  if (!merge) return "";
+  if (!merge.total) return "正在合并…";
+  const percent = Math.min(100, Math.floor((merge.done * 100) / merge.total));
+  return `正在合并 ${percent}%`;
 }
 
 /** 判断一个 IPv4 地址是否属于本机或局域网私有网段。 */
@@ -66,13 +81,26 @@ export function formatBusinessCountsSummary(counts?: BusinessDataCounts | null):
   return parts.length ? parts.join("、") : "暂无业务数据";
 }
 
-/** 标题栏运行模式与云端连接状态徽标。 */
-export function buildModeBadge(status: CloudStatus | null): ModeBadgeView {
+/** 标题栏运行模式与全局同步状态徽标（左上角）。 */
+export function buildModeBadge(status: CloudStatus | null, options: ModeBadgeOptions = {}): ModeBadgeView {
+  if (status?.merge) {
+    const { done, total } = status.merge;
+    return {
+      label: formatMergeProgress(status.merge),
+      tone: "syncing",
+      actionable: false,
+      busy: true,
+      title: total
+        ? `正在后台将本地数据合并到云端（${done}/${total}），期间可继续使用`
+        : "正在后台将本地数据合并到云端，期间可继续使用"
+    };
+  }
   if (!status || status.mode === "local") {
     return {
       label: "本地",
       tone: "local",
       actionable: true,
+      busy: false,
       title: "当前为本地模式，点击打开设置可切换至云端模式"
     };
   }
@@ -82,6 +110,7 @@ export function buildModeBadge(status: CloudStatus | null): ModeBadgeView {
       label: "云端 · 请登录",
       tone: "offline",
       actionable: true,
+      busy: false,
       title: status.error || "云端登录态已失效，点击重新登录或切换至本地模式"
     };
   }
@@ -91,21 +120,24 @@ export function buildModeBadge(status: CloudStatus | null): ModeBadgeView {
       label: `云端 · 已离线${suffix}`,
       tone: "offline",
       actionable: true,
+      busy: false,
       title: `${status.error ? `${status.error}\n` : ""}点击可一键切换至本地模式`
     };
   }
-  if (status.state === "syncing") {
+  if (status.state === "syncing" || options.syncing) {
     return {
-      label: `云端 · ${displayName}`,
+      label: "同步中…",
       tone: "syncing",
       actionable: false,
-      title: `正在与云端同步（${status.serverUrl}）`
+      busy: true,
+      title: `正在与云端同步：${displayName}（${status.serverUrl}）`
     };
   }
   return {
     label: `云端 · ${displayName}`,
     tone: "connected",
     actionable: false,
+    busy: false,
     title: `云端已连接：${displayName}（${status.serverUrl}）`
   };
 }

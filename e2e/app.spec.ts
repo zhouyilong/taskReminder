@@ -689,9 +689,20 @@ test("v3.0.0：本地模式切换云端模式（登录 + 合并确认）与管�
   await app.locator('.cloud-auth-card button[type="submit"]').click();
 
   await expect(app.locator(".modal-header", { hasText: "切换至云端模式" })).toBeVisible();
-  await app.locator("button", { hasText: "确认切换至云端模式" }).click();
+  await app.locator("button", { hasText: "开始后台合并并切换" }).click();
 
-  // 标题栏切换为“云端 · 管理员”
+  // 合并在后台进行：弹窗立即关闭，左上角显示合并进度与加载动效
+  await expect(app.locator(".modal-header", { hasText: "切换至云端模式" })).toHaveCount(0);
+  await expect(app.locator(".mode-badge")).toHaveText("正在合并 25%");
+  await expect(app.locator(".mode-badge .sync-spinner")).toBeVisible();
+
+  // 合并完成后标题栏切换为“云端 · 管理员”
+  await expect(app.locator(".mode-badge")).toHaveText("云端 · 管理员");
+  await expect(app.locator(".mode-badge .sync-spinner")).toHaveCount(0);
+
+  // 点击“立即同步”：左上角切换为“同步中…”并带动效，结束后恢复
+  await app.locator('.titlebar button[title="立即与云端同步"]').click();
+  await expect(app.locator(".mode-badge")).toHaveText("同步中…");
   await expect(app.locator(".mode-badge")).toHaveText("云端 · 管理员");
 
   // 管理员可在设置中打开“账号管理”并新建用户

@@ -121,7 +121,7 @@
   const seed = window.__TAURI_MOCK_SEED__ ?? defaultSeed();
   const state = {
     updater: {
-      revision: 0, phase: "idle", release: null, currentVersion: "3.0.5",
+      revision: 0, phase: "idle", release: null, currentVersion: "3.0.6",
       serverUrl: "https://updates.example.test", secureTransport: true, platformSupported: true,
       lastCheckAt: null, downloadedBytes: 0, error: null, ...(seed.updater ?? {})
     },
@@ -513,9 +513,10 @@
       defaultServerUrl: state.cloud.defaultServerUrl,
       pendingCount: state.cloud.pendingCount,
       lastSyncTime: state.cloud.lastSyncTime,
-      error: state.cloud.error
+      error: state.cloud.error,
+      merge: state.cloud.merge ?? null
     }),
-    cloud_test_connection: () => ({ status: "ok", version: "3.0.5", schemaVersion: "3.0.0" }),
+    cloud_test_connection: () => ({ status: "ok", version: "3.0.6", schemaVersion: "3.0.0" }),
     cloud_set_server_url: ({ serverUrl }) => {
       state.settings.cloudServerUrl = serverUrl || "";
       state.cloud.serverUrl = (serverUrl || "").trim() || state.cloud.defaultServerUrl;
@@ -605,20 +606,35 @@
         crossAccountWarning
       };
     },
-    switch_to_cloud: ({ mergeLocal }) => {
+    switch_to_cloud: () => {
       state.cloud.mode = "cloud";
       state.cloud.state = "connected";
       state.settings.appMode = "cloud";
-      if (mergeLocal) {
-        state.settings.lastMergedAccountId = state.cloud.userId;
-        state.settings.lastMergedUsername = state.cloud.username;
-      }
       const status = commands.get_cloud_status();
       emit("cloud-status", status);
-      return {
-        status,
-        mergeSummary: mergeLocal ? { uploaded: 2, updatedOnServer: 0, serverWins: 0, serverOnly: 0 } : null
-      };
+      return { status, mergeSummary: null };
+    },
+    // 后台合并：立即返回带进度的状态，稍后发出 cloud-merge-finished（延迟可由 state.mergeDelayMs 调整）。
+    start_cloud_merge: () => {
+      state.cloud.merge = { done: 1, total: 4 };
+      emit("cloud-status", commands.get_cloud_status());
+      setTimeout(() => {
+        state.cloud.merge = null;
+        state.cloud.mode = "cloud";
+        state.cloud.state = "connected";
+        state.settings.appMode = "cloud";
+        state.settings.lastMergedAccountId = state.cloud.userId;
+        state.settings.lastMergedUsername = state.cloud.username;
+        const status = commands.get_cloud_status();
+        emit("cloud-status", status);
+        emit("cloud-merge-finished", {
+          success: true,
+          error: null,
+          mergeSummary: { uploaded: 2, updatedOnServer: 0, serverWins: 0, serverOnly: 0 },
+          status
+        });
+      }, state.mergeDelayMs ?? 1500);
+      return commands.get_cloud_status();
     },
     preview_switch_to_local: () => {
       const counts = {
@@ -689,7 +705,7 @@
     list_backups: () => ({ backups: [], dir: "" }),
     create_backup_now: () => null,
     open_backup_dir: () => null,
-    "plugin:app|version": () => "3.0.5",
+    "plugin:app|version": () => "3.0.6",
     "plugin:app|name": () => "任务提醒",
     "plugin:event|listen": ({ event, handler }) => {
       const list = listeners.get(event) ?? [];
