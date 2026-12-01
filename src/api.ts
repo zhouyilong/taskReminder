@@ -408,8 +408,13 @@ export const api = {
   async previewSwitchToCloud(): Promise<SwitchToCloudPreview> {
     return invoke("preview_switch_to_cloud");
   },
-  async switchToCloud(mergeLocal: boolean): Promise<SwitchToCloudResult> {
-    return invoke("switch_to_cloud", { mergeLocal });
+  /** 直接切换至云端模式（不合并本地数据）。 */
+  async switchToCloud(): Promise<SwitchToCloudResult> {
+    return invoke("switch_to_cloud");
+  },
+  /** 后台合并本地数据并切换至云端模式，立即返回；结束时后端发出 `cloud-merge-finished`。 */
+  async startCloudMerge(): Promise<CloudStatus> {
+    return invoke("start_cloud_merge");
   },
   async previewSwitchToLocal(): Promise<SwitchToLocalPreview> {
     return invoke("preview_switch_to_local");

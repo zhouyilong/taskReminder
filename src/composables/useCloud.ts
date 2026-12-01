@@ -1,8 +1,10 @@
 // 云端模式状态、登录拦截、模式切换引导与管理员弹窗（模块级单例）。
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { api } from "../api";
 import { buildModeBadge, totalBusinessCount } from "../cloudMode";
+import { errorMessage } from "../format";
 import type {
+  CloudMergeFinished,
   CloudStatus,
   SwitchToCloudPreview,
   SwitchToLocalPreview
@@ -12,6 +14,13 @@ import { useSettings } from "./useSettings";
 
 const cloudStatus = ref<CloudStatus | null>(null);
 const cloudSyncing = ref(false);
+
+// 左上角全局同步状态：任意入口触发的同步（手动、写穿推送、SSE、托盘、启动）都会让后端状态变为 syncing；
+// 动效至少保留一小段时间，避免极快的同步一闪而过。
+const SYNC_INDICATOR_MIN_MS = 800;
+const syncIndicator = ref(false);
+let syncIndicatorStartedAt = 0;
+let syncIndicatorTimer: ReturnType<typeof setTimeout> | null = null;
 
 // 登录弹窗 / 阻断式登录界面
 const authModalOpen = ref(false);
@@ -33,7 +42,33 @@ const isCloudMode = computed(() => cloudStatus.value?.mode === "cloud");
 const isAdmin = computed(
   () => Boolean(cloudStatus.value?.loggedIn) && cloudStatus.value?.role === "admin"
 );
-const modeBadge = computed(() => buildModeBadge(cloudStatus.value));
+const cloudMerging = computed(() => Boolean(cloudStatus.value?.merge));
+const syncActive = computed(
+  () => cloudSyncing.value || (isCloudMode.value && cloudStatus.value?.state === "syncing")
+);
+watch(syncActive, active => {
+  if (syncIndicatorTimer) {
+    clearTimeout(syncIndicatorTimer);
+    syncIndicatorTimer = null;
+  }
+  if (active) {
+    if (!syncIndicator.value) syncIndicatorStartedAt = Date.now();
+    syncIndicator.value = true;
+    return;
+  }
+  const remaining = SYNC_INDICATOR_MIN_MS - (Date.now() - syncIndicatorStartedAt);
+  if (remaining <= 0) {
+    syncIndicator.value = false;
+  } else {
+    syncIndicatorTimer = setTimeout(() => {
+      syncIndicatorTimer = null;
+      syncIndicator.value = false;
+    }, remaining);
+  }
+});
+const modeBadge = computed(() =>
+  buildModeBadge(cloudStatus.value, { syncing: syncIndicator.value && isCloudMode.value })
+);
 
 // 处于云端模式且未登录、认证失效或首次登录需改密时，展示阻断式界面
 const isAuthBlocking = computed(() => {
@@ -84,7 +119,7 @@ const startSwitchToCloud = async () => {
   if (totalBusinessCount(preview.localCounts) === 0) {
     modeSwitching.value = true;
     try {
-      const result = await api.switchToCloud(false);
+      const result = await api.switchToCloud();
       cloudStatus.value = result.status;
       await useSettings().loadSettings();
       await useAppData().refreshAll();
@@ -110,21 +145,47 @@ const handleLoginCompleted = async (status: CloudStatus) => {
   }
 };
 
+/**
+ * 确认切换至云端模式。合并本地数据时交给后端后台执行并立即关闭弹窗，
+ * 进度显示在左上角状态区，结束后由 `cloud-merge-finished` 事件收尾（见 handleMergeFinished）。
+ */
 const confirmSwitchToCloud = async (mergeLocal: boolean) => {
   modeSwitching.value = true;
   modeSwitchError.value = "";
   try {
-    const result = await api.switchToCloud(mergeLocal);
+    if (mergeLocal) {
+      cloudStatus.value = await api.startCloudMerge();
+      modeSwitchOpen.value = false;
+      return;
+    }
+    const result = await api.switchToCloud();
     cloudStatus.value = result.status;
     modeSwitchOpen.value = false;
     await useSettings().loadSettings();
     await useAppData().refreshAll();
-    return result;
   } catch (error) {
-    modeSwitchError.value = error instanceof Error ? error.message : String(error);
+    modeSwitchError.value = errorMessage(error);
     throw error;
   } finally {
     modeSwitching.value = false;
+  }
+};
+
+/** 后台合并结束：刷新设置与数据；失败时提示原因（数据仍保留在本地模式）。 */
+const handleMergeFinished = async (payload: CloudMergeFinished) => {
+  if (payload.status) {
+    cloudStatus.value = payload.status;
+  } else {
+    await refreshCloudStatus();
+  }
+  try {
+    await useSettings().loadSettings();
+    await useAppData().refreshAll();
+  } catch (error) {
+    console.error("[cloud] 合并完成后刷新数据失败", error);
+  }
+  if (!payload.success) {
+    alert(`合并本地数据到云端失败：${payload.error || "未知错误"}\n本地数据保持不变，可稍后在设置中重试。`);
   }
 };
 
@@ -147,7 +208,7 @@ const confirmSwitchToLocal = async (mergeCloud: boolean) => {
     await useAppData().refreshAll();
     return result;
   } catch (error) {
-    modeSwitchError.value = error instanceof Error ? error.message : String(error);
+    modeSwitchError.value = errorMessage(error);
     throw error;
   } finally {
     modeSwitching.value = false;
@@ -188,6 +249,8 @@ const openProfileModal = () => {
 export const useCloud = () => ({
   cloudStatus,
   cloudSyncing,
+  cloudMerging,
+  syncIndicator,
   isCloudMode,
   isAdmin,
   modeBadge,
@@ -208,6 +271,7 @@ export const useCloud = () => ({
   handleLoginCompleted,
   startSwitchToCloud,
   confirmSwitchToCloud,
+  handleMergeFinished,
   startSwitchToLocal,
   confirmSwitchToLocal,
   escapeToLocalMode,

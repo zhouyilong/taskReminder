@@ -28,6 +28,7 @@
               </div>
               <div class="mode-option-desc">
                 先自动备份本地库，再按较新版本胜出（LWW）规则将本地数据合并进云端；合并后原本地库数据保持不动。
+                合并在后台进行，期间可继续使用，左上角会显示合并进度。
               </div>
             </div>
           </label>
@@ -51,7 +52,7 @@
             取消
           </button>
           <button type="button" class="button" :disabled="modeSwitching" @click="handleConfirmCloud">
-            {{ modeSwitching ? "正在切换..." : "确认切换至云端模式" }}
+            {{ modeSwitching ? "正在切换..." : mergeChoice ? "开始后台合并并切换" : "确认切换至云端模式" }}
           </button>
         </div>
       </div>

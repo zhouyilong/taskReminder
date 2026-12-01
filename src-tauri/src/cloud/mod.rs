@@ -1,9 +1,8 @@
 //! 客户端云端同步引擎（方案 B：统一本地 SQLite + 账号镜像库 + 增量推拉 + SSE 实时通知）。
 
-use std::collections::HashSet;
-use std::path::Path;
+use std::collections::{HashMap, HashSet};
 use std::sync::{
-    atomic::{AtomicU64, Ordering},
+    atomic::{AtomicBool, AtomicU64, Ordering},
     Arc, Mutex,
 };
 use std::time::{Duration, Instant};
@@ -25,7 +24,7 @@ use crate::backup;
 use crate::db::DbManager;
 use crate::errors::AppError;
 use crate::http;
-use crate::models::{AppSettings, BusinessDataCounts, CloudStatus};
+use crate::models::{AppSettings, BusinessDataCounts, CloudMergeProgress, CloudStatus};
 use crate::state::AppState;
 use crate::time;
 use crate::tray;
@@ -105,6 +104,7 @@ struct CloudRuntime {
     state: String,
     error: Option<String>,
     last_sync_time: Option<String>,
+    merge: Option<CloudMergeProgress>,
 }
 
 impl Default for CloudRuntime {
@@ -113,6 +113,7 @@ impl Default for CloudRuntime {
             state: "local".to_string(),
             error: None,
             last_sync_time: None,
+            merge: None,
         }
     }
 }
@@ -136,6 +137,19 @@ pub struct SwitchToCloudResult {
     pub status: CloudStatus,
     pub merge_summary: Option<SyncMergeSummary>,
 }
+
+/// 后台合并结束事件（`cloud-merge-finished`）负载。
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudMergeFinished {
+    pub success: bool,
+    pub error: Option<String>,
+    pub merge_summary: Option<SyncMergeSummary>,
+    pub status: Option<CloudStatus>,
+}
+
+/// 后台合并完成后通知前端的事件名。
+pub const CLOUD_MERGE_FINISHED_EVENT: &str = "cloud-merge-finished";
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -164,6 +178,7 @@ pub struct CloudSyncService {
     push_notify: Arc<Notify>,
     sse_generation: Arc<AtomicU64>,
     sync_lock: Arc<tokio::sync::Mutex<()>>,
+    merge_running: Arc<AtomicBool>,
 }
 
 impl CloudSyncService {
@@ -190,6 +205,7 @@ impl CloudSyncService {
             push_notify: Arc::new(Notify::new()),
             sse_generation: Arc::new(AtomicU64::new(0)),
             sync_lock: Arc::new(tokio::sync::Mutex::new(())),
+            merge_running: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -286,6 +302,7 @@ impl CloudSyncService {
             pending_count,
             last_sync_time: rt.last_sync_time,
             error: rt.error,
+            merge: rt.merge,
         })
     }
 
@@ -341,6 +358,7 @@ impl CloudSyncService {
 
     /// 修改服务端地址；若目标环境变化则自动登出当前会话。
     pub async fn set_server_url(&self, new_url: &str) -> Result<CloudStatus, AppError> {
+        self.ensure_not_merging()?;
         let settings = self.db.load_settings()?;
         let old_effective = resolve_server_url(&settings.cloud_server_url)
             .unwrap_or_else(|_| DEFAULT_SERVER_URL.to_string());
@@ -407,6 +425,7 @@ impl CloudSyncService {
 
     /// 退出登录：吊销服务端会话、清理本地 Token 与该账号缓存镜像库。
     pub async fn logout(&self) -> Result<CloudStatus, AppError> {
+        self.ensure_not_merging()?;
         let settings = self.db.load_settings()?;
         let user_id = settings.cloud_user_id.clone();
         let refresh_token = self.db.load_refresh_token().unwrap_or_default();
@@ -569,10 +588,9 @@ impl CloudSyncService {
         })
     }
 
-    pub async fn switch_to_cloud(
-        &self,
-        merge_local: bool,
-    ) -> Result<SwitchToCloudResult, AppError> {
+    /// 直接切换至云端模式（不合并本地数据）：切到账号镜像库并拉取增量。
+    pub async fn switch_to_cloud(&self) -> Result<SwitchToCloudResult, AppError> {
+        self.ensure_not_merging()?;
         let _guard = self.sync_lock.lock().await;
         let settings = self.db.load_settings()?;
         if settings.cloud_user_id.trim().is_empty() {
@@ -586,43 +604,183 @@ impl CloudSyncService {
         let _ = backup::create_backup(&local_path, &time::now(), backup::keep_count(&self.db));
 
         let was_local = settings.app_mode == AppMode::Local;
-        // 切换到账号镜像库
         self.db.switch_to_account(&settings.cloud_user_id)?;
         self.set_runtime_state("syncing", None);
         self.emit_status();
 
-        let switch_result: Result<Option<SyncMergeSummary>, AppError> = async {
-            if merge_local {
-                let summary = self
-                    .merge_local_dataset_batched(&local_path, &settings)
-                    .await?;
-                self.db.record_last_merged_account(
-                    &settings.cloud_user_id,
-                    &settings.cloud_username,
-                )?;
-                Ok(Some(summary))
-            } else {
-                self.pull_incremental_locked().await?;
-                Ok(None)
+        if let Err(err) = self.pull_incremental_locked().await {
+            self.rollback_failed_switch(was_local, &err);
+            return Err(err);
+        }
+        self.finish_switch_to_cloud().await?;
+
+        Ok(SwitchToCloudResult {
+            status: self.get_status()?,
+            merge_summary: None,
+        })
+    }
+
+    /// 发起后台合并：立即返回当前状态，合并在后台任务中执行，结束时发出 `cloud-merge-finished`。
+    ///
+    /// 合并期间界面保持可用：第一阶段仍停留在本地模式，把本地库快照分批推送到云端；
+    /// 第二阶段持同步锁补推这段时间内的本地改动，再切到账号镜像库并拉取增量。
+    pub fn start_background_merge(&self) -> Result<CloudStatus, AppError> {
+        let settings = self.db.load_settings()?;
+        if settings.cloud_user_id.trim().is_empty() {
+            return Err(AppError::Auth("请先登录云端账号".to_string()));
+        }
+        if self
+            .merge_running
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            return Err(AppError::Sync("本地数据正在后台合并中，请稍候".to_string()));
+        }
+        self.set_merge_progress(Some(CloudMergeProgress::default()));
+        self.emit_status();
+
+        let svc = self.clone();
+        tauri::async_runtime::spawn(async move {
+            let result = svc.run_background_merge().await;
+            svc.set_merge_progress(None);
+            svc.merge_running.store(false, Ordering::SeqCst);
+            svc.emit_status();
+            let payload = match result {
+                Ok(summary) => CloudMergeFinished {
+                    success: true,
+                    error: None,
+                    merge_summary: Some(summary),
+                    status: svc.get_status().ok(),
+                },
+                Err(err) => {
+                    eprintln!("[cloud] 后台合并本地数据失败: {}", err);
+                    CloudMergeFinished {
+                        success: false,
+                        error: Some(err.to_string()),
+                        merge_summary: None,
+                        status: svc.get_status().ok(),
+                    }
+                }
+            };
+            let _ = svc.app.emit(CLOUD_MERGE_FINISHED_EVENT, payload);
+        });
+        self.get_status()
+    }
+
+    pub fn is_merging(&self) -> bool {
+        self.merge_running.load(Ordering::SeqCst)
+    }
+
+    fn ensure_not_merging(&self) -> Result<(), AppError> {
+        if self.is_merging() {
+            return Err(AppError::Sync(
+                "本地数据正在后台合并到云端，请等待合并完成后再操作".to_string(),
+            ));
+        }
+        Ok(())
+    }
+
+    fn set_merge_progress(&self, progress: Option<CloudMergeProgress>) {
+        let mut rt = self.runtime.lock().unwrap_or_else(|e| e.into_inner());
+        rt.merge = progress;
+    }
+
+    async fn run_background_merge(&self) -> Result<SyncMergeSummary, AppError> {
+        let settings = self.db.load_settings()?;
+        let _ = self.ensure_access_token().await?;
+
+        let local_path = self.db.local_db_path();
+        let _ = backup::create_backup(&local_path, &time::now(), backup::keep_count(&self.db));
+
+        // 第一阶段：不持同步锁、不切换活动库，把本地快照分批推送到云端，期间仍可正常使用本地数据。
+        let snapshot = export_sync_rows_blocking(local_path.clone()).await?;
+        let total = snapshot.total_rows();
+        self.set_merge_progress(Some(CloudMergeProgress { done: 0, total }));
+        self.emit_status();
+
+        let mut summary = SyncMergeSummary::default();
+        let mut server_wins = SyncChangeSet::default();
+        let mut done = 0usize;
+        for batch in snapshot.split_into_batches(SYNC_BATCH_MAX_ROWS, SYNC_BATCH_MAX_BYTES) {
+            let rows = batch.total_rows();
+            let resp = self.push_merge_batch(&settings, batch).await?;
+            summary.uploaded += resp.accepted;
+            summary.server_wins += resp.rejected;
+            append_change_set(&mut server_wins, resp.server_wins);
+            done += rows;
+            self.set_merge_progress(Some(CloudMergeProgress { done, total }));
+            self.emit_status();
+        }
+
+        // 第二阶段：持同步锁补推合并期间新增或修改的本地行，再切换到账号镜像库。
+        let _guard = self.sync_lock.lock().await;
+        let current = export_sync_rows_blocking(local_path).await?;
+        let delta = changed_sync_rows(&snapshot, &current);
+        for batch in delta.split_into_batches(SYNC_BATCH_MAX_ROWS, SYNC_BATCH_MAX_BYTES) {
+            let resp = self.push_merge_batch(&settings, batch).await?;
+            summary.uploaded += resp.accepted;
+            summary.server_wins += resp.rejected;
+            append_change_set(&mut server_wins, resp.server_wins);
+        }
+        drop(snapshot);
+
+        let was_local = !self.db.is_cloud_active();
+        self.db.switch_to_account(&settings.cloud_user_id)?;
+        self.set_runtime_state("syncing", None);
+        self.emit_status();
+
+        let applied: Result<usize, AppError> = async {
+            // 先按 LWW 写入本地数据与服务端胜出版本；不推进 last_server_seq，
+            // 留待随后的分页 pull 补齐云端已有数据并推进游标。
+            for batch in current.split_into_batches(SYNC_BATCH_MAX_ROWS, SYNC_BATCH_MAX_BYTES) {
+                self.db.apply_remote_changes(&batch)?;
             }
+            self.db.apply_remote_changes(&server_wins)?;
+            self.pull_incremental_count_locked().await
         }
         .await;
-
-        let merge_summary = match switch_result {
-            Ok(summary) => summary,
+        match applied {
+            Ok(pulled) => summary.server_only = pulled,
             Err(err) => {
-                // 切换失败时回滚活动库指针，避免留在未完成初始化的账号镜像库上
-                if was_local {
-                    self.db.switch_to_local();
-                    self.set_runtime_state("local", None);
-                } else {
-                    self.set_runtime_state("offline", Some(err.to_string()));
-                }
-                self.emit_status();
+                self.rollback_failed_switch(was_local, &err);
                 return Err(err);
             }
-        };
+        }
 
+        self.db
+            .record_last_merged_account(&settings.cloud_user_id, &settings.cloud_username)?;
+        self.finish_switch_to_cloud().await?;
+        Ok(summary)
+    }
+
+    async fn push_merge_batch(
+        &self,
+        settings: &AppSettings,
+        batch: SyncChangeSet,
+    ) -> Result<SyncPushResponse, AppError> {
+        self.authed_sync_json(
+            Method::POST,
+            "/api/v1/sync/push",
+            Some(&SyncPushRequest {
+                device_id: settings.device_id.clone(),
+                changes: batch,
+            }),
+        )
+        .await
+    }
+
+    /// 切换失败时回滚活动库指针，避免留在未完成初始化的账号镜像库上。
+    fn rollback_failed_switch(&self, was_local: bool, err: &AppError) {
+        if was_local {
+            self.db.switch_to_local();
+            self.set_runtime_state("local", None);
+        } else {
+            self.set_runtime_state("offline", Some(err.to_string()));
+        }
+        self.emit_status();
+    }
+
+    async fn finish_switch_to_cloud(&self) -> Result<(), AppError> {
         self.db.set_app_mode(AppMode::Cloud)?;
         self.db.set_cloud_sync_status("connected", None)?;
         self.set_runtime_state("connected", None);
@@ -630,46 +788,7 @@ impl CloudSyncService {
         self.start_sse_loop();
         self.refresh_runtime_views();
         self.emit_status();
-
-        Ok(SwitchToCloudResult {
-            status: self.get_status()?,
-            merge_summary,
-        })
-    }
-
-    async fn merge_local_dataset_batched(
-        &self,
-        local_path: &Path,
-        settings: &AppSettings,
-    ) -> Result<SyncMergeSummary, AppError> {
-        // 原本地库保持不动，导出完整业务数据后按行数与体积分批推送，
-        // 避免单次全量合并请求体积过大或服务端逐行写库超时，同时兼容旧版服务端。
-        let local_dataset = DbManager::export_all_sync_rows_from(local_path)?;
-        let batches = local_dataset.split_into_batches(SYNC_BATCH_MAX_ROWS, SYNC_BATCH_MAX_BYTES);
-
-        let mut summary = SyncMergeSummary::default();
-        for batch in batches {
-            let resp: SyncPushResponse = self
-                .authed_sync_json(
-                    Method::POST,
-                    "/api/v1/sync/push",
-                    Some(&SyncPushRequest {
-                        device_id: settings.device_id.clone(),
-                        changes: batch.clone(),
-                    }),
-                )
-                .await?;
-            summary.uploaded += resp.accepted;
-            summary.server_wins += resp.rejected;
-            // 先写入本地批次，再应用服务端胜出版本；此处不推进 last_server_seq，
-            // 留待随后的分页 pull 补齐云端已有数据并推进游标。
-            self.db.apply_remote_changes(&batch)?;
-            self.db.apply_remote_changes(&resp.server_wins)?;
-        }
-
-        let pulled_rows = self.pull_incremental_count_locked().await?;
-        summary.server_only = pulled_rows;
-        Ok(summary)
+        Ok(())
     }
 
     pub async fn preview_switch_to_local(&self) -> Result<SwitchToLocalPreview, AppError> {
@@ -696,6 +815,7 @@ impl CloudSyncService {
         &self,
         merge_cloud: bool,
     ) -> Result<SwitchToLocalResult, AppError> {
+        self.ensure_not_merging()?;
         let _guard = self.sync_lock.lock().await;
         let settings = self.db.load_settings()?;
 
@@ -1168,6 +1288,40 @@ impl CloudSyncService {
     }
 }
 
+/// 在阻塞线程池中导出本地库全部同步行，避免大库读取占用异步工作线程。
+async fn export_sync_rows_blocking(path: std::path::PathBuf) -> Result<SyncChangeSet, AppError> {
+    tauri::async_runtime::spawn_blocking(move || DbManager::export_all_sync_rows_from(&path))
+        .await
+        .map_err(|e| AppError::Sync(format!("读取本地数据失败: {}", e)))?
+}
+
+fn append_change_set(target: &mut SyncChangeSet, mut extra: SyncChangeSet) {
+    target.tasks.append(&mut extra.tasks);
+    target.recurring_tasks.append(&mut extra.recurring_tasks);
+    target.reminder_records.append(&mut extra.reminder_records);
+}
+
+/// 返回 `current` 中相对 `snapshot` 新增或内容有变化的行（用于补推后台合并期间的本地改动）。
+fn changed_sync_rows(snapshot: &SyncChangeSet, current: &SyncChangeSet) -> SyncChangeSet {
+    fn diff<T: Clone + PartialEq>(before: &[T], after: &[T], id: impl Fn(&T) -> &str) -> Vec<T> {
+        let index: HashMap<&str, &T> = before.iter().map(|row| (id(row), row)).collect();
+        after
+            .iter()
+            .filter(|row| index.get(id(row)).is_none_or(|old| *old != *row))
+            .cloned()
+            .collect()
+    }
+    SyncChangeSet {
+        tasks: diff(&snapshot.tasks, &current.tasks, |r| r.id.as_str()),
+        recurring_tasks: diff(&snapshot.recurring_tasks, &current.recurring_tasks, |r| {
+            r.id.as_str()
+        }),
+        reminder_records: diff(&snapshot.reminder_records, &current.reminder_records, |r| {
+            r.id.as_str()
+        }),
+    }
+}
+
 fn change_set_keys(changes: &SyncChangeSet) -> Vec<(String, String)> {
     let mut keys = Vec::with_capacity(changes.total_rows());
     for row in &changes.tasks {
@@ -1422,6 +1576,32 @@ mod tests {
                 ("reminder_records".into(), "rec1".into()),
             ]
         );
+    }
+
+    #[test]
+    fn changed_sync_rows_returns_only_new_or_modified_rows() {
+        let dir = std::env::temp_dir().join(format!("taskreminder-merge-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("taskreminder.db");
+        let db = DbManager::new(path.clone()).unwrap();
+        let untouched = db.create_task("untouched", None).unwrap();
+        let edited = db.create_task("edited", None).unwrap();
+        let snapshot = DbManager::export_all_sync_rows_from(&path).unwrap();
+
+        // 后台合并第一阶段期间：修改一条、新增一条。
+        db.complete_task(&edited.id).unwrap();
+        let added = db.create_task("added", None).unwrap();
+        let current = DbManager::export_all_sync_rows_from(&path).unwrap();
+
+        let delta = changed_sync_rows(&snapshot, &current);
+        let mut ids: Vec<&str> = delta.tasks.iter().map(|row| row.id.as_str()).collect();
+        ids.sort();
+        let mut expected = vec![edited.id.as_str(), added.id.as_str()];
+        expected.sort();
+        assert_eq!(ids, expected);
+        assert!(!ids.contains(&untouched.id.as_str()));
+        assert!(changed_sync_rows(&current, &current).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]

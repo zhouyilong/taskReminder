@@ -197,6 +197,20 @@ export interface CloudStatus {
   pendingCount: number;
   lastSyncTime?: string | null;
   error?: string | null;
+  /** 后台合并本地数据到云端的进度；未在合并时为空。 */
+  merge?: CloudMergeProgress | null;
+}
+
+export interface CloudMergeProgress {
+  done: number;
+  total: number;
+}
+
+export interface CloudMergeFinished {
+  success: boolean;
+  error?: string | null;
+  mergeSummary?: SyncMergeSummary | null;
+  status?: CloudStatus | null;
 }
 
 export interface CloudHealthResponse {
