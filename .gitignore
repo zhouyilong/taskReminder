@@ -15,6 +15,7 @@ src-tauri/Cargo.lock
 .env
 .env.*
 !deploy/.env.example
+!admin-web/.env.example
 
 # Local toolchains (project-local Rust)
 .dev/

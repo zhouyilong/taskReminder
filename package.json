@@ -11,7 +11,10 @@
     "e2e": "playwright test",
     "preview": "vite preview",
     "tauri": "node scripts/tauri.mjs",
-    "release:upload": "node scripts/upload-release.mjs"
+    "release:upload": "node scripts/upload-release.mjs",
+    "admin:dev": "pnpm --filter task-reminder-admin-web dev",
+    "admin:build": "pnpm --filter task-reminder-admin-web build",
+    "admin:test": "pnpm --filter task-reminder-admin-web test"
   },
   "dependencies": {
     "@milkdown/crepe": "^7.20.0",

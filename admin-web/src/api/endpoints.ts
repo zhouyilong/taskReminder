@@ -1,0 +1,167 @@
+import { API_BASE, ApiError, request, type QueryValue } from "./client";
+import type {
+  AdminOverview,
+  AdminUserSummary,
+  AuditLogEntry,
+  AuthTokenResponse,
+  DataBatchAction,
+  DataBatchResponse,
+  PagedResponse,
+  PermissionInfo,
+  RecordRow,
+  RecurringPatch,
+  RecurringRow,
+  ReleaseSummary,
+  RoleSummary,
+  SessionInfo,
+  TaskPatch,
+  TaskRow,
+  UserDataSummary,
+  UserInfo
+} from "../types";
+
+type Query = Record<string, QueryValue>;
+
+// ---------- 认证与本人 ----------
+export const authApi = {
+  login: (username: string, password: string, deviceId: string, deviceName: string) =>
+    request<AuthTokenResponse>("POST", "/auth/login", {
+      anonymous: true,
+      body: { username, password, deviceId, deviceName }
+    }),
+  refresh: (refreshToken: string) =>
+    request<AuthTokenResponse>("POST", "/auth/refresh", { anonymous: true, body: { refreshToken } }),
+  logout: (refreshToken: string | null) =>
+    request<void>("POST", "/auth/logout", { body: { refreshToken } }),
+  me: () => request<UserInfo>("GET", "/auth/me"),
+  updateProfile: (nickname: string) => request<UserInfo>("PUT", "/auth/profile", { body: { nickname } }),
+  changePassword: (currentPassword: string, newPassword: string) =>
+    request<UserInfo>("PUT", "/auth/password", { body: { currentPassword, newPassword } }),
+  sessions: () => request<SessionInfo[]>("GET", "/auth/sessions"),
+  revokeSession: (id: string) => request<void>("DELETE", `/auth/sessions/${encodeURIComponent(id)}`)
+};
+
+// ---------- 概览、权限点、角色 ----------
+export const consoleApi = {
+  overview: () => request<AdminOverview>("GET", "/admin/overview"),
+  permissions: () => request<PermissionInfo[]>("GET", "/admin/permissions"),
+  auditLogs: (query: Query) => request<PagedResponse<AuditLogEntry>>("GET", "/admin/audit-logs", { query })
+};
+
+export const rolesApi = {
+  list: () => request<RoleSummary[]>("GET", "/admin/roles"),
+  create: (body: { key: string; name: string; description: string; permissions: string[] }) =>
+    request<RoleSummary>("POST", "/admin/roles", { body }),
+  update: (key: string, body: { name?: string; description?: string; permissions?: string[] }) =>
+    request<RoleSummary>("PATCH", `/admin/roles/${encodeURIComponent(key)}`, { body }),
+  remove: (key: string) => request<void>("DELETE", `/admin/roles/${encodeURIComponent(key)}`)
+};
+
+// ---------- 账号 ----------
+const userPath = (id: string) => `/admin/users/${encodeURIComponent(id)}`;
+
+export const usersApi = {
+  list: (query: Query) => request<PagedResponse<AdminUserSummary>>("GET", "/admin/users", { query }),
+  get: (id: string) => request<AdminUserSummary>("GET", userPath(id)),
+  create: (body: {
+    username: string;
+    nickname: string;
+    roleKey: string;
+    password: string;
+    mustChangePassword: boolean;
+  }) => request<AdminUserSummary>("POST", "/admin/users", { body }),
+  update: (id: string, body: { nickname?: string; roleKey?: string; enabled?: boolean }) =>
+    request<AdminUserSummary>("PATCH", userPath(id), { body }),
+  resetPassword: (id: string, newPassword: string, mustChangePassword: boolean) =>
+    request<AdminUserSummary>("POST", `${userPath(id)}/reset-password`, {
+      body: { newPassword, mustChangePassword }
+    }),
+  remove: (id: string) => request<void>("DELETE", userPath(id)),
+  sessions: (id: string) => request<SessionInfo[]>("GET", `${userPath(id)}/sessions`),
+  revokeSession: (id: string, sid: string) =>
+    request<{ revoked: number }>("DELETE", `${userPath(id)}/sessions/${encodeURIComponent(sid)}`),
+  revokeAllSessions: (id: string) => request<{ revoked: number }>("DELETE", `${userPath(id)}/sessions`)
+};
+
+// ---------- 业务数据 ----------
+export const dataApi = {
+  summary: (userId: string) => request<UserDataSummary>("GET", `${userPath(userId)}/data/summary`),
+  tasks: (userId: string, query: Query) =>
+    request<PagedResponse<TaskRow>>("GET", `${userPath(userId)}/tasks`, { query }),
+  task: (userId: string, id: string) =>
+    request<TaskRow>("GET", `${userPath(userId)}/tasks/${encodeURIComponent(id)}`),
+  updateTask: (userId: string, id: string, patch: TaskPatch) =>
+    request<TaskRow>("PATCH", `${userPath(userId)}/tasks/${encodeURIComponent(id)}`, { body: patch }),
+  batchTasks: (userId: string, ids: string[], action: DataBatchAction) =>
+    request<DataBatchResponse>("POST", `${userPath(userId)}/tasks/batch`, { body: { ids, action } }),
+  recurring: (userId: string, query: Query) =>
+    request<PagedResponse<RecurringRow>>("GET", `${userPath(userId)}/recurring`, { query }),
+  updateRecurring: (userId: string, id: string, patch: RecurringPatch) =>
+    request<RecurringRow>("PATCH", `${userPath(userId)}/recurring/${encodeURIComponent(id)}`, {
+      body: patch
+    }),
+  batchRecurring: (userId: string, ids: string[], action: DataBatchAction) =>
+    request<DataBatchResponse>("POST", `${userPath(userId)}/recurring/batch`, { body: { ids, action } }),
+  records: (userId: string, query: Query) =>
+    request<PagedResponse<RecordRow>>("GET", `${userPath(userId)}/records`, { query }),
+  batchRecords: (userId: string, ids: string[], action: DataBatchAction) =>
+    request<DataBatchResponse>("POST", `${userPath(userId)}/records/batch`, { body: { ids, action } }),
+  cleanupRecords: (userId: string, before: string) =>
+    request<DataBatchResponse>("POST", `${userPath(userId)}/records/cleanup`, { body: { before } }),
+  exportData: (userId: string) => request<Response>("GET", `${userPath(userId)}/export`, { raw: true })
+};
+
+// ---------- 更新包 ----------
+export const releasesApi = {
+  list: () => request<ReleaseSummary[]>("GET", "/admin/releases"),
+  update: (id: string, body: { notes?: string; isPublished?: boolean }) =>
+    request<ReleaseSummary>("PATCH", `/admin/releases/${encodeURIComponent(id)}`, { body }),
+  remove: (id: string) => request<void>("DELETE", `/admin/releases/${encodeURIComponent(id)}`)
+};
+
+export interface UploadFields {
+  file: File;
+  version: string;
+  platform: string;
+  notes: string;
+  isPublished: boolean;
+  overwrite: boolean;
+}
+
+/** 上传 MSI（XHR 以获得上传进度）。 */
+export function uploadRelease(
+  fields: UploadFields,
+  token: string | null,
+  onProgress: (ratio: number) => void
+): Promise<ReleaseSummary> {
+  const form = new FormData();
+  form.append("version", fields.version);
+  form.append("platform", fields.platform);
+  form.append("notes", fields.notes);
+  form.append("is_published", String(fields.isPublished));
+  form.append("overwrite", String(fields.overwrite));
+  form.append("file", fields.file, fields.file.name);
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", `${API_BASE}/admin/releases`);
+    if (token) xhr.setRequestHeader("Authorization", `Bearer ${token}`);
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable) onProgress(event.loaded / event.total);
+    };
+    xhr.onload = () => {
+      let body: { code?: string; message?: string } = {};
+      try {
+        body = JSON.parse(xhr.responseText || "{}");
+      } catch {
+        // ignore
+      }
+      if (xhr.status >= 200 && xhr.status < 300) {
+        resolve(body as unknown as ReleaseSummary);
+      } else {
+        reject(new ApiError(xhr.status, body.code || "HTTP_ERROR", body.message || `上传失败（HTTP ${xhr.status}）`));
+      }
+    };
+    xhr.onerror = () => reject(new ApiError(0, "NETWORK_ERROR", "上传失败：无法连接云端服务"));
+    xhr.send(form);
+  });
+}
