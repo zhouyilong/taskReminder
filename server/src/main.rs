@@ -1,4 +1,3 @@
-use std::sync::Arc;
 use std::time::Duration;
 
 use clap::{Parser, Subcommand};
@@ -8,7 +7,6 @@ use tracing_subscriber::{fmt, layer::SubscriberExt, util::SubscriberInitExt, Env
 use task_reminder_server::bootstrap::{ensure_initial_admin, run_migrations};
 use task_reminder_server::cli::{run_admin_command, AdminCommand};
 use task_reminder_server::config::ServerConfig;
-use task_reminder_server::events::EventHub;
 use task_reminder_server::routes::build_router;
 use task_reminder_server::state::AppState;
 
@@ -56,17 +54,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Command::Serve => {
             ensure_initial_admin(&pool, &config).await?;
             let addr = config.server_addr.clone();
-            let state = AppState {
-                pool,
-                config: Arc::new(config),
-                events: EventHub::new(),
-            };
+            task_reminder_server::audit::spawn_retention_task(
+                pool.clone(),
+                config.audit_retention_days,
+            );
+            let state = AppState::new(pool, config);
             let app = build_router(state);
             let listener = tokio::net::TcpListener::bind(&addr).await?;
             tracing::info!(addr = %addr, version = env!("CARGO_PKG_VERSION"), "TaskReminder 云端服务已启动");
-            axum::serve(listener, app)
-                .with_graceful_shutdown(shutdown_signal())
-                .await?;
+            axum::serve(
+                listener,
+                app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+            )
+            .with_graceful_shutdown(shutdown_signal())
+            .await?;
         }
         Command::Admin { action } => {
             run_admin_command(&pool, action)

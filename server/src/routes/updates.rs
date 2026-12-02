@@ -15,7 +15,7 @@ use axum::{
 };
 use chrono::{NaiveDateTime, SecondsFormat};
 use serde::Deserialize;
-use sqlx::{MySql, Transaction};
+use sqlx::{MySql, Row, Transaction};
 use task_reminder_core::{
     protocol::{
         AdminReleaseSummary, LatestReleaseResponse, ReleaseInfo, UpdateAdminReleaseRequest,
@@ -26,7 +26,8 @@ use task_reminder_core::{
 use tokio::fs::{self, File};
 use tokio_util::io::ReaderStream;
 
-use crate::auth::ReleaseAdmin;
+use crate::audit::{self, AuditEvent};
+use crate::auth::{ClientMeta, ReleaseAdmin};
 use crate::error::{ServerError, ServerResult};
 use crate::state::AppState;
 
@@ -183,9 +184,18 @@ pub(super) async fn list(
     Ok(Json(summaries))
 }
 
+/// 更新包操作的审计事件（发布令牌操作记为 `release-token`）。
+pub(super) fn release_audit(admin: &ReleaseAdmin, client: &ClientMeta, action: &str) -> AuditEvent {
+    match &admin.0 {
+        Some(user) => AuditEvent::new(user, client, action),
+        None => AuditEvent::anonymous("release-token", client, action),
+    }
+}
+
 pub(super) async fn patch(
     State(state): State<AppState>,
-    _admin: ReleaseAdmin,
+    admin: ReleaseAdmin,
+    client: ClientMeta,
     UrlPath(id): UrlPath<String>,
     Json(request): Json<UpdateAdminReleaseRequest>,
 ) -> ServerResult<Json<AdminReleaseSummary>> {
@@ -207,7 +217,7 @@ pub(super) async fn patch(
              updated_at = UTC_TIMESTAMP(3)
          WHERE id = ?",
     )
-    .bind(request.notes)
+    .bind(request.notes.as_deref())
     .bind(request.is_published)
     .bind(request.is_published)
     .bind(&id)
@@ -215,29 +225,52 @@ pub(super) async fn patch(
     .await?;
     let summary = admin_summary(&mut tx, &id).await?;
     tx.commit().await?;
+    audit::record(
+        &state.pool,
+        release_audit(&admin, &client, "release.update")
+            .target("release", Some(&id))
+            .summary(serde_json::json!({
+                "version": summary.release.version,
+                "platform": summary.release.platform,
+                "notesChanged": request.notes.is_some(),
+                "isPublished": request.is_published,
+            })),
+    )
+    .await;
     Ok(Json(summary))
 }
 
 pub(super) async fn delete(
     State(state): State<AppState>,
-    _admin: ReleaseAdmin,
+    admin: ReleaseAdmin,
+    client: ClientMeta,
     UrlPath(id): UrlPath<String>,
 ) -> ServerResult<StatusCode> {
+    let event = release_audit(&admin, &client, "release.delete").target("release", Some(&id));
     // 请求断开后仍完成数据库与文件的清理。
     tokio::spawn(async move {
         let mut tx = state.pool.begin().await?;
-        let relpath: String =
-            sqlx::query_scalar("SELECT storage_relpath FROM app_releases WHERE id = ? FOR UPDATE")
-                .bind(&id)
-                .fetch_optional(&mut *tx)
-                .await?
-                .ok_or_else(release_not_found)?;
+        let row = sqlx::query(
+            "SELECT storage_relpath, version, platform FROM app_releases WHERE id = ? FOR UPDATE",
+        )
+        .bind(&id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(release_not_found)?;
+        let relpath: String = row.try_get("storage_relpath")?;
+        let version: String = row.try_get("version")?;
+        let platform: String = row.try_get("platform")?;
         sqlx::query("DELETE FROM app_releases WHERE id = ?")
             .bind(&id)
             .execute(&mut *tx)
             .await?;
         tx.commit().await?;
         remove_package(&state.config.updates_storage_dir.join(relpath)).await;
+        audit::record(
+            &state.pool,
+            event.summary(serde_json::json!({ "version": version, "platform": platform })),
+        )
+        .await;
         Ok(StatusCode::NO_CONTENT)
     })
     .await

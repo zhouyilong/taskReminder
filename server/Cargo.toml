@@ -11,6 +11,7 @@ path = "src/main.rs"
 argon2 = "0.5"
 axum = { version = "0.8", features = ["macros", "multipart"] }
 chrono = { version = "0.4", features = ["serde"] }
+chrono-tz = "0.10"
 clap = { version = "4", features = ["derive", "env"] }
 futures-core = "0.3"
 hex = "0.4"

@@ -40,7 +40,9 @@ pub struct PullQuery {
     pub limit: Option<i64>,
 }
 
-fn task_from_row(row: &sqlx::mysql::MySqlRow) -> Result<(SyncTaskRow, i64), sqlx::Error> {
+pub(crate) fn task_from_row(
+    row: &sqlx::mysql::MySqlRow,
+) -> Result<(SyncTaskRow, i64), sqlx::Error> {
     let type_str: String = row.try_get("type")?;
     let status_str: String = row.try_get("status")?;
     let sticky_is_open: i8 = row.try_get("sticky_is_open")?;
@@ -76,7 +78,7 @@ fn task_from_row(row: &sqlx::mysql::MySqlRow) -> Result<(SyncTaskRow, i64), sqlx
     ))
 }
 
-fn recurring_from_row(
+pub(crate) fn recurring_from_row(
     row: &sqlx::mysql::MySqlRow,
 ) -> Result<(SyncRecurringTaskRow, i64), sqlx::Error> {
     let type_str: String = row.try_get("type")?;
@@ -121,7 +123,7 @@ fn recurring_from_row(
     ))
 }
 
-fn record_from_row(
+pub(crate) fn record_from_row(
     row: &sqlx::mysql::MySqlRow,
 ) -> Result<(SyncReminderRecordRow, i64), sqlx::Error> {
     let type_str: String = row.try_get("type")?;
@@ -143,19 +145,21 @@ fn record_from_row(
     ))
 }
 
-const SELECT_TASK_COLS: &str =
+pub(crate) const SELECT_TASK_COLS: &str =
     "id, description, type, status, created_at, completed_at, reminder_time,
     updated_at, deleted_at, sticky_content, sticky_pos_x, sticky_pos_y, sticky_is_open,
     sticky_width, sticky_height, tags, priority, due_at, sticky_color, sort_order,
     project, urgent, server_seq";
 
-const SELECT_RECURRING_COLS: &str = "id, description, type, status, created_at, completed_at,
+pub(crate) const SELECT_RECURRING_COLS: &str =
+    "id, description, type, status, created_at, completed_at,
     interval_minutes, last_triggered, next_trigger, is_paused, start_time, end_time,
     updated_at, deleted_at, repeat_mode, schedule_time, schedule_weekday, schedule_day,
     cron_expression, schedule_weekdays, tags, ends_on, remaining_count, temp_trigger,
     temp_replaces, server_seq";
 
-const SELECT_RECORD_COLS: &str = "id, reminder_id, description, type, trigger_time, close_time,
+pub(crate) const SELECT_RECORD_COLS: &str =
+    "id, reminder_id, description, type, trigger_time, close_time,
     action, updated_at, deleted_at, server_seq";
 
 struct PendingUpserts<'a, T> {
@@ -220,7 +224,7 @@ where
     batches
 }
 
-async fn fetch_existing_tasks(
+pub(crate) async fn fetch_existing_tasks(
     tx: &mut Transaction<'_, MySql>,
     user_id: &str,
     ids: &[&str],
@@ -250,7 +254,7 @@ async fn fetch_existing_tasks(
     Ok(existing)
 }
 
-async fn fetch_existing_recurring(
+pub(crate) async fn fetch_existing_recurring(
     tx: &mut Transaction<'_, MySql>,
     user_id: &str,
     ids: &[&str],
@@ -280,7 +284,7 @@ async fn fetch_existing_recurring(
     Ok(existing)
 }
 
-async fn fetch_existing_records(
+pub(crate) async fn fetch_existing_records(
     tx: &mut Transaction<'_, MySql>,
     user_id: &str,
     ids: &[&str],
@@ -310,7 +314,7 @@ async fn fetch_existing_records(
     Ok(existing)
 }
 
-async fn upsert_tasks_batch(
+pub(crate) async fn upsert_tasks_batch(
     tx: &mut Transaction<'_, MySql>,
     user_id: &str,
     rows: &[(&SyncTaskRow, i64)],
@@ -385,7 +389,7 @@ async fn upsert_tasks_batch(
     Ok(())
 }
 
-async fn upsert_recurring_batch(
+pub(crate) async fn upsert_recurring_batch(
     tx: &mut Transaction<'_, MySql>,
     user_id: &str,
     rows: &[(&SyncRecurringTaskRow, i64)],
@@ -467,7 +471,7 @@ async fn upsert_recurring_batch(
     Ok(())
 }
 
-async fn upsert_records_batch(
+pub(crate) async fn upsert_records_batch(
     tx: &mut Transaction<'_, MySql>,
     user_id: &str,
     rows: &[(&SyncReminderRecordRow, i64)],

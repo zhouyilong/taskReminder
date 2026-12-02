@@ -1,12 +1,16 @@
 pub mod admin;
 pub mod auth;
+pub mod console;
+pub mod data;
+pub mod roles;
+pub mod sessions;
 pub mod sync;
 pub mod system;
 mod updates;
 
 use axum::{
     extract::DefaultBodyLimit,
-    routing::{get, patch, post, put},
+    routing::{delete, get, patch, post, put},
     Router,
 };
 use tower_http::compression::CompressionLayer;
@@ -17,6 +21,19 @@ use crate::state::AppState;
 
 /// 单次同步/合并请求体最大 16 MB，满足大数据集全量合并需求。
 const MAX_BODY_BYTES: usize = 16 * 1024 * 1024;
+
+/// 后台分页默认每页条数与上限。
+pub const DEFAULT_PAGE_SIZE: i64 = 20;
+pub const MAX_PAGE_SIZE: i64 = 100;
+
+/// 规范化分页参数；未传 `page` 时返回 `None`（由调用方决定是否分页）。
+pub fn clamp_page(page: Option<i64>, page_size: Option<i64>) -> Option<(i64, i64)> {
+    let page = page?.max(1);
+    let page_size = page_size
+        .unwrap_or(DEFAULT_PAGE_SIZE)
+        .clamp(1, MAX_PAGE_SIZE);
+    Some((page, page_size))
+}
 
 pub fn build_router(state: AppState) -> Router {
     let upload_limit = DefaultBodyLimit::max(state.config.release_upload_body_limit());
@@ -31,6 +48,8 @@ pub fn build_router(state: AppState) -> Router {
         .route("/auth/me", get(auth::me))
         .route("/auth/password", put(auth::change_password))
         .route("/auth/profile", put(auth::update_profile))
+        .route("/auth/sessions", get(sessions::my_sessions))
+        .route("/auth/sessions/{sid}", delete(sessions::revoke_my_session))
         // 同步与 SSE
         .route("/sync/pull", get(sync::pull))
         .route("/sync/push", post(sync::push))
@@ -43,11 +62,58 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route(
             "/admin/users/{id}",
-            patch(admin::update_user).delete(admin::delete_user),
+            get(admin::get_user)
+                .patch(admin::update_user)
+                .delete(admin::delete_user),
         )
         .route(
             "/admin/users/{id}/reset-password",
             post(admin::reset_password),
+        )
+        // 后台：概览、权限点、角色、审计
+        .route("/admin/overview", get(console::overview))
+        .route("/admin/permissions", get(roles::list_permissions))
+        .route(
+            "/admin/roles",
+            get(roles::list_roles).post(roles::create_role),
+        )
+        .route(
+            "/admin/roles/{key}",
+            patch(roles::update_role).delete(roles::delete_role),
+        )
+        .route("/admin/audit-logs", get(console::audit_logs))
+        // 后台：登录设备
+        .route(
+            "/admin/users/{id}/sessions",
+            get(sessions::admin_list_sessions).delete(sessions::admin_revoke_all_sessions),
+        )
+        .route(
+            "/admin/users/{id}/sessions/{sid}",
+            delete(sessions::admin_revoke_session),
+        )
+        // 后台：业务数据维护
+        .route("/admin/users/{id}/data/summary", get(data::summary))
+        .route("/admin/users/{id}/export", get(data::export))
+        .route("/admin/users/{id}/tasks", get(data::list_tasks))
+        .route("/admin/users/{id}/tasks/batch", post(data::batch_tasks))
+        .route(
+            "/admin/users/{id}/tasks/{task_id}",
+            get(data::get_task).patch(data::update_task),
+        )
+        .route("/admin/users/{id}/recurring", get(data::list_recurring))
+        .route(
+            "/admin/users/{id}/recurring/batch",
+            post(data::batch_recurring),
+        )
+        .route(
+            "/admin/users/{id}/recurring/{recurring_id}",
+            get(data::get_recurring).patch(data::update_recurring),
+        )
+        .route("/admin/users/{id}/records", get(data::list_records))
+        .route("/admin/users/{id}/records/batch", post(data::batch_records))
+        .route(
+            "/admin/users/{id}/records/cleanup",
+            post(data::cleanup_records),
         )
         .route("/updates/latest", get(updates::latest))
         .route(
