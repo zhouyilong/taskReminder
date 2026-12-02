@@ -713,5 +713,5 @@ test("v3.0.0：本地模式切换云端模式（登录 + 合并确认）与管�
   await app.locator('.admin-subcard input[placeholder*="2-64"]').fill("charlie");
   await app.locator('.admin-subcard input[placeholder*="可选"]').fill("查理");
   await app.locator('.admin-subcard button[type="submit"]').click();
-  await expect(app.locator(".admin-table")).toContainText("charlie");
+  await expect(app.locator(".admin-user-list")).toContainText("charlie");
 });

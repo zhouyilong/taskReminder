@@ -2042,6 +2042,32 @@ label:has(> input[type="checkbox"]) {
   box-shadow: var(--shadow-float);
 }
 
+/* 宽弹窗（v3.1.0）：管理列表等宽内容，宽度随窗口伸缩，小窗口下贴边显示。 */
+.modal.modal-wide {
+  width: min(920px, calc(100vw - 48px));
+  max-width: 920px;
+}
+
+@media (max-width: 720px) {
+  .modal,
+  .modal.modal-wide {
+    width: calc(100vw - 24px);
+    min-width: 0;
+    padding: 14px 14px 12px;
+  }
+}
+
+@media (max-height: 640px) {
+  .modal {
+    max-height: calc(100vh - 24px);
+  }
+
+  .modal-header {
+    margin-bottom: 10px;
+    padding-bottom: 8px;
+  }
+}
+
 .modal-header {
   margin-bottom: 14px;
   padding-bottom: 12px;
@@ -6643,28 +6669,100 @@ button.task-tag:disabled {
 
 .admin-form-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
   gap: 10px;
 }
 
-.admin-table-wrap {
-  margin-top: 10px;
-  max-height: 320px;
-  overflow: auto;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
+.admin-form-footer,
+.admin-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
 }
 
-.admin-table td,
-.admin-table th {
+.admin-form-footer {
+  margin-top: 10px;
+}
+
+.admin-toolbar .field-hint {
+  flex: 1 1 260px;
+}
+
+/* 管理员账号列表（v3.1.0）：卡片行替代宽表格，小窗口下不截断、操作按钮自动换行。 */
+.admin-user-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.admin-user-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-muted);
+}
+
+.admin-user-main {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1 1 280px;
+  min-width: 0;
+}
+
+.admin-user-name,
+.admin-user-badges,
+.admin-user-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+}
+
+.admin-user-name .cell-title {
+  overflow-wrap: anywhere;
+}
+
+.admin-user-meta {
+  color: var(--text-muted);
   font-size: 12px;
-  padding: 8px 10px;
 }
 
 .admin-row-actions {
   display: flex;
-  gap: 5px;
   flex-wrap: wrap;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.admin-inline-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 1 1 100%;
+  margin: 0;
+}
+
+.admin-inline-panel strong {
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.admin-inline-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
 }
 
 

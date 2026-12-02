@@ -2,173 +2,143 @@
   <Modal
     :open="adminUsersOpen"
     title="账号管理（管理员）"
+    size="wide"
     hide-footer
     @close="adminUsersOpen = false"
   >
-    <div class="modal-section">
-      <div class="form-row compact" style="justify-content: space-between;">
-        <span class="field-hint">
-          隐私隔离：管理员仅可维护账号元数据，无法查看或操作其他用户的待办与便签内容。
-        </span>
-        <button type="button" class="button" @click="toggleCreateForm">
-          {{ showCreateForm ? "收起新建" : "+ 新建账号" }}
+    <div class="admin-toolbar">
+      <span class="field-hint">此处仅维护账号元数据（新建、启用/禁用、重置密码、删除），不涉及账号的业务内容。</span>
+      <button type="button" class="button compact-btn" @click="toggleCreateForm">
+        {{ showCreateForm ? "收起新建" : "+ 新建账号" }}
+      </button>
+    </div>
+
+    <!-- 新建账号表单 -->
+    <form v-if="showCreateForm" class="admin-subcard" @submit.prevent="handleCreateUser">
+      <div class="admin-form-grid">
+        <div class="cloud-field">
+          <label>用户名</label>
+          <input class="input" v-model="createDraft.username" placeholder="2-64 位字母/数字/下划线" required />
+        </div>
+        <div class="cloud-field">
+          <label>昵称</label>
+          <input class="input" v-model="createDraft.nickname" placeholder="可选，用于展示" />
+        </div>
+        <div class="cloud-field">
+          <label>角色</label>
+          <select class="select" v-model="createDraft.role">
+            <option value="user">普通用户 (user)</option>
+            <option value="admin">管理员 (admin)</option>
+          </select>
+        </div>
+        <div class="cloud-field cloud-field-wide">
+          <label>初始密码</label>
+          <div class="cloud-password-row">
+            <input class="input" v-model="createDraft.password" placeholder="至少 6 位" style="flex: 1" required />
+            <button type="button" class="button secondary compact-btn" @click="generateCreatePassword">随机</button>
+            <button type="button" class="button secondary compact-btn" :disabled="!createDraft.password" @click="copyText(createDraft.password)">复制</button>
+          </div>
+        </div>
+      </div>
+      <div class="admin-form-footer">
+        <label>
+          <input type="checkbox" v-model="createDraft.mustChangePassword" /> 首次登录要求修改密码
+        </label>
+        <button type="submit" class="button" :disabled="saving">
+          {{ saving ? "创建中..." : "创建账号" }}
         </button>
       </div>
+    </form>
 
-      <!-- 新建账号表单 -->
-      <form v-if="showCreateForm" class="admin-subcard" @submit.prevent="handleCreateUser">
-        <div class="admin-form-grid">
-          <div class="cloud-field">
-            <label>用户名</label>
-            <input class="input" v-model="createDraft.username" placeholder="2-64 位字母/数字/下划线" required />
+    <div v-if="feedbackMsg" class="cloud-banner" :class="feedbackError ? 'is-danger' : 'is-success'" role="status">
+      {{ feedbackMsg }}
+    </div>
+
+    <!-- 账号列表：卡片行，窄窗口下操作按钮自动换行，不截断内容 -->
+    <ul class="admin-user-list">
+      <li v-for="user in users" :key="user.id" class="admin-user-row">
+        <div class="admin-user-main">
+          <div class="admin-user-name">
+            <span class="cell-title">{{ user.username }}</span>
+            <span v-if="user.nickname" class="cell-muted">{{ user.nickname }}</span>
+            <span v-if="user.id === currentUserId" class="chip is-task">当前账号</span>
           </div>
-          <div class="cloud-field">
-            <label>昵称</label>
-            <input class="input" v-model="createDraft.nickname" placeholder="可选，用于展示" />
+          <div class="admin-user-badges">
+            <span class="chip" :class="user.role === 'admin' ? 'is-recurring' : 'is-task'">{{ roleLabel(user) }}</span>
+            <span class="status-pill" :class="user.enabled ? 'is-running' : 'is-paused'">
+              {{ user.enabled ? "正常" : "已禁用" }}
+            </span>
           </div>
-          <div class="cloud-field">
-            <label>角色</label>
-            <select class="select" v-model="createDraft.role">
-              <option value="user">普通用户 (user)</option>
-              <option value="admin">管理员 (admin)</option>
-            </select>
-          </div>
-          <div class="cloud-field cloud-field-wide">
-            <label>初始密码</label>
-            <div class="cloud-password-row">
-              <input class="input" v-model="createDraft.password" placeholder="至少 6 位" style="flex: 1" required />
-              <button type="button" class="button secondary compact-btn" @click="generateCreatePassword">随机</button>
-              <button type="button" class="button secondary compact-btn" :disabled="!createDraft.password" @click="copyText(createDraft.password)">复制</button>
-            </div>
+          <div class="admin-user-meta">
+            <span>待办 {{ user.taskCount }}</span>
+            <span>循环 {{ user.recurringCount }}</span>
+            <span>记录 {{ user.recordCount }}</span>
+            <span>最近登录 {{ user.lastLoginAt ? formatDateTime(user.lastLoginAt) : "从未" }}</span>
           </div>
         </div>
-        <div class="form-row compact" style="justify-content: space-between; margin-top: 8px;">
-          <label>
-            <input type="checkbox" v-model="createDraft.mustChangePassword" /> 首次登录要求修改密码
-          </label>
-          <button type="submit" class="button" :disabled="saving">
-            {{ saving ? "创建中..." : "创建账号" }}
+        <div class="admin-row-actions">
+          <button
+            type="button"
+            class="button secondary compact-btn"
+            :disabled="user.id === currentUserId || saving"
+            @click="handleToggleStatus(user)"
+          >
+            {{ user.enabled ? "禁用" : "启用" }}
+          </button>
+          <button type="button" class="button secondary compact-btn" :disabled="saving" @click="openResetPassword(user)">
+            重置密码
+          </button>
+          <button
+            type="button"
+            class="button danger compact-btn"
+            :disabled="user.id === currentUserId || saving"
+            @click="openDeleteConfirm(user)"
+          >
+            删除
           </button>
         </div>
-      </form>
 
-      <div v-if="feedbackMsg" class="cloud-banner" :class="feedbackError ? 'is-danger' : 'is-success'">
-        {{ feedbackMsg }}
-      </div>
-
-      <!-- 账号列表 -->
-      <div class="admin-table-wrap">
-        <table class="table admin-table">
-          <thead>
-            <tr>
-              <th>账号</th>
-              <th>角色</th>
-              <th>状态</th>
-              <th>数据概览</th>
-              <th>最近登录</th>
-              <th>操作</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="user in users" :key="user.id">
-              <td>
-                <div class="cell-title">{{ user.username }}</div>
-                <div v-if="user.nickname" class="cell-muted">{{ user.nickname }}</div>
-              </td>
-              <td>
-                <span class="chip" :class="user.role === 'admin' ? 'is-recurring' : 'is-task'">
-                  {{ user.role === "admin" ? "管理员" : "普通用户" }}
-                </span>
-              </td>
-              <td>
-                <span class="status-pill" :class="user.enabled ? 'is-running' : 'is-paused'">
-                  {{ user.enabled ? "正常" : "已禁用" }}
-                </span>
-              </td>
-              <td class="cell-muted">
-                待办 {{ user.taskCount }} / 循环 {{ user.recurringCount }} / 记录 {{ user.recordCount }}
-              </td>
-              <td class="cell-time">{{ user.lastLoginAt ? formatDateTime(user.lastLoginAt) : "从未" }}</td>
-              <td>
-                <div class="admin-row-actions">
-                  <button
-                    type="button"
-                    class="button secondary compact-btn"
-                    :disabled="user.id === currentUserId || saving"
-                    @click="handleToggleStatus(user)"
-                  >
-                    {{ user.enabled ? "禁用" : "启用" }}
-                  </button>
-                  <button
-                    type="button"
-                    class="button secondary compact-btn"
-                    :disabled="saving"
-                    @click="openResetPassword(user)"
-                  >
-                    重置密码
-                  </button>
-                  <button
-                    type="button"
-                    class="button danger compact-btn"
-                    :disabled="user.id === currentUserId || saving"
-                    @click="openDeleteConfirm(user)"
-                  >
-                    删除
-                  </button>
-                </div>
-              </td>
-            </tr>
-            <tr v-if="!loading && users.length === 0" class="table-empty-row">
-              <td colspan="6">
-                <div class="table-empty">
-                  <div class="table-empty-title">暂无账号数据</div>
-                </div>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-
-      <!-- 重置密码面板 -->
-      <div v-if="resetTarget" class="admin-subcard">
-        <div class="form-row compact" style="justify-content: space-between;">
-          <strong>重置账号「{{ resetTarget.username }}」密码（提交后立即下线其全部设备）</strong>
-          <button type="button" class="button secondary compact-btn" @click="resetTarget = null">取消</button>
+        <!-- 重置密码面板：显示在对应账号下方，长列表中无需滚动查找 -->
+        <div v-if="resetTarget?.id === user.id" class="admin-subcard admin-inline-panel">
+          <strong>重置「{{ user.username }}」的密码（提交后立即下线其全部设备，下次登录需修改密码）</strong>
+          <div class="cloud-password-row">
+            <input class="input" v-model="resetPasswordValue" placeholder="输入或随机生成临时密码" style="flex: 1" />
+            <button type="button" class="button secondary compact-btn" @click="resetPasswordValue = generateStrongPassword(16)">随机</button>
+            <button type="button" class="button secondary compact-btn" :disabled="!resetPasswordValue" @click="copyText(resetPasswordValue)">复制</button>
+          </div>
+          <div class="admin-inline-actions">
+            <button type="button" class="button secondary compact-btn" @click="resetTarget = null">取消</button>
+            <button type="button" class="button compact-btn" :disabled="saving || resetPasswordValue.length < 6" @click="handleResetPassword">
+              确认重置
+            </button>
+          </div>
         </div>
-        <div class="form-row compact" style="margin-top: 8px;">
-          <input class="input" v-model="resetPasswordValue" placeholder="输入或随机生成临时密码" style="flex: 1" />
-          <button type="button" class="button secondary" @click="resetPasswordValue = generateStrongPassword(16)">随机</button>
-          <button type="button" class="button secondary" :disabled="!resetPasswordValue" @click="copyText(resetPasswordValue)">复制</button>
-          <button type="button" class="button" :disabled="saving || resetPasswordValue.length < 6" @click="handleResetPassword">
-            确认重置
-          </button>
-        </div>
-      </div>
 
-      <!-- 删除账号二次确认面板 -->
-      <div v-if="deleteTarget" class="admin-subcard is-danger-card">
-        <div class="form-row compact" style="justify-content: space-between;">
-          <strong>删除账号「{{ deleteTarget.username }}」将永久级联清除其全部待办、便签与提醒记录</strong>
-          <button type="button" class="button secondary compact-btn" @click="deleteTarget = null">取消</button>
-        </div>
-        <div class="form-row compact" style="margin-top: 8px;">
+        <!-- 删除账号二次确认 -->
+        <div v-if="deleteTarget?.id === user.id" class="admin-subcard admin-inline-panel is-danger-card">
+          <strong>删除账号「{{ user.username }}」将永久级联清除其全部待办、便签与提醒记录</strong>
           <input
             class="input"
             v-model="deleteConfirmInput"
-            :placeholder="`请输入 ${deleteTarget.username} 确认删除`"
-            style="flex: 1"
+            :placeholder="`请输入 ${user.username} 确认删除`"
           />
-          <button
-            type="button"
-            class="button danger"
-            :disabled="saving || deleteConfirmInput.trim() !== deleteTarget.username"
-            @click="handleDeleteUser"
-          >
-            永久删除账号
-          </button>
+          <div class="admin-inline-actions">
+            <button type="button" class="button secondary compact-btn" @click="deleteTarget = null">取消</button>
+            <button
+              type="button"
+              class="button danger compact-btn"
+              :disabled="saving || deleteConfirmInput.trim() !== user.username"
+              @click="handleDeleteUser"
+            >
+              永久删除账号
+            </button>
+          </div>
         </div>
-      </div>
-    </div>
+      </li>
+      <li v-if="!loading && users.length === 0" class="table-empty">
+        <div class="table-empty-title">暂无账号数据</div>
+      </li>
+    </ul>
   </Modal>
 </template>
 
@@ -211,6 +181,10 @@ const resetPasswordValue = ref("");
 
 const deleteTarget = ref<AdminUserSummary | null>(null);
 const deleteConfirmInput = ref("");
+
+/** 角色显示名：v3.1.0 起服务端返回 roleName（含自定义角色），旧服务端回退到两级角色文案。 */
+const roleLabel = (user: AdminUserSummary) =>
+  user.roleName || (user.role === "admin" ? "管理员" : "普通用户");
 
 const setFeedback = (msg: string, isError = false) => {
   feedbackMsg.value = msg;

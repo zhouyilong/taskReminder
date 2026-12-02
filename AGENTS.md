@@ -2,7 +2,7 @@
 
 ## 项目结构与模块组织
 
-仓库采用前后端分离 + Rust Monorepo 结构，包含桌面客户端（Vue 3 + Tauri 2）与自托管云端服务（Axum + MySQL）。
+仓库采用前后端分离 + Rust Monorepo 结构，包含桌面客户端（Vue 3 + Tauri 2）、自托管云端服务（Axum + MySQL）与独立部署的云端 Web 管理后台（`admin-web/`）。
 
 ### 1. 前端（`src/`）
 - **六个窗口入口**（新增入口需同步更新 `vite.config.ts` 多页面配置）：
@@ -27,13 +27,20 @@
   - `src/styles.css`：全部窗口共用的全局样式表与主题设计令牌；组件私有样式写在 `.vue` 内。
 
 ### 2. 共享核心与云端服务（Rust Workspace：`Cargo.toml`）
-- **`crates/core/`**（`task_reminder_core`）：客户端与服务端共享的模型（`models.rs`）、强类型枚举（`kinds.rs`）、LWW 冲突裁决（`lww.rs`）、REST/同步/更新包协议 DTO（`protocol.rs`）与 SemVer 比较（`version.rs`）。
+- **`crates/core/`**（`task_reminder_core`）：客户端与服务端共享的模型（`models.rs`）、强类型枚举（`kinds.rs`）、LWW 冲突裁决（`lww.rs`）、REST/同步/更新包协议 DTO（`protocol.rs`）、后台权限点与角色规则（`permissions.rs`）、Web 后台 DTO（`console.rs`）与 SemVer 比较（`version.rs`）。
 - **`server/`**（`task_reminder_server`）：Axum + Tokio + SQLx (MySQL 8.0) 单体云端服务。
-  - `src/main.rs`（`serve` 与 `admin` CLI 应急子命令）、`src/config.rs`（环境变量配置）、`src/bootstrap.rs`（启动自动迁移与初始管理员创建）、`src/auth.rs`（Argon2id、JWT、Refresh Token、管理员与发布令牌鉴权）、`src/events.rs`（进程内 SSE 广播中心）、`src/routes/`（`system`、`auth`、`sync`、`admin`、`updates` 与 `updates/upload.rs`）。
+  - `src/main.rs`（`serve` 与 `admin` CLI 应急子命令）、`src/config.rs`（环境变量配置）、`src/bootstrap.rs`（启动自动迁移与初始管理员创建）、`src/auth.rs`（Argon2id、JWT、Refresh Token、按权限点鉴权的 `AuthUser`、发布令牌 `ReleaseAdmin`、来源信息 `ClientMeta`）、`src/audit.rs`（审计日志写入、查看合并与保留期清理）、`src/limiter.rs`（登录失败限流）、`src/events.rs`（进程内 SSE 广播中心）、`src/routes/`（`system`、`auth`、`sync`、`admin`（账号）、`roles`、`sessions`、`console`（概览与审计查询）、`data`（业务数据维护）、`updates` 与 `updates/upload.rs`）。
   - `server/migrations/`：MySQL 迁移脚本（由 `sqlx::migrate!` 在服务启动时自动执行）。
   - `server/Dockerfile`：多阶段构建（`rust:1-bookworm` → `debian:bookworm-slim`），以非 root 用户 `appuser` 运行，内置 `/var/lib/task-reminder/updates` 持久化目录。
   - `server/tests/`：MySQL 集成测试（涵盖认证、账号管理、同步合并与更新包托管）。
 - **`deploy/`**：生产编排模板（`docker-compose.yml`、`.env.example`、`my.cnf`）。
+
+### 2.1 云端 Web 管理后台（`admin-web/`，v3.1.0）
+- pnpm workspace 成员，Vue 3 + Vite + vue-router（hash 路由、`base: "./"`），无第三方 UI 库；由维护者构建后自行用 Nginx 部署到**不对外公开的私密机器**（参考配置见 `admin-web/README.md`）。
+- **与客户端、服务端镜像完全解耦**：桌面端不得出现任何指向后台的入口、链接或地址；`server/Dockerfile` 与镜像工作流不构建、不托管后台。
+- 结构：`src/api/`（`client.ts` 统一请求、401 自动续期；`endpoints.ts` 全部接口）、`src/composables/`（`useAuth` 令牌只存内存 + 刷新令牌存 `sessionStorage`、`usePagedList`、`useSelection`、`useBatchAction`、`useConfirm`、`useToast`、`useTheme`）、`src/views/`（概览、账号、账号详情、角色、数据维护、更新包、审计、个人中心、登录、强制改密）、`src/components/data/`（待办、循环提醒、提醒记录、回收站面板）、`src/utils/`（纯函数 + `*.spec.ts`）。
+- 设计令牌维护在 `admin-web/src/styles/tokens.css`，命名与取值同 `src/styles.css`（改桌面端令牌时同步）。
+- 构建时 `VITE_API_BASE_URL` 指定接口前缀（默认 `/api/v1`，由 Nginx 反向代理）；后台登录的设备 ID 以 `web-console-` 开头（服务端据此审计后台登录）。
 
 ### 3. 桌面端后端（`src-tauri/`）
 - **入口与命令**：`main.rs`（插件、命令注册、启动初始化）、`state.rs`、`errors.rs`、`models.rs`（复导出 `task_reminder_core` 模型并补充本机 `AppSettings`）、`kinds.rs`、`commands/`（按业务拆分为 `tasks`、`recurring`、`notification`、`trash`、`settings`、`sticky`、`system`、`data`、`cloud`，公共 `ApiResult` 在 `commands/mod.rs`）。
@@ -54,7 +61,7 @@
 
 ### 4. 文档、脚本与 CI
 - `docs/ROADMAP.md`：路线图与版本变更记录；`docs/task/`：版本需求与技术策划文档；`docs/release-notes/`：各版本发布说明。
-- `.github/workflows/ci.yml`：四个任务——`holidays`（校验节假日数据只追加）、`server & core`（MySQL 8.0 + workspace `fmt`/`clippy`/`test`）、`check`（Ubuntu + Windows：`pnpm build`、`pnpm test`、`src-tauri` 的 `fmt`/`clippy`/`test`）、`e2e`（Playwright Chromium）。
+- `.github/workflows/ci.yml`：四个任务——`holidays`（校验节假日数据只追加）、`server & core`（MySQL 8.0 + workspace `fmt`/`clippy`/`test`）、`check`（Ubuntu + Windows：`pnpm build`、`pnpm test`、`src-tauri` 的 `fmt`/`clippy`/`test`；Ubuntu 另跑 `pnpm admin:build`、`pnpm admin:test`）、`e2e`（Playwright Chromium）。
 - `.github/workflows/windows-msi.yml`：推送 `v*` tag 或手动触发，在 `windows-latest` 上构建 Windows x86_64 MSI 并上传为 Actions Artifact，配置仓库 Secrets（`TASKREMINDER_SERVER_URL`、`TASKREMINDER_RELEASE_TOKEN`）后可自动调用 `scripts/upload-release.mjs` 上传至自建更新服务。
 - `.github/workflows/server-docker.yml`：推送 `v*` tag 或手动触发构建并推送服务端 Docker 镜像（`ghcr.io/zhouyilong/task-reminder-server:<版本>` 与 `:latest`，默认仅构建 `linux/amd64`；手动触发时可通过 `platforms` 输入指定多架构）。
 - `scripts/`：`tauri.mjs`（Tauri CLI / VS Dev Shell 包装）、`check-holidays.mjs`（+ `holidays-check.mjs` / `*.spec.mjs`）、`check-release-version.mjs`、`upload-release.mjs`（云端 MSI 发布）。
@@ -72,6 +79,11 @@
 - `pnpm preview`：本地预览前端生产构建。
 - `pnpm tauri dev`：运行完整 Tauri 桌面应用（若界面停留在旧版，先执行 `pnpm build`）。
 - `pnpm tauri build --bundles msi`：构建 Windows MSI 生产安装包（产物在 `src-tauri/target/release/bundle/msi/`）。
+
+### Web 管理后台（`admin-web/`）
+- `pnpm admin:dev`：启动后台开发服务器（`http://127.0.0.1:5180`，`/api` 代理到 `TASKREMINDER_DEV_SERVER`，默认 `http://127.0.0.1:8080`）。
+- `pnpm admin:build`：类型检查并构建到 `admin-web/dist/`。
+- `pnpm admin:test`：运行后台 Vitest 单元测试（`admin-web/src/**/*.spec.ts`）。
 
 ### Rust 检查（客户端 + 服务端）
 - **客户端（`src-tauri/`）**：
@@ -98,7 +110,8 @@
 2. **必须联动更新的配套文件**：
    - `Cargo.lock`：同步更新 `task_reminder_core` 与 `task_reminder_server` 的 `version`（否则 CI 与 `server/Dockerfile` 的 `--locked` 构建会失败）。
    - `deploy/docker-compose.yml`：同步更新默认镜像 `image: ${SERVER_IMAGE:-ghcr.io/zhouyilong/task-reminder-server:<版本>}`。
-   - `e2e/tauri-mock.js`：同步更新模拟返回的客户端与服务端 `version`。
+   - `e2e/tauri-mock.js`：同步更新模拟返回的客户端与服务端 `version`（`e2e/updater.spec.ts` 中的候选新版本需高于当前版本）。
+   - `admin-web/package.json` 的 `version` 仅作标识，随应用版本一并更新即可（不参与版本校验）。
 3. **不要随应用版本误改的独立版本**：
    - `crates/core/src/protocol.rs` 的 `SCHEMA_VERSION`（当前 `3.0.0`）：仅代表云端业务同步数据结构/协议版本，普通迭代**不要改动**（`server/tests/integration.rs` 也会校验它）。
    - `src-tauri/migrations/` 与 `server/migrations/`：历史迁移版本号只追加、不修改。
@@ -188,6 +201,15 @@
 
 - **客户端自更新**：`src-tauri/src/updater/` 持有状态、下载与缓存。设置 `auto_update_enabled` 仅影响自动检查与下载。安装前必须确认就绪版本、二次校验、等便签保存回执，并在旧进程退出后启动 MSI。开发模式默认关闭后台自动检查，联调用 `TASKREMINDER_UPDATER_DEV_AUTO=1`。
 - **安装辅助进程（`updater/installer.rs`）**：PowerShell 只能用 `CREATE_NO_WINDOW` 启动，**禁止加 `DETACHED_PROCESS`**（没有控制台时 `powershell.exe` 直接以 0 退出、不执行脚本）；主进程须等脚本写出启动标记后才退出。安装日志在 `<数据目录>/logs/update-install.log` 与 `update-msiexec.log`（不放 `updates/`，会被 `cache::prune` 清掉）。
+
+### 0. 权限体系与后台数据维护（v3.1.0）
+- **权限点固定在代码中**（`crates/core/src/permissions.rs` 的 `ALL_PERMISSIONS`，含依赖 `implies`），角色存 `roles` 表（`permissions` JSON）。系统角色 `admin` 恒为全部权限、`user` 无后台权限，二者不可改删；`users.role` 存角色 key。
+- **鉴权**：接口统一用 `AuthUser` 提取器 + `auth.require(权限点)`；业务数据接口用 `auth.require_data(&state, 权限点)`（额外受 `ADMIN_DATA_ACCESS_ENABLED` 控制）。`AuthUser` 每次请求实时联查角色权限，改权限立即生效，JWT 中不缓存权限。
+- **防越权**：只能授予/编辑权限集合不超过自己的角色（`roles::ensure_can_grant`）；只能管理权限不超过自己的账号（`admin::ensure_can_manage` / `lock_manageable_user`）；不能禁用、删除自己或修改自己的角色；至少保留一个启用的 `admin`。
+- **旧客户端兼容**：`UserInfo.role` / `AdminUserSummary.role` 只输出 `admin` 或 `user`（`permissions::legacy_role`），真实角色走新增的 `roleKey`/`roleName`/`permissions` 字段；`PATCH /admin/users/{id}` 的旧字段 `role` 仅在与旧映射值不同时生效；`GET /admin/users` 不带 `page` 时保持返回数组。**不要给 `UserRole` 增加新变体**（旧客户端会反序列化失败）。
+- **后台写业务数据**（`routes/data.rs`）必须与同步一致：先 `SELECT sync_seq ... FOR UPDATE` 锁账号，每行分配新 `server_seq`，提交后 SSE 通知（`device_id = "web-admin"`）；`updated_at = max(业务时区当前时间, 现有比较时间 + 1 秒)`（`next_updated_at`，时区来自 `BUSINESS_TIMEZONE`）；编辑带 `expectedUpdatedAt` 乐观并发（不一致 409）；删除只写墓碑，永久删除写 `EXPIRED_TOMBSTONE_TIME`。行读写复用 `routes/sync.rs` 的 `fetch_existing_*` / `upsert_*_batch`。循环提醒只允许改描述、标签、暂停，不改重复规则与 `next_trigger`。
+- **审计**：后台写操作、数据查看（同一操作者对同一账号 30 分钟合并一条）与导出、后台登录（设备 ID 前缀 `web-console-`）与登录失败锁定均写 `audit_logs`（`audit::record`，失败只记日志不影响业务）；保留期 `AUDIT_RETENTION_DAYS`。
+- **新增服务端环境变量**：`ADMIN_DATA_ACCESS_ENABLED`（默认 `true`）、`BUSINESS_TIMEZONE`（默认 `Asia/Shanghai`）、`AUDIT_RETENTION_DAYS`（默认 180）、`TRUST_PROXY_HEADERS`（默认 `false`，仅经可信代理访问时开启）。集成测试构造 `ServerConfig` 时需补齐这些字段，构造状态用 `AppState::new`。
 
 ### 1. 双模式存储、云端同步与数据一致性
 - **双库隔离（v3.0.0）**：本机设备级设置（`settings` 表）始终存放在主库 `taskreminder.db`，不受模式与账号切换影响；业务库在本地模式指向 `taskreminder.db`，在云端模式热切换至 `accounts/<user_id>.db`。模式切换合并完成后，原 `taskreminder.db` 保留不动，并记录 `last_merged_account_id` 防止跨账号串号。

@@ -228,12 +228,18 @@ export interface CloudUserInfo {
   mustChangePassword: boolean;
   lastLoginAt?: string | null;
   createdAt: string;
+  /** v3.1.0 服务端：真实角色 key（含自定义角色）；旧字段 role 只区分 admin / user。 */
+  roleKey?: string;
+  /** v3.1.0 服务端：角色显示名。 */
+  roleName?: string;
 }
 
 export interface AdminUserSummary extends CloudUserInfo {
   taskCount: number;
   recurringCount: number;
   recordCount: number;
+  /** v3.1.0 服务端：在线设备数。 */
+  activeSessionCount?: number;
 }
 
 export interface BusinessDataCounts {
