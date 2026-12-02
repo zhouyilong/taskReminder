@@ -24,7 +24,14 @@ use uuid::Uuid;
 use super::{
     admin_summary, join_error, remove_package, storage_error, validate_platform, MAX_NOTES_BYTES,
 };
-use crate::{auth::ReleaseAdmin, error::ServerError, error::ServerResult, state::AppState};
+use crate::{
+    audit,
+    auth::{ClientMeta, ReleaseAdmin},
+    error::ServerError,
+    error::ServerResult,
+    state::AppState,
+};
+use serde_json::json;
 
 struct StagedFile {
     path: TempPath,
@@ -43,14 +50,32 @@ struct ReleaseUpload {
 
 pub(in crate::routes) async fn upload(
     State(state): State<AppState>,
-    ReleaseAdmin(uploaded_by): ReleaseAdmin,
+    admin: ReleaseAdmin,
+    client: ClientMeta,
     multipart: Multipart,
 ) -> ServerResult<(StatusCode, Json<AdminReleaseSummary>)> {
     let upload = read_upload(&state, multipart).await?;
+    let uploaded_by = admin.user_id();
+    let pool = state.pool.clone();
     // 文件与数据库更新在同一任务内完成，请求断开时也能完成清理。
-    tokio::spawn(async move { publish_upload(&state, upload, uploaded_by).await })
+    let result = tokio::spawn(async move { publish_upload(&state, upload, uploaded_by).await })
         .await
-        .map_err(join_error)?
+        .map_err(join_error)??;
+    let release = &result.1 .0.release;
+    audit::record(
+        &pool,
+        super::release_audit(&admin, &client, "release.upload")
+            .target("release", Some(&release.id))
+            .summary(json!({
+                "version": release.version,
+                "platform": release.platform,
+                "fileName": release.file_name,
+                "fileSize": release.file_size,
+                "isPublished": result.1 .0.is_published,
+            })),
+    )
+    .await;
+    Ok(result)
 }
 
 async fn read_upload(state: &AppState, mut multipart: Multipart) -> ServerResult<ReleaseUpload> {

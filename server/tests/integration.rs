@@ -1,10 +1,10 @@
 //! 服务端 MySQL 集成测试（需要环境变量 `TEST_DATABASE_URL`，未设置时跳过）。
 //! 覆盖：管理员初始化、登录/续期/登出、角色权限与立即吊销、跨账号同 UUID 隔离、
-//! 并发 push 严格递增 sync_seq、LWW 冲突裁决、墓碑不复活、模式切换 merge。
+//! 并发 push 严格递增 sync_seq、LWW 冲突裁决、墓碑不复活、模式切换 merge；
+//! `console` 子模块覆盖 v3.1.0 Web 管理后台接口。
 
+mod console;
 mod updates;
-
-use std::sync::Arc;
 
 use axum::{
     body::Body,
@@ -25,7 +25,6 @@ use tower::ServiceExt;
 
 use task_reminder_server::bootstrap::{ensure_initial_admin, run_migrations};
 use task_reminder_server::config::ServerConfig;
-use task_reminder_server::events::EventHub;
 use task_reminder_server::routes::build_router;
 use task_reminder_server::state::AppState;
 
@@ -57,6 +56,25 @@ async fn setup_test_app() -> Option<TestApp> {
         .execute(&pool)
         .await
         .unwrap();
+    sqlx::query("DELETE FROM audit_logs")
+        .execute(&pool)
+        .await
+        .unwrap();
+    // 恢复预置角色（测试可能修改或新增自定义角色）
+    sqlx::query("DELETE FROM roles WHERE is_system = 0")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO roles (role_key, name, description, permissions, is_system) VALUES
+           ('operator', '数据运维', '协助排查与修复账号数据',
+            JSON_ARRAY('console.access', 'users.view', 'sessions.manage', 'data.view', 'data.edit', 'data.export'), 0),
+           ('auditor', '只读审计', '只读查看账号、数据与审计日志',
+            JSON_ARRAY('console.access', 'users.view', 'data.view', 'audit.view'), 0)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
 
     let storage = tempfile::tempdir().unwrap();
     let config = ServerConfig {
@@ -70,6 +88,10 @@ async fn setup_test_app() -> Option<TestApp> {
         updates_storage_dir: storage.path().to_path_buf(),
         updates_max_upload_bytes: 20 * 1024 * 1024,
         release_upload_token: Some(updates::RELEASE_TOKEN.to_string()),
+        admin_data_access_enabled: true,
+        business_timezone: task_reminder_server::config::DEFAULT_BUSINESS_TIMEZONE,
+        audit_retention_days: 180,
+        trust_proxy_headers: false,
     };
     ensure_initial_admin(&pool, &config)
         .await
@@ -85,11 +107,7 @@ async fn setup_test_app() -> Option<TestApp> {
 }
 
 fn test_router(pool: sqlx::MySqlPool, config: ServerConfig) -> axum::Router {
-    build_router(AppState {
-        pool,
-        config: Arc::new(config),
-        events: EventHub::new(),
-    })
+    build_router(AppState::new(pool, config))
 }
 
 async fn send_json<B: Serialize>(
@@ -220,6 +238,7 @@ async fn full_auth_admin_sync_and_isolation_flow() {
             role: UserRole::User,
             password: "AlicePass123!".to_string(),
             must_change_password: true,
+            role_key: None,
         }),
     )
     .await;
@@ -238,6 +257,7 @@ async fn full_auth_admin_sync_and_isolation_flow() {
             role: UserRole::User,
             password: "BobPass123!".to_string(),
             must_change_password: false,
+            role_key: None,
         }),
     )
     .await;

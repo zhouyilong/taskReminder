@@ -73,11 +73,21 @@ pub struct UserInfo {
     pub id: String,
     pub username: String,
     pub nickname: String,
+    /// 旧版两级角色字段：仅 `admin` 角色输出 `admin`，其他角色一律输出 `user`（兼容 v3.0.x 客户端）。
     pub role: UserRole,
     pub enabled: bool,
     pub must_change_password: bool,
     pub last_login_at: Option<String>,
     pub created_at: String,
+    /// v3.1.0：真实角色 key（含自定义角色）。
+    #[serde(default)]
+    pub role_key: String,
+    /// v3.1.0：角色显示名。
+    #[serde(default)]
+    pub role_name: String,
+    /// v3.1.0：有效后台权限点。
+    #[serde(default)]
+    pub permissions: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -142,6 +152,15 @@ pub struct AdminUserSummary {
     pub recurring_count: i64,
     #[serde(default)]
     pub record_count: i64,
+    /// v3.1.0：真实角色 key（含自定义角色）。
+    #[serde(default)]
+    pub role_key: String,
+    /// v3.1.0：角色显示名。
+    #[serde(default)]
+    pub role_name: String,
+    /// v3.1.0：未吊销且未过期的登录会话数。
+    #[serde(default)]
+    pub active_session_count: i64,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -155,14 +174,21 @@ pub struct AdminCreateUserRequest {
     pub password: String,
     #[serde(default)]
     pub must_change_password: bool,
+    /// v3.1.0：角色 key（优先于旧字段 `role`）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role_key: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AdminUpdateUserRequest {
     pub nickname: Option<String>,
+    /// 旧版两级角色字段：仅当与目标账号的旧字段映射值不同时才生效。
     pub role: Option<UserRole>,
     pub enabled: Option<bool>,
+    /// v3.1.0：角色 key（优先于旧字段 `role`）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role_key: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

@@ -1,0 +1,243 @@
+// 与 crates/core（protocol.rs / console.rs / permissions.rs）的 DTO 保持一致（camelCase）。
+
+export type LegacyRole = "admin" | "user";
+
+export interface UserInfo {
+  id: string;
+  username: string;
+  nickname: string;
+  role: LegacyRole;
+  enabled: boolean;
+  mustChangePassword: boolean;
+  lastLoginAt: string | null;
+  createdAt: string;
+  roleKey: string;
+  roleName: string;
+  permissions: string[];
+}
+
+export interface AuthTokenResponse {
+  accessToken: string;
+  refreshToken: string;
+  expiresInSeconds: number;
+  user: UserInfo;
+}
+
+export interface AdminUserSummary {
+  id: string;
+  username: string;
+  nickname: string;
+  role: LegacyRole;
+  enabled: boolean;
+  mustChangePassword: boolean;
+  lastLoginAt: string | null;
+  createdAt: string;
+  taskCount: number;
+  recurringCount: number;
+  recordCount: number;
+  roleKey: string;
+  roleName: string;
+  activeSessionCount: number;
+}
+
+export interface PagedResponse<T> {
+  items: T[];
+  total: number;
+  page: number;
+  pageSize: number;
+}
+
+export interface PermissionInfo {
+  key: string;
+  name: string;
+  group: string;
+  description: string;
+  implies: string[];
+}
+
+export interface RoleSummary {
+  key: string;
+  name: string;
+  description: string;
+  permissions: string[];
+  isSystem: boolean;
+  userCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SessionInfo {
+  id: string;
+  deviceId: string;
+  deviceName: string;
+  createdAt: string;
+  lastUsedAt: string;
+  expiresAt: string;
+  isCurrent: boolean;
+}
+
+export interface OverviewRelease {
+  version: string;
+  platform: string;
+  publishedAt: string;
+}
+
+export interface AdminOverview {
+  serverVersion: string;
+  schemaVersion: string;
+  startedAt: string;
+  uptimeSeconds: number;
+  dataAccessEnabled: boolean;
+  businessTimezone: string;
+  userCount: number;
+  enabledUserCount: number;
+  disabledUserCount: number;
+  adminCount: number;
+  activeUsers7d: number;
+  onlineSessionCount: number;
+  taskCount: number;
+  recurringCount: number;
+  recordCount: number;
+  latestReleases: OverviewRelease[];
+}
+
+export interface UserDataSummary {
+  taskCount: number;
+  completedTaskCount: number;
+  recurringCount: number;
+  pausedRecurringCount: number;
+  recordCount: number;
+  trashTaskCount: number;
+  trashRecurringCount: number;
+  trashRecordCount: number;
+  lastUpdatedAt: string | null;
+  syncSeq: number;
+}
+
+export interface TaskRow {
+  id: string;
+  description: string;
+  type: string;
+  status: string;
+  createdAt: string;
+  completedAt: string | null;
+  reminderTime: string | null;
+  updatedAt: string | null;
+  deletedAt: string | null;
+  stickyContent: string;
+  stickyPosX: number;
+  stickyPosY: number;
+  stickyIsOpen: boolean;
+  stickyWidth: number;
+  stickyHeight: number;
+  tags: string;
+  priority: number;
+  dueAt: string | null;
+  stickyColor: string;
+  sortOrder: number | null;
+  project: string;
+  urgent: boolean;
+}
+
+export interface RecurringRow {
+  id: string;
+  description: string;
+  type: string;
+  status: string;
+  createdAt: string;
+  completedAt: string | null;
+  intervalMinutes: number;
+  lastTriggered: string | null;
+  nextTrigger: string;
+  isPaused: boolean;
+  startTime: string | null;
+  endTime: string | null;
+  updatedAt: string | null;
+  deletedAt: string | null;
+  repeatMode: string;
+  scheduleTime: string | null;
+  scheduleWeekday: number | null;
+  scheduleDay: number | null;
+  cronExpression: string | null;
+  scheduleWeekdays: number | null;
+  tags: string;
+  endsOn: string | null;
+  remainingCount: number | null;
+  tempTrigger: string | null;
+  tempReplaces: string | null;
+}
+
+export interface RecordRow {
+  id: string;
+  reminderId: string;
+  description: string;
+  type: string;
+  triggerTime: string;
+  closeTime: string | null;
+  action: string;
+  updatedAt: string | null;
+  deletedAt: string | null;
+}
+
+export interface TaskPatch {
+  expectedUpdatedAt?: string | null;
+  description?: string;
+  completed?: boolean;
+  reminderTime?: string;
+  dueAt?: string;
+  tags?: string[];
+  project?: string;
+  priority?: number;
+  urgent?: boolean;
+  stickyColor?: string;
+  stickyContent?: string;
+}
+
+export interface RecurringPatch {
+  expectedUpdatedAt?: string | null;
+  description?: string;
+  tags?: string[];
+  isPaused?: boolean;
+}
+
+export type DataBatchAction = "complete" | "uncomplete" | "pause" | "resume" | "delete" | "restore" | "purge";
+
+export interface DataBatchResponse {
+  affected: number;
+  serverSeq: number;
+}
+
+export interface AuditLogEntry {
+  id: number;
+  actorUserId: string | null;
+  actorUsername: string;
+  action: string;
+  targetType: string;
+  targetUserId: string | null;
+  targetUsername: string | null;
+  targetId: string | null;
+  summary: unknown;
+  ip: string;
+  userAgent: string;
+  createdAt: string;
+}
+
+export interface ReleaseSummary {
+  id: string;
+  version: string;
+  platform: string;
+  fileName: string;
+  fileSize: number;
+  sha256: string;
+  notes: string;
+  publishedAt: string;
+  downloadUrl: string;
+  isPublished: boolean;
+  isLatestPublished: boolean;
+  downloadCount: number;
+}
+
+export interface ApiErrorBody {
+  code: string;
+  message: string;
+}

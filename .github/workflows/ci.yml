@@ -114,6 +114,13 @@ jobs:
       - name: Frontend unit tests
         run: pnpm test
 
+      # Web 管理后台（admin-web，独立部署，不随客户端或服务端镜像发布）
+      - name: Admin console typecheck, build & tests
+        if: runner.os == 'Linux'
+        run: |
+          pnpm admin:build
+          pnpm admin:test
+
       - name: cargo fmt
         working-directory: src-tauri
         run: cargo fmt --check

@@ -191,6 +191,8 @@ pub async fn admin_create_user(
                 role: payload.role,
                 password: payload.password,
                 must_change_password: payload.must_change_password,
+                // 桌面端只管理两级角色；自定义角色由服务端按旧字段兼容处理。
+                role_key: None,
             })
             .await,
     )
@@ -210,6 +212,7 @@ pub async fn admin_update_user(
                     nickname: payload.nickname,
                     role: payload.role,
                     enabled: payload.enabled,
+                    role_key: None,
                 },
             )
             .await,

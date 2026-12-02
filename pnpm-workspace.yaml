@@ -1,2 +1,4 @@
+packages:
+  - admin-web
 allowBuilds:
   esbuild: true

@@ -3,9 +3,25 @@
 use std::env;
 use std::path::PathBuf;
 
+use chrono_tz::Tz;
+
 const MIB: usize = 1024 * 1024;
 // 单文件限额之外，给有界的表单字段与 multipart 编码留出空间。
 const UPLOAD_FORM_OVERHEAD: usize = 128 * 1024;
+pub const DEFAULT_BUSINESS_TIMEZONE: Tz = chrono_tz::Asia::Shanghai;
+pub const DEFAULT_AUDIT_RETENTION_DAYS: i64 = 180;
+
+fn env_bool(name: &str, default: bool) -> Result<bool, String> {
+    match env::var(name) {
+        Ok(value) => match value.trim().to_ascii_lowercase().as_str() {
+            "" => Ok(default),
+            "1" | "true" | "yes" | "on" => Ok(true),
+            "0" | "false" | "no" | "off" => Ok(false),
+            _ => Err(format!("{} 只能为 true 或 false", name)),
+        },
+        Err(_) => Ok(default),
+    }
+}
 
 #[derive(Clone)]
 pub struct ServerConfig {
@@ -19,6 +35,14 @@ pub struct ServerConfig {
     pub updates_storage_dir: PathBuf,
     pub updates_max_upload_bytes: usize,
     pub release_upload_token: Option<String>,
+    /// 是否允许后台查看/维护他人业务数据（`ADMIN_DATA_ACCESS_ENABLED`，默认开启）。
+    pub admin_data_access_enabled: bool,
+    /// 业务时间所在时区（`BUSINESS_TIMEZONE`，默认 `Asia/Shanghai`），用于后台写入 `updated_at`。
+    pub business_timezone: Tz,
+    /// 审计日志保留天数（`AUDIT_RETENTION_DAYS`，默认 180）。
+    pub audit_retention_days: i64,
+    /// 是否信任 `X-Forwarded-For` 获取来源 IP（`TRUST_PROXY_HEADERS`，反向代理部署时开启）。
+    pub trust_proxy_headers: bool,
 }
 
 impl ServerConfig {
@@ -64,6 +88,21 @@ impl ServerConfig {
             .map(|value| value.trim().to_string())
             .filter(|value| !value.is_empty());
 
+        let admin_data_access_enabled = env_bool("ADMIN_DATA_ACCESS_ENABLED", true)?;
+        let business_timezone = match env::var("BUSINESS_TIMEZONE") {
+            Ok(value) if !value.trim().is_empty() => value
+                .trim()
+                .parse::<Tz>()
+                .map_err(|_| format!("BUSINESS_TIMEZONE 不是有效的 IANA 时区：{}", value.trim()))?,
+            _ => DEFAULT_BUSINESS_TIMEZONE,
+        };
+        let audit_retention_days = env::var("AUDIT_RETENTION_DAYS")
+            .ok()
+            .and_then(|v| v.trim().parse::<i64>().ok())
+            .unwrap_or(DEFAULT_AUDIT_RETENTION_DAYS)
+            .clamp(1, 3650);
+        let trust_proxy_headers = env_bool("TRUST_PROXY_HEADERS", false)?;
+
         Ok(Self {
             server_addr,
             database_url,
@@ -75,6 +114,10 @@ impl ServerConfig {
             updates_storage_dir,
             updates_max_upload_bytes,
             release_upload_token,
+            admin_data_access_enabled,
+            business_timezone,
+            audit_retention_days,
+            trust_proxy_headers,
         })
     }
 

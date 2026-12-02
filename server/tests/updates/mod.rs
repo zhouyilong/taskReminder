@@ -243,6 +243,7 @@ async fn release_management_rejects_invalid_credentials_and_packages() {
             role: UserRole::User,
             password: "MemberPass123!".into(),
             must_change_password: false,
+            role_key: None,
         }),
     )
     .await;

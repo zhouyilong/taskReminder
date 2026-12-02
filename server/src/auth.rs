@@ -14,6 +14,7 @@ use sha2::{Digest, Sha256};
 use sqlx::Row;
 use subtle::ConstantTimeEq;
 use task_reminder_core::kinds::UserRole;
+use task_reminder_core::permissions::{self, effective_permissions, legacy_role};
 
 use crate::error::{ServerError, ServerResult};
 use crate::state::AppState;
@@ -139,13 +140,65 @@ pub fn decode_access_token(secret: &str, token: &str) -> ServerResult<AccessToke
     .map_err(|_| ServerError::Unauthorized("登录凭据无效或已过期".to_string()))
 }
 
-/// 已登录用户上下文（从 Authorization: Bearer <token> 解析并实时验证账号与会话有效性）。
+/// 解析 `roles.permissions` JSON 列（以 `CAST(... AS CHAR)` 读出）。
+pub fn parse_permissions_json(raw: Option<&str>) -> Vec<String> {
+    raw.and_then(|value| serde_json::from_str::<Vec<String>>(value).ok())
+        .unwrap_or_default()
+}
+
+/// 从角色 key 与存储的权限 JSON 计算有效权限；角色不存在时视为无任何后台权限。
+pub fn resolve_role_permissions(
+    role_key: &str,
+    role_exists: bool,
+    raw: Option<&str>,
+) -> Vec<String> {
+    if !role_exists && !permissions::is_system_role(role_key) {
+        tracing::warn!(role = %role_key, "账号引用了不存在的角色，按无后台权限处理");
+        return Vec::new();
+    }
+    effective_permissions(role_key, &parse_permissions_json(raw))
+}
+
+/// 已登录用户上下文（从 Authorization: Bearer <token> 解析并实时验证账号、会话与角色权限）。
 #[derive(Clone, Debug)]
 pub struct AuthUser {
     pub user_id: String,
     pub username: String,
+    /// 旧版两级角色映射值。
     pub role: UserRole,
+    /// 真实角色 key。
+    pub role_key: String,
+    /// 有效权限点（每次请求实时从数据库读取，改权限立即生效）。
+    pub permissions: Vec<String>,
     pub session_id: String,
+}
+
+impl AuthUser {
+    pub fn has(&self, permission: &str) -> bool {
+        self.permissions.iter().any(|p| p == permission)
+    }
+
+    /// 缺少权限点时返回 403。
+    pub fn require(&self, permission: &str) -> ServerResult<()> {
+        if self.has(permission) {
+            Ok(())
+        } else {
+            let name = permissions::find_permission(permission)
+                .map(|def| def.name)
+                .unwrap_or(permission);
+            Err(ServerError::Forbidden(format!("需要「{}」权限", name)))
+        }
+    }
+
+    /// 业务数据权限：额外受服务端总开关 `ADMIN_DATA_ACCESS_ENABLED` 控制。
+    pub fn require_data(&self, state: &AppState, permission: &str) -> ServerResult<()> {
+        if !state.config.admin_data_access_enabled {
+            return Err(ServerError::Forbidden(
+                "服务端已关闭后台业务数据访问".to_string(),
+            ));
+        }
+        self.require(permission)
+    }
 }
 
 impl FromRequestParts<AppState> for AuthUser {
@@ -169,11 +222,13 @@ impl FromRequestParts<AppState> for AuthUser {
 
         let claims = decode_access_token(&state.config.jwt_secret, token)?;
 
-        // 实时检查用户状态与会话是否已被吊销（管理员禁用/重置密码后立即生效）。
+        // 实时检查用户状态、会话是否已被吊销与角色权限（禁用/重置密码/改权限后立即生效）。
         let row = sqlx::query(
-            "SELECT u.username, u.role, u.status, s.revoked_at, s.expires_at
+            "SELECT u.username, u.role, u.status, s.revoked_at, s.expires_at,
+                    r.role_key AS role_exists, CAST(r.permissions AS CHAR) AS role_permissions
              FROM users u
              INNER JOIN user_sessions s ON s.user_id = u.id
+             LEFT JOIN roles r ON r.role_key = u.role
              WHERE u.id = ? AND s.id = ?",
         )
         .bind(&claims.sub)
@@ -204,40 +259,32 @@ impl FromRequestParts<AppState> for AuthUser {
             ));
         }
 
-        let role_str: String = row.try_get("role")?;
-        let role = UserRole::parse(&role_str).unwrap_or(UserRole::User);
+        let role_key: String = row.try_get("role")?;
+        let role_exists: Option<String> = row.try_get("role_exists")?;
+        let raw_permissions: Option<String> = row.try_get("role_permissions")?;
+        let permissions =
+            resolve_role_permissions(&role_key, role_exists.is_some(), raw_permissions.as_deref());
         let username: String = row.try_get("username")?;
 
         Ok(AuthUser {
             user_id: claims.sub,
             username,
-            role,
+            role: legacy_role(&role_key),
+            role_key,
+            permissions,
             session_id: claims.sid,
         })
     }
 }
 
-/// 管理员权限提取器：非 admin 直接返回 403。
-#[derive(Clone, Debug)]
-pub struct AdminUser(pub AuthUser);
+/// 发布令牌只在更新包管理路由生效；否则需要 `releases.manage` 权限。
+pub struct ReleaseAdmin(pub Option<AuthUser>);
 
-impl FromRequestParts<AppState> for AdminUser {
-    type Rejection = ServerError;
-
-    async fn from_request_parts(
-        parts: &mut Parts,
-        state: &AppState,
-    ) -> Result<Self, Self::Rejection> {
-        let user = AuthUser::from_request_parts(parts, state).await?;
-        if !user.role.is_admin() {
-            return Err(ServerError::Forbidden("需要管理员权限".to_string()));
-        }
-        Ok(AdminUser(user))
+impl ReleaseAdmin {
+    pub fn user_id(&self) -> Option<String> {
+        self.0.as_ref().map(|user| user.user_id.clone())
     }
 }
-
-/// 发布令牌只在更新包管理路由生效。
-pub struct ReleaseAdmin(pub Option<String>);
 
 impl FromRequestParts<AppState> for ReleaseAdmin {
     type Rejection = ServerError;
@@ -253,8 +300,59 @@ impl FromRequestParts<AppState> for ReleaseAdmin {
                 return Ok(Self(None));
             }
         }
-        let AdminUser(user) = AdminUser::from_request_parts(parts, state).await?;
-        Ok(Self(Some(user.user_id)))
+        let user = AuthUser::from_request_parts(parts, state).await?;
+        user.require(permissions::RELEASES_MANAGE)?;
+        Ok(Self(Some(user)))
+    }
+}
+
+/// 请求来源信息（审计与登录限流使用）。
+#[derive(Clone, Debug, Default)]
+pub struct ClientMeta {
+    pub ip: String,
+    pub user_agent: String,
+}
+
+impl FromRequestParts<AppState> for ClientMeta {
+    type Rejection = std::convert::Infallible;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        let forwarded = state
+            .config
+            .trust_proxy_headers
+            .then(|| {
+                parts
+                    .headers
+                    .get("x-forwarded-for")
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|v| v.split(',').next())
+                    .map(|v| v.trim().to_string())
+                    .filter(|v| !v.is_empty())
+            })
+            .flatten();
+        let ip = forwarded
+            .or_else(|| {
+                parts
+                    .extensions
+                    .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+                    .map(|info| info.0.ip().to_string())
+            })
+            .unwrap_or_default();
+        let user_agent = parts
+            .headers
+            .get(axum::http::header::USER_AGENT)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or_default()
+            .chars()
+            .take(255)
+            .collect();
+        Ok(Self {
+            ip: ip.chars().take(64).collect(),
+            user_agent,
+        })
     }
 }
 

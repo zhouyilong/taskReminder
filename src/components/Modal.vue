@@ -1,7 +1,7 @@
 <template>
   <Transition name="modal">
     <div v-if="open" class="modal-mask" @click.self="onClose">
-      <div class="modal">
+      <div class="modal" :class="size === 'wide' ? 'modal-wide' : ''">
         <div class="modal-header">
           <span>{{ title }}</span>
           <div class="modal-header-actions">
@@ -35,6 +35,8 @@ const props = defineProps<{
   title: string;
   showDelete?: boolean;
   hideFooter?: boolean;
+  /** `wide`：宽内容（管理列表），宽度随窗口伸缩，小窗口下贴边显示。 */
+  size?: "default" | "wide";
 }>();
 
 const emit = defineEmits(["close", "confirm", "delete"]);

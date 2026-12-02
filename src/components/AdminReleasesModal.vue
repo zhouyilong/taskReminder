@@ -1,58 +1,62 @@
 <template>
-  <Modal :open="open" title="更新包管理" hide-footer @close="close">
-    <form class="modal-section release-form" @submit.prevent="submitUpload">
+  <Modal :open="open" title="更新包管理" size="wide" hide-footer @close="close">
+    <div class="release-toolbar">
+      <strong class="cell-title">历史版本 <span class="field-hint">（{{ releases.length }}）</span></strong>
+      <div class="release-actions">
+        <button type="button" class="button secondary compact-btn" :disabled="busy" @click="refresh">刷新</button>
+        <button type="button" class="button compact-btn" :disabled="uploading" @click="showUpload = !showUpload">
+          {{ showUpload ? "收起上传" : "+ 上传新版本" }}
+        </button>
+      </div>
+    </div>
+
+    <form v-if="showUpload" class="modal-section release-form" @submit.prevent="submitUpload">
       <div class="release-actions">
         <button type="button" class="button secondary" :disabled="busy" @click="pickFile">选择 MSI 安装包</button>
-        <span v-if="selected" class="field-hint">{{ selected.fileName }} · {{ formatBytes(selected.fileSize) }}</span>
+        <span v-if="selected" class="field-hint release-file">{{ selected.fileName }} · {{ formatBytes(selected.fileSize) }}</span>
       </div>
       <div class="release-fields">
-        <label>版本号<input v-model.trim="version" class="input" placeholder="3.0.4" required :disabled="busy"></label>
+        <label>版本号<input v-model.trim="version" class="input" placeholder="3.1.0" required :disabled="busy"></label>
         <label>平台<select v-model="platform" class="select" :disabled="busy"><option>windows-x86_64</option></select></label>
       </div>
       <label>更新说明<textarea v-model="notes" class="input" rows="3" :disabled="busy" /></label>
       <div class="release-actions">
         <label class="release-check"><input v-model="isPublished" type="checkbox" :disabled="busy"> 上传后立即发布</label>
         <label class="release-check"><input v-model="overwrite" type="checkbox" :disabled="busy"> 允许覆盖同版本</label>
+        <button type="submit" class="button release-submit" :disabled="busy || !selected || !version">
+          {{ uploading ? "正在上传…" : "上传更新包" }}
+        </button>
       </div>
       <template v-if="uploading">
         <progress :value="uploadProgress.uploadedBytes" :max="uploadProgress.totalBytes || 1" aria-label="更新包上传进度" />
         <span class="field-hint">{{ formatBytes(uploadProgress.uploadedBytes) }} / {{ formatBytes(uploadProgress.totalBytes) }}</span>
       </template>
-      <div class="release-actions">
-        <button type="submit" class="button" :disabled="busy || !selected || !version">
-          {{ uploading ? "正在上传…" : "上传更新包" }}
-        </button>
-      </div>
     </form>
 
-    <div class="modal-section">
-      <div class="release-list-heading">
-        <strong class="cell-title">历史版本</strong>
-        <button type="button" class="button secondary" :disabled="busy" @click="refresh">刷新</button>
-      </div>
-      <p v-if="error" class="release-error" role="alert">{{ error }}</p>
-      <p v-if="message" class="field-hint" role="status">{{ message }}</p>
-      <p v-if="!releases.length" class="field-hint">{{ busy ? "正在加载…" : "暂无更新包" }}</p>
-      <div v-for="release in releases" :key="release.id" class="release-entry">
-        <div class="release-actions">
+    <p v-if="error" class="release-error" role="alert">{{ error }}</p>
+    <p v-if="message" class="field-hint" role="status">{{ message }}</p>
+    <p v-if="!releases.length" class="field-hint release-empty">{{ busy ? "正在加载…" : "暂无更新包" }}</p>
+    <div v-for="release in releases" :key="release.id" class="release-entry">
+      <div class="release-entry-head">
+        <div class="release-entry-title">
           <strong>v{{ release.version }}</strong>
-          <span class="tag">{{ release.isPublished ? "已发布" : "已下架" }}</span>
+          <span class="tag" :class="release.isPublished ? '' : 'is-offline'">{{ release.isPublished ? "已发布" : "已下架" }}</span>
           <span v-if="release.isLatestPublished" class="tag latest-release">当前最新</span>
         </div>
-        <div class="field-hint">{{ release.platform }} · {{ formatBytes(release.fileSize) }} · {{ formatDateTime(release.publishedAt) }} · 下载 {{ release.downloadCount }} 次</div>
         <div class="release-actions">
-          <code :title="release.sha256">SHA-256 {{ release.sha256.slice(0, 12) }}…</code>
-          <button type="button" class="button secondary" @click="copyHash(release)">复制 SHA-256</button>
-        </div>
-        <p v-if="release.notes" class="admin-release-notes">{{ release.notes }}</p>
-        <div class="release-actions">
-          <button type="button" class="button secondary" :disabled="busy" @click="edit(release)">编辑说明</button>
-          <button type="button" class="button secondary" :disabled="busy" @click="togglePublication(release)">
+          <button type="button" class="button secondary compact-btn" :disabled="busy" @click="edit(release)">编辑说明</button>
+          <button type="button" class="button secondary compact-btn" :disabled="busy" @click="togglePublication(release)">
             {{ release.isPublished ? "下架" : "上架" }}
           </button>
-          <button type="button" class="button danger" :disabled="busy" @click="deleting = release">删除</button>
+          <button type="button" class="button danger compact-btn" :disabled="busy" @click="deleting = release">删除</button>
         </div>
       </div>
+      <div class="field-hint">{{ release.platform }} · {{ formatBytes(release.fileSize) }} · {{ formatDateTime(release.publishedAt) }} · 下载 {{ release.downloadCount }} 次</div>
+      <div class="release-actions">
+        <code :title="release.sha256">SHA-256 {{ release.sha256.slice(0, 12) }}…</code>
+        <button type="button" class="button secondary compact-btn" @click="copyHash(release)">复制 SHA-256</button>
+      </div>
+      <p v-if="release.notes" class="admin-release-notes">{{ release.notes }}</p>
     </div>
     <div class="modal-actions">
       <button class="button secondary" type="button" :disabled="busy" @click="close">关闭</button>
@@ -111,6 +115,8 @@ const uploadProgress = ref<ReleaseUploadProgress>({ uploadedBytes: 0, totalBytes
 const editing = ref<AdminReleaseSummary | null>(null);
 const editingNotes = ref("");
 const deleting = ref<AdminReleaseSummary | null>(null);
+/** 上传表单默认收起，让版本列表在小窗口中直接可见；没有任何版本时自动展开。 */
+const showUpload = ref(false);
 let unlisten: UnlistenFn | undefined;
 
 onMounted(async () => {
@@ -138,7 +144,10 @@ async function run(task: () => Promise<void>) {
   }
 }
 
-const load = async () => { releases.value = await api.adminListReleases(); };
+const load = async () => {
+  releases.value = await api.adminListReleases();
+  if (!releases.value.length) showUpload.value = true;
+};
 const refresh = () => run(load);
 watch(open, visible => {
   if (visible) {
@@ -146,6 +155,7 @@ watch(open, visible => {
   } else {
     adminReleasesOpen.value = false;
     releases.value = [];
+    showUpload.value = false;
     editing.value = null;
     deleting.value = null;
   }
@@ -256,17 +266,31 @@ async function copyHash(release: AdminReleaseSummary) {
   grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
   gap: 10px;
 }
-.release-list-heading, .release-actions {
+.release-toolbar, .release-actions, .release-entry-head, .release-entry-title {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 12px;
 }
-.release-list-heading { justify-content: space-between; }
+.release-toolbar, .release-entry-head {
+  justify-content: space-between;
+}
+.release-entry-title {
+  gap: 8px;
+}
+.release-submit {
+  margin-left: auto;
+}
+.release-file {
+  overflow-wrap: anywhere;
+}
+.release-empty {
+  margin: 0;
+}
 .release-entry {
   display: grid;
-  gap: 8px;
-  padding: 12px;
+  gap: 6px;
+  padding: 10px 12px;
   border: 1px solid var(--border-strong);
   border-radius: 10px;
   background: var(--bg-surface);
@@ -284,6 +308,11 @@ async function copyHash(release: AdminReleaseSummary) {
   color: var(--text-base);
   font-size: 12px;
   font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+}
+.release-entry .tag.is-offline {
+  border-color: var(--warning-border);
+  background: var(--warning-soft);
+  color: var(--warning-text);
 }
 .release-entry .latest-release {
   border-color: var(--primary-border);

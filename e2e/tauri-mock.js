@@ -121,7 +121,7 @@
   const seed = window.__TAURI_MOCK_SEED__ ?? defaultSeed();
   const state = {
     updater: {
-      revision: 0, phase: "idle", release: null, currentVersion: "3.0.6",
+      revision: 0, phase: "idle", release: null, currentVersion: "3.1.0",
       serverUrl: "https://updates.example.test", secureTransport: true, platformSupported: true,
       lastCheckAt: null, downloadedBytes: 0, error: null, ...(seed.updater ?? {})
     },
@@ -196,6 +196,8 @@
           username: "admin",
           nickname: "管理员",
           role: "admin",
+          roleKey: "admin",
+          roleName: "超级管理员",
           enabled: true,
           mustChangePassword: false,
           lastLoginAt: now(),
@@ -209,6 +211,8 @@
           username: "alice",
           nickname: "爱丽丝",
           role: "user",
+          roleKey: "user",
+          roleName: "普通用户",
           enabled: true,
           mustChangePassword: false,
           lastLoginAt: at(-1, 10),
@@ -516,7 +520,7 @@
       error: state.cloud.error,
       merge: state.cloud.merge ?? null
     }),
-    cloud_test_connection: () => ({ status: "ok", version: "3.0.6", schemaVersion: "3.0.0" }),
+    cloud_test_connection: () => ({ status: "ok", version: "3.1.0", schemaVersion: "3.0.0" }),
     cloud_set_server_url: ({ serverUrl }) => {
       state.settings.cloudServerUrl = serverUrl || "";
       state.cloud.serverUrl = (serverUrl || "").trim() || state.cloud.defaultServerUrl;
@@ -665,6 +669,8 @@
         username: payload.username,
         nickname: payload.nickname || "",
         role: payload.role || "user",
+        roleKey: payload.role || "user",
+        roleName: payload.role === "admin" ? "超级管理员" : "普通用户",
         enabled: true,
         mustChangePassword: Boolean(payload.mustChangePassword),
         lastLoginAt: null,
@@ -705,7 +711,7 @@
     list_backups: () => ({ backups: [], dir: "" }),
     create_backup_now: () => null,
     open_backup_dir: () => null,
-    "plugin:app|version": () => "3.0.6",
+    "plugin:app|version": () => "3.1.0",
     "plugin:app|name": () => "任务提醒",
     "plugin:event|listen": ({ event, handler }) => {
       const list = listeners.get(event) ?? [];
@@ -732,8 +738,8 @@
     acknowledge_updater_quit: () => null,
     admin_list_releases: () => state.releases,
     admin_pick_release_file: () => ({
-      path: "/mock/任务提醒_3.0.6_x64_zh-CN.msi",
-      fileName: "任务提醒_3.0.6_x64_zh-CN.msi", fileSize: 2048, guessedVersion: "3.0.6"
+      path: "/mock/任务提醒_3.1.0_x64_zh-CN.msi",
+      fileName: "任务提醒_3.1.0_x64_zh-CN.msi", fileSize: 2048, guessedVersion: "3.1.0"
     }),
     admin_upload_release: ({ upload }) => {
       const release = {

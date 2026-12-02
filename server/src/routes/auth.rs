@@ -2,19 +2,22 @@
 
 use axum::{extract::State, http::StatusCode, Json};
 use chrono::{Duration, NaiveDateTime, Utc};
+use serde_json::json;
 use sqlx::Row;
-use task_reminder_core::kinds::UserRole;
+use task_reminder_core::permissions::{self, legacy_role};
 use task_reminder_core::protocol::{
     AuthTokenResponse, ChangePasswordRequest, LoginRequest, LogoutRequest, RefreshRequest,
     UpdateProfileRequest, UserInfo,
 };
 use uuid::Uuid;
 
+use crate::audit::{self, AuditEvent};
 use crate::auth::{
     generate_refresh_token, hash_password, hash_refresh_token, issue_access_token,
-    validate_password, verify_password, AuthUser,
+    resolve_role_permissions, validate_password, verify_password, AuthUser, ClientMeta,
 };
 use crate::error::{ServerError, ServerResult};
+use crate::limiter::limiter_key;
 use crate::state::AppState;
 
 pub(crate) fn format_utc_datetime(dt: NaiveDateTime) -> String {
@@ -23,15 +26,20 @@ pub(crate) fn format_utc_datetime(dt: NaiveDateTime) -> String {
 
 pub(crate) async fn fetch_user_info(state: &AppState, user_id: &str) -> ServerResult<UserInfo> {
     let row = sqlx::query(
-        "SELECT id, username, nickname, role, status, must_change_password, last_login_at, created_at
-         FROM users WHERE id = ?",
+        "SELECT u.id, u.username, u.nickname, u.role, u.status, u.must_change_password,
+                u.last_login_at, u.created_at, r.role_key AS role_exists,
+                COALESCE(r.name, u.role) AS role_name, CAST(r.permissions AS CHAR) AS role_permissions
+         FROM users u LEFT JOIN roles r ON r.role_key = u.role
+         WHERE u.id = ?",
     )
     .bind(user_id)
     .fetch_optional(&state.pool)
     .await?
     .ok_or_else(|| ServerError::NotFound("账号不存在".to_string()))?;
 
-    let role_str: String = row.try_get("role")?;
+    let role_key: String = row.try_get("role")?;
+    let role_exists: Option<String> = row.try_get("role_exists")?;
+    let raw_permissions: Option<String> = row.try_get("role_permissions")?;
     let status: i8 = row.try_get("status")?;
     let must_change: i8 = row.try_get("must_change_password")?;
     let last_login_at: Option<NaiveDateTime> = row.try_get("last_login_at")?;
@@ -41,16 +49,27 @@ pub(crate) async fn fetch_user_info(state: &AppState, user_id: &str) -> ServerRe
         id: row.try_get("id")?,
         username: row.try_get("username")?,
         nickname: row.try_get("nickname")?,
-        role: UserRole::parse(&role_str).unwrap_or(UserRole::User),
+        role: legacy_role(&role_key),
         enabled: status == 1,
         must_change_password: must_change != 0,
         last_login_at: last_login_at.map(format_utc_datetime),
         created_at: format_utc_datetime(created_at),
+        permissions: resolve_role_permissions(
+            &role_key,
+            role_exists.is_some(),
+            raw_permissions.as_deref(),
+        ),
+        role_name: row.try_get("role_name")?,
+        role_key,
     })
 }
 
+/// Web 管理后台登录使用的设备 ID 前缀（用于审计区分后台登录）。
+pub const CONSOLE_DEVICE_PREFIX: &str = "web-console-";
+
 pub async fn login(
     State(state): State<AppState>,
+    client: ClientMeta,
     Json(payload): Json<LoginRequest>,
 ) -> ServerResult<Json<AuthTokenResponse>> {
     let username = payload.username.trim();
@@ -62,29 +81,57 @@ pub async fn login(
         return Err(ServerError::BadRequest("无效的设备标识".to_string()));
     }
     let device_name: String = payload.device_name.trim().chars().take(128).collect();
+    let is_console = device_id.starts_with(CONSOLE_DEVICE_PREFIX);
+
+    let limiter_key = limiter_key(username, &client.ip);
+    if let Some(remaining) = state.login_limiter.locked_for(&limiter_key) {
+        let minutes = remaining.as_secs().div_ceil(60).max(1);
+        return Err(ServerError::TooManyRequests(format!(
+            "登录失败次数过多，请 {} 分钟后再试",
+            minutes
+        )));
+    }
 
     let row = sqlx::query(
         "SELECT id, username, password_hash, role, status FROM users WHERE username = ?",
     )
     .bind(username)
     .fetch_optional(&state.pool)
-    .await?
-    .ok_or_else(|| ServerError::Unauthorized("用户名或密码错误".to_string()))?;
+    .await?;
+
+    let verified = row
+        .as_ref()
+        .map(|row| -> ServerResult<bool> {
+            let hash: String = row.try_get("password_hash")?;
+            Ok(verify_password(&payload.password, &hash))
+        })
+        .transpose()?
+        .unwrap_or(false);
+    let Some(row) = row.filter(|_| verified) else {
+        let locked = state.login_limiter.record_failure(&limiter_key);
+        if is_console || locked {
+            audit::record(
+                &state.pool,
+                AuditEvent::anonymous(username, &client, "auth.login_failed")
+                    .target("session", None)
+                    .summary(json!({ "console": is_console, "locked": locked })),
+            )
+            .await;
+        }
+        return Err(ServerError::Unauthorized("用户名或密码错误".to_string()));
+    };
+    state.login_limiter.record_success(&limiter_key);
 
     let user_id: String = row.try_get("id")?;
     let db_username: String = row.try_get("username")?;
-    let password_hash: String = row.try_get("password_hash")?;
     let role_str: String = row.try_get("role")?;
     let status: i8 = row.try_get("status")?;
 
-    if !verify_password(&payload.password, &password_hash) {
-        return Err(ServerError::Unauthorized("用户名或密码错误".to_string()));
-    }
     if status != 1 {
         return Err(ServerError::Forbidden("该账号已被管理员禁用".to_string()));
     }
 
-    let role = UserRole::parse(&role_str).unwrap_or(UserRole::User);
+    let role = legacy_role(&role_str);
     let session_id = Uuid::new_v4().to_string();
     let refresh_token = generate_refresh_token();
     let refresh_hash = hash_refresh_token(&refresh_token);
@@ -121,6 +168,18 @@ pub async fn login(
     )?;
 
     let user = fetch_user_info(&state, &user_id).await?;
+    if is_console {
+        audit::record(
+            &state.pool,
+            AuditEvent::anonymous(&db_username, &client, "auth.console_login")
+                .target("session", Some(&session_id))
+                .summary(json!({
+                    "deviceName": device_name,
+                    "hasConsoleAccess": user.permissions.iter().any(|p| p == permissions::CONSOLE_ACCESS),
+                })),
+        )
+        .await;
+    }
     Ok(Json(AuthTokenResponse {
         access_token,
         refresh_token,
@@ -190,7 +249,7 @@ pub async fn refresh(
 
     tx.commit().await?;
 
-    let role = UserRole::parse(&role_str).unwrap_or(UserRole::User);
+    let role = legacy_role(&role_str);
     let (access_token, expires_in_seconds) = issue_access_token(
         &state.config.jwt_secret,
         &user_id,
