@@ -143,6 +143,7 @@
           <input type="checkbox" v-model="settingsDraft.quietHoursEnabled" /> 勿扰时段
         </label>
         <input
+          v-picker-auto-close
           class="input"
           type="time"
           v-model="settingsDraft.quietHoursStart"
@@ -151,6 +152,7 @@
         />
         <span class="field-hint">至</span>
         <input
+          v-picker-auto-close
           class="input"
           type="time"
           v-model="settingsDraft.quietHoursEnd"
@@ -372,6 +374,7 @@ import { api } from "../api";
 import { errorMessage, formatDateTime } from "../format";
 import { formatYearRange } from "../recurring";
 import { formatQuietHoursHint } from "../quietHours";
+import { vPickerAutoClose } from "../pickerAutoClose";
 import { acceleratorFromEvent, formatAccelerator } from "../shortcut";
 import { useAppData } from "../composables/useAppData";
 import { useCloud } from "../composables/useCloud";

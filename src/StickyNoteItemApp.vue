@@ -241,6 +241,7 @@
             </button>
             <input
               ref="reminderInput"
+              v-picker-auto-close
               class="paper-note-reminder-input"
               type="datetime-local"
               tabindex="-1"
@@ -262,6 +263,7 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import MarkdownNoteEditor from "./components/MarkdownNoteEditor.vue";
 import { safeStorage } from "./safeStorage";
 import { api } from "./api";
+import { vPickerAutoClose } from "./pickerAutoClose";
 import { checklistProgress, markdownToCopyText } from "./markdown";
 import { NOTE_TEXT_COLORS, type NoteTextColor } from "./noteTextColor";
 import { copyText } from "./clipboard";

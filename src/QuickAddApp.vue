@@ -28,6 +28,7 @@
       <input
         v-if="selectedKey === 'custom'"
         v-model="customTime"
+        v-picker-auto-close
         class="input quick-add-custom"
         type="datetime-local"
         @keydown.enter.prevent="submit"
@@ -49,6 +50,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api } from "./api";
+import { vPickerAutoClose } from "./pickerAutoClose";
 import { safeStorage } from "./safeStorage";
 import { describeParsedSchedule, parseQuickInput } from "./nlp";
 import { buildRecurringPayload, validateRecurringDraft } from "./recurring";
