@@ -22,6 +22,7 @@
         :title="versionBadge.title"
         :aria-label="versionBadge.title"
         :aria-busy="versionBadge.busy"
+        :aria-disabled="versionBadge.action === null"
         @click="handleVersionClick"
         @dblclick.stop
       >
@@ -153,8 +154,10 @@ const {
   cloudStatus, isCloudMode, cloudMerging, syncIndicator, modeBadge, startSwitchToLocal, syncCloudNow
 } = useCloud();
 const { isLightTheme, toggleTheme } = useUiPrefs();
-const { status, badgeFeedback, openUpdateDialog, checkAndDownload } = useUpdater();
-const versionBadge = computed(() => buildVersionBadge(status.value, props.appVersion, badgeFeedback.value));
+const { status, badgeFeedback, badgeChecking, openUpdateDialog, checkAndDownload } = useUpdater();
+const versionBadge = computed(() => buildVersionBadge(
+  status.value, props.appVersion, badgeFeedback.value, badgeChecking.value
+));
 const { openSearch } = useSearchPalette();
 
 const isWindowMaximized = ref(false);

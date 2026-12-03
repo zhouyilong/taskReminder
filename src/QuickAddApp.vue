@@ -25,11 +25,11 @@
       >
         {{ option.label }}
       </button>
-      <input
+      <DateTimeInput
         v-if="selectedKey === 'custom'"
         v-model="customTime"
-        v-picker-auto-close
-        class="input quick-add-custom"
+        label="提醒时间"
+        class="quick-add-custom"
         type="datetime-local"
         @keydown.enter.prevent="submit"
       />
@@ -50,7 +50,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api } from "./api";
-import { vPickerAutoClose } from "./pickerAutoClose";
+import DateTimeInput from "./components/DateTimeInput.vue";
 import { safeStorage } from "./safeStorage";
 import { describeParsedSchedule, parseQuickInput } from "./nlp";
 import { buildRecurringPayload, validateRecurringDraft } from "./recurring";
@@ -402,9 +402,8 @@ onBeforeUnmount(() => {
   color: var(--primary-text);
 }
 
-.quick-add-custom {
+.quick-add-reminders :deep(.quick-add-custom) {
   height: 28px;
-  flex: 1;
   min-width: 170px;
 }
 

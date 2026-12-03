@@ -44,8 +44,8 @@ export const api = {
   async getUpdaterStatus(): Promise<UpdaterSnapshot> {
     return invoke("get_updater_status");
   },
-  async checkForUpdates(): Promise<UpdaterSnapshot> {
-    return invoke("check_for_updates");
+  async checkForUpdates(downloadIfAvailable = false): Promise<UpdaterSnapshot> {
+    return invoke("check_for_updates", { downloadIfAvailable });
   },
   async downloadUpdate(): Promise<UpdaterSnapshot> {
     return invoke("download_update");

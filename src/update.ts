@@ -31,7 +31,8 @@ export function downloadPercent(status: UpdaterSnapshot): number {
 export function buildVersionBadge(
   status: UpdaterSnapshot | null,
   appVersion: string,
-  feedback: VersionBadgeFeedback = null
+  feedback: VersionBadgeFeedback = null,
+  checkRequested = false
 ): VersionBadgeView {
   const current = appVersion ? `当前版本 v${appVersion}` : "当前版本";
   const base: VersionBadgeView = {
@@ -44,6 +45,10 @@ export function buildVersionBadge(
     hint: "检查失败",
     title: `${current}，检查更新失败${detail ? `：${detail}` : ""}，点击重试`
   });
+  const checking: VersionBadgeView = {
+    ...base, busy: true, hint: "检查中…", action: null, title: `${current}，正在检查更新…`
+  };
+  if (checkRequested && (!status || ["idle", "available", "error"].includes(status.phase))) return checking;
   if (!status) {
     return feedback === "failed" ? failed(null) : base;
   }
@@ -51,7 +56,7 @@ export function buildVersionBadge(
   const next = release ? `v${release.version}` : "新版本";
   switch (status.phase) {
     case "checking":
-      return { ...base, busy: true, hint: "检查中…", action: null, title: `${current}，正在检查更新…` };
+      return checking;
     case "available":
       if (!release) return base;
       return status.platformSupported

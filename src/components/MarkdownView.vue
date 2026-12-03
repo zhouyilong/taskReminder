@@ -1,78 +1,93 @@
 <script lang="ts">
-// 只以文本节点渲染（不使用 v-html）。链接交给后端用系统浏览器打开，避免应用窗口跳走。
 import { computed, defineComponent, h, type VNodeChild } from "vue";
+import type { Definition, PhrasingContent, Root, RootContent } from "mdast";
 import { api } from "../api";
 import { errorMessage } from "../format";
-import { isWebUrl, parseMarkdown, type MarkdownBlock, type MarkdownInline } from "../markdownView";
+import { isWebUrl, markdownText, parseMarkdown } from "../markdownView";
 
-const openLink = async (url: string) => {
+async function openLink(event: MouseEvent, url: string) {
+  event.preventDefault();
   try {
     await api.chatOpenLink(url);
   } catch (error) {
     alert(errorMessage(error));
   }
-};
+}
 
-const renderInline = (nodes: MarkdownInline[]): VNodeChild[] => nodes.map(node => {
-  switch (node.type) {
-    case "text":
-      return node.text;
-    case "break":
-      return h("br");
-    case "code":
-      return h("code", { class: "markdown-code" }, node.text);
-    case "strong":
-      return h("strong", renderInline(node.children));
-    case "em":
-      return h("em", renderInline(node.children));
-    case "del":
-      return h("del", renderInline(node.children));
-    case "link":
-      if (!isWebUrl(node.href)) return h("span", renderInline(node.children));
-      return h("a", {
-        class: "markdown-link",
-        href: node.href,
-        title: node.href,
-        onClick: (event: MouseEvent) => {
-          event.preventDefault();
-          void openLink(node.href);
-        },
-        onAuxclick: (event: MouseEvent) => event.preventDefault()
-      }, renderInline(node.children));
+function renderMarkdown(root: Root): VNodeChild[] {
+  const definitions = new Map<string, Definition>();
+  function collectDefinitions(node: Root | RootContent) {
+    if (node.type === "definition" && !definitions.has(node.identifier)) {
+      definitions.set(node.identifier, node);
+    } else if ("children" in node) {
+      node.children.forEach(collectDefinitions);
+    }
   }
-});
+  collectDefinitions(root);
 
-const renderBlock = (block: MarkdownBlock): VNodeChild => {
-  switch (block.type) {
-    case "heading":
-      return h(`h${block.level}`, { class: "markdown-heading" }, renderInline(block.children));
-    case "paragraph":
-      return h("p", renderInline(block.children));
-    case "code":
-      return h("pre", { class: "markdown-codeblock" }, [h("code", block.text)]);
-    case "quote":
-      return h("blockquote", block.children.map(renderBlock));
-    case "hr":
-      return h("hr");
-    case "list":
-      return h(block.ordered ? "ol" : "ul", {
-        start: block.ordered && block.start !== 1 ? block.start : undefined,
-        class: { "is-task-list": block.items.some(item => item.checked !== null) }
-      }, block.items.map(item => h("li", { class: { "is-task": item.checked !== null } }, [
-        item.checked !== null
-          ? h("input", { type: "checkbox", checked: item.checked, disabled: true, tabindex: -1, "aria-hidden": "true" })
-          : null,
-        ...item.children.map(renderBlock)
-      ])));
-    case "table":
-      return h("div", { class: "markdown-table-wrap" }, [h("table", [
-        h("thead", [h("tr", block.header.map((cell, column) =>
-          h("th", { style: block.align[column] ? { textAlign: block.align[column] } : undefined }, renderInline(cell))))]),
-        h("tbody", block.rows.map(row => h("tr", row.map((cell, column) =>
-          h("td", { style: block.align[column] ? { textAlign: block.align[column] } : undefined }, renderInline(cell))))))
-      ])]);
+  const renderLink = (url: string, children: PhrasingContent[]) => {
+    const content = children.map(renderInline);
+    return isWebUrl(url) ? h("a", {
+      class: "markdown-link",
+      href: url,
+      title: url,
+      onClick: (event: MouseEvent) => void openLink(event, url),
+      onAuxclick: (event: MouseEvent) => event.preventDefault()
+    }, content) : h("span", content);
+  };
+
+  function renderInline(node: PhrasingContent): VNodeChild {
+    switch (node.type) {
+      case "text": return markdownText(node.value);
+      case "html": return node.value;
+      case "break": return h("br");
+      case "inlineCode": return h("code", { class: "markdown-code" }, node.value);
+      case "strong": return h("strong", node.children.map(renderInline));
+      case "emphasis": return h("em", node.children.map(renderInline));
+      case "delete": return h("del", node.children.map(renderInline));
+      case "link": return renderLink(node.url, node.children);
+      case "linkReference": return renderLink(definitions.get(node.identifier)?.url ?? "", node.children);
+      case "image":
+      case "imageReference": return node.alt ?? "";
+      case "footnoteReference": return h("sup", `[${node.label ?? node.identifier}]`);
+    }
   }
-};
+
+  function renderBlock(block: RootContent): VNodeChild {
+    switch (block.type) {
+      case "heading":
+        return h(`h${block.depth}`, { class: "markdown-heading" }, block.children.map(renderInline));
+      case "paragraph": return h("p", block.children.map(renderInline));
+      case "html": return h("p", block.value);
+      case "code": return h("pre", { class: "markdown-codeblock" }, [h("code", block.value)]);
+      case "blockquote": return h("blockquote", block.children.map(renderBlock));
+      case "footnoteDefinition": return h("blockquote", [
+        h("sup", `[${block.label ?? block.identifier}]`), ...block.children.map(renderBlock)
+      ]);
+      case "thematicBreak": return h("hr");
+      case "list":
+        return h(block.ordered ? "ol" : "ul", {
+          start: block.ordered && block.start !== 1 ? block.start : undefined,
+          class: { "is-task-list": block.children.some(item => item.checked != null) }
+        }, block.children.map(item => h("li", { class: { "is-task": item.checked != null } }, [
+          item.checked != null ? h("input", { type: "checkbox", checked: item.checked, disabled: true }) : null,
+          ...item.children.map(renderBlock)
+        ])));
+      case "table": {
+        const [header, ...rows] = block.children;
+        const renderRow = (row: typeof header, cellTag: "td" | "th") => h("tr", header.children.map((_, column) =>
+          h(cellTag, { style: { textAlign: block.align?.[column] ?? undefined } },
+            row.children[column]?.children.map(renderInline) ?? [])));
+        return h("div", { class: "markdown-table-wrap" }, [h("table", [
+          h("thead", [renderRow(header, "th")]), h("tbody", rows.map(row => renderRow(row, "td")))
+        ])]);
+      }
+      default: return null;
+    }
+  }
+
+  return root.children.filter(node => node.type !== "definition").map(renderBlock);
+}
 
 export default defineComponent({
   name: "MarkdownView",
@@ -81,9 +96,9 @@ export default defineComponent({
     emptyText: { type: String, default: "" }
   },
   setup(props) {
-    const blocks = computed(() => parseMarkdown(props.source));
-    return () => h("div", { class: "markdown-view" }, blocks.value.length
-      ? blocks.value.map(renderBlock)
+    const nodes = computed(() => renderMarkdown(parseMarkdown(props.source)));
+    return () => h("div", { class: "markdown-view" }, nodes.value.length
+      ? nodes.value
       : props.emptyText ? [h("p", { class: "markdown-empty" }, props.emptyText)] : []);
   }
 });

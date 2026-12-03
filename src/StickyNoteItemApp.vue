@@ -209,23 +209,28 @@
             <template v-else-if="saveHint">{{ saveHint }}</template>
           </span>
           <div class="paper-note-reminder">
-            <button
-              class="paper-note-reminder-trigger"
-              :class="{
-                'is-upcoming': reminderPhase === 'upcoming',
-                'is-past': reminderPhase === 'past'
-              }"
-              type="button"
-              :title="reminderTitle"
-              @mousedown.stop
-              @click.stop="openReminderPicker"
-            >
-              <svg viewBox="0 0 24 24" aria-hidden="true" stroke="currentColor" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                <circle cx="12" cy="12" r="8"></circle>
-                <polyline points="12 8 12 12 15 14"></polyline>
-              </svg>
-              <span>{{ reminderLabel }}</span>
-            </button>
+            <DateTimeInput type="datetime-local" label="提醒时间" :model-value="reminderInputValue"
+              @update:model-value="value => saveReminderTime(fromDatetimeLocal(value))" v-slot="{ toggle, open }">
+              <button
+                class="paper-note-reminder-trigger"
+                :class="{
+                  'is-upcoming': reminderPhase === 'upcoming',
+                  'is-past': reminderPhase === 'past'
+                }"
+                type="button"
+                :title="reminderTitle"
+                @mousedown.stop
+                aria-haspopup="dialog"
+                :aria-expanded="open"
+                @click.stop="toggle"
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true" stroke="currentColor" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="12" cy="12" r="8"></circle>
+                  <polyline points="12 8 12 12 15 14"></polyline>
+                </svg>
+                <span>{{ reminderLabel }}</span>
+              </button>
+            </DateTimeInput>
             <button
               v-if="note.reminderTime"
               class="paper-note-reminder-clear"
@@ -239,15 +244,6 @@
                 <line x1="6" y1="6" x2="18" y2="18"></line>
               </svg>
             </button>
-            <input
-              ref="reminderInput"
-              v-picker-auto-close
-              class="paper-note-reminder-input"
-              type="datetime-local"
-              tabindex="-1"
-              :value="reminderInputValue"
-              @change="handleReminderInput"
-            />
           </div>
         </div>
       </footer>
@@ -263,7 +259,7 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import MarkdownNoteEditor from "./components/MarkdownNoteEditor.vue";
 import { safeStorage } from "./safeStorage";
 import { api } from "./api";
-import { vPickerAutoClose } from "./pickerAutoClose";
+import DateTimeInput from "./components/DateTimeInput.vue";
 import { checklistProgress, markdownToCopyText } from "./markdown";
 import { NOTE_TEXT_COLORS, type NoteTextColor } from "./noteTextColor";
 import { copyText } from "./clipboard";
@@ -463,7 +459,6 @@ const formattedCreatedAt = computed(() => {
   }
 });
 
-const reminderInput = ref<HTMLInputElement | null>(null);
 const reminderClock = ref(Date.now());
 let reminderSaveSeq = 0;
 let reminderClockTimer = 0;
@@ -538,23 +533,6 @@ const reminderTitle = computed(() => {
   return reminderPhase.value === "past" ? `提醒已过：${text}` : `提醒时间：${text}`;
 });
 
-const openReminderPicker = () => {
-  const input = reminderInput.value;
-  if (!input) {
-    return;
-  }
-  try {
-    if (typeof input.showPicker === "function") {
-      input.showPicker();
-      return;
-    }
-  } catch (error) {
-    console.warn("[sticky-note-item] 打开提醒时间选择器失败", error);
-  }
-  input.focus();
-  input.click();
-};
-
 const saveReminderTime = async (reminderTime: string | null) => {
   if (!note.value) {
     return;
@@ -575,11 +553,6 @@ const saveReminderTime = async (reminderTime: string | null) => {
     const message = error instanceof Error ? error.message : String(error);
     alert(`设置提醒失败：${message}`);
   }
-};
-
-const handleReminderInput = (event: Event) => {
-  const value = event.target instanceof HTMLInputElement ? event.target.value : "";
-  void saveReminderTime(fromDatetimeLocal(value));
 };
 
 const clearReminder = () => {

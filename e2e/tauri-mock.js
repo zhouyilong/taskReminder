@@ -121,7 +121,7 @@
   const seed = window.__TAURI_MOCK_SEED__ ?? defaultSeed();
   const state = {
     updater: {
-      revision: 0, phase: "idle", release: null, currentVersion: "3.1.1",
+      revision: 0, phase: "idle", release: null, currentVersion: "3.1.2",
       serverUrl: "https://updates.example.test", secureTransport: true, platformSupported: true,
       lastCheckAt: null, downloadedBytes: 0, error: null, ...(seed.updater ?? {})
     },
@@ -584,7 +584,7 @@
       error: state.cloud.error,
       merge: state.cloud.merge ?? null
     }),
-    cloud_test_connection: () => ({ status: "ok", version: "3.1.1", schemaVersion: "3.0.0" }),
+    cloud_test_connection: () => ({ status: "ok", version: "3.1.2", schemaVersion: "3.0.0" }),
     cloud_set_server_url: ({ serverUrl }) => {
       state.settings.cloudServerUrl = serverUrl || "";
       state.cloud.serverUrl = (serverUrl || "").trim() || state.cloud.defaultServerUrl;
@@ -779,7 +779,7 @@
     list_backups: () => ({ backups: [], dir: "" }),
     create_backup_now: () => null,
     open_backup_dir: () => null,
-    "plugin:app|version": () => "3.1.1",
+    "plugin:app|version": () => "3.1.2",
     "plugin:app|name": () => "任务提醒",
     "plugin:event|listen": ({ event, handler }) => {
       const list = listeners.get(event) ?? [];
@@ -796,8 +796,9 @@
     "plugin:event|emit": ({ event, payload }) => emit(event, payload),
     "plugin:event|emit_to": ({ event, payload }) => emit(event, payload),
     get_updater_status: () => state.updater,
-    check_for_updates: () => setUpdaterStatus({
-      phase: state.latestRelease ? (state.settings.autoUpdateEnabled ? "downloading" : "available") : "idle",
+    check_for_updates: ({ downloadIfAvailable }) => setUpdaterStatus({
+      phase: state.latestRelease ? (state.updater.platformSupported && (downloadIfAvailable || state.settings.autoUpdateEnabled)
+        ? "downloading" : "available") : "idle",
       release: state.latestRelease, lastCheckAt: now(), downloadedBytes: 0, error: null
     }),
     download_update: () => setUpdaterStatus({ phase: "downloading", downloadedBytes: 0, error: null }),
@@ -806,8 +807,8 @@
     acknowledge_updater_quit: () => null,
     admin_list_releases: () => state.releases,
     admin_pick_release_file: () => ({
-      path: "/mock/任务提醒_3.1.1_x64_zh-CN.msi",
-      fileName: "任务提醒_3.1.1_x64_zh-CN.msi", fileSize: 2048, guessedVersion: "3.1.1"
+      path: "/mock/任务提醒_3.1.2_x64_zh-CN.msi",
+      fileName: "任务提醒_3.1.2_x64_zh-CN.msi", fileSize: 2048, guessedVersion: "3.1.2"
     }),
     admin_upload_release: ({ upload }) => {
       const release = {

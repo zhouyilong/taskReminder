@@ -21,11 +21,10 @@
     </div>
     <div class="form-row compact">
       <span class="form-row-label">截止时间</span>
-      <input
-        v-picker-auto-close
-        class="input"
+      <DateTimeInput
         type="datetime-local"
         v-model="due"
+        label="截止时间"
       />
       <select class="select" v-model="lead" :disabled="!due" title="提醒时间 = 截止时间 - 提前量">
         <option v-for="option in LEAD_OPTIONS" :key="option.value" :value="option.value">{{ option.label }}</option>
@@ -35,11 +34,10 @@
     </div>
     <div class="form-row compact">
       <span class="form-row-label">提醒时间</span>
-      <input
-        v-picker-auto-close
-        class="input"
+      <DateTimeInput
         type="datetime-local"
         v-model="reminder"
+        label="提醒时间"
         @input="syncLeadFromReminder"
       />
       <button class="button secondary" @click="clearReminder">清除提醒</button>
@@ -80,7 +78,7 @@ import { MAX_PROJECT_CHARS, collectProjects, collectTags, normalizeProject, prio
 import { LEAD_OPTIONS, NO_REMINDER, leadOf, reminderForDue, type LeadChoice } from "../due";
 import { api } from "../api";
 import { errorMessage, fromDatetimeLocal, toDatetimeLocal } from "../format";
-import { vPickerAutoClose } from "../pickerAutoClose";
+import DateTimeInput from "./DateTimeInput.vue";
 import { useAppData } from "../composables/useAppData";
 import { useDialogs } from "../composables/useDialogs";
 import { useItemActions } from "../composables/useItemActions";

@@ -12,6 +12,7 @@ const dialogRelease = shallowRef<ReleaseInfo | null>(null);
 const confirmingInstall = ref(false);
 const adminReleasesOpen = ref(false);
 const badgeFeedback = ref<VersionBadgeFeedback>(null);
+const badgeChecking = ref(false);
 const BADGE_FEEDBACK_MS = 4000;
 let badgeFeedbackTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -35,8 +36,10 @@ async function runAction(invoke: () => Promise<UpdaterSnapshot>) {
   actionError.value = "";
   try {
     applyStatus(await invoke());
+    return true;
   } catch (error) {
     actionError.value = errorMessage(error);
+    return false;
   }
 }
 
@@ -90,24 +93,26 @@ function showBadgeFeedback(feedback: VersionBadgeFeedback) {
 
 /** 标题栏版本标识的点击：主动检查一次，有新版本就接着下载（进度显示在标识上），不支持一键安装的平台改为查看更新内容。 */
 async function checkAndDownload() {
-  showBadgeFeedback(null);
-  await runAction(api.checkForUpdates);
-  const snapshot = status.value;
-  if (actionError.value || snapshot?.phase === "error") {
-    showBadgeFeedback("failed");
-  } else if (snapshot?.phase === "available" && snapshot.release) {
-    if (snapshot.platformSupported) {
-      await runAction(api.downloadUpdate);
-    } else {
+  if (badgeChecking.value) return;
+  badgeChecking.value = true;
+  try {
+    showBadgeFeedback(null);
+    const checked = await runAction(() => api.checkForUpdates(true));
+    const snapshot = status.value;
+    if (!checked || snapshot?.phase === "error") {
+      showBadgeFeedback("failed");
+    } else if (snapshot?.phase === "available" && !snapshot.platformSupported) {
       openUpdateDialog("notes");
+    } else if (snapshot?.phase === "idle") {
+      showBadgeFeedback("latest");
     }
-  } else if (snapshot?.phase === "idle") {
-    showBadgeFeedback("latest");
+  } finally {
+    badgeChecking.value = false;
   }
 }
 
 export const useUpdater = () => ({
-  status, actionError, ready, downloadProgress, badgeFeedback,
+  status, actionError, ready, downloadProgress, badgeFeedback, badgeChecking,
   dialog, dialogRelease, confirmingInstall, adminReleasesOpen, applyStatus, initializeUpdater, checkAndDownload,
   checkForUpdates: () => runAction(api.checkForUpdates),
   downloadUpdate: () => runAction(api.downloadUpdate),

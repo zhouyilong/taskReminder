@@ -7,7 +7,7 @@
       </div>
       <div class="form-row compact">
         <label class="field-label" for="temp-reminder-at">提醒时间</label>
-        <input id="temp-reminder-at" v-model="at" v-picker-auto-close class="input" type="datetime-local" style="width: 220px" />
+        <DateTimeInput id="temp-reminder-at" v-model="at" label="临时提醒时间" type="datetime-local" style="width: 220px" />
       </div>
       <div class="form-row compact">
         <label :title="replaceTitle" :class="{ 'is-disabled': !target }">
@@ -28,7 +28,7 @@ import { computed, ref, watch } from "vue";
 import Modal from "./Modal.vue";
 import { api } from "../api";
 import { errorMessage, fromDatetimeLocal } from "../format";
-import { vPickerAutoClose } from "../pickerAutoClose";
+import DateTimeInput from "./DateTimeInput.vue";
 import { defaultTempReminderTime, describeTempReminder, formatTempTime } from "../recurring";
 import { useAppData } from "../composables/useAppData";
 import { useDialogs } from "../composables/useDialogs";
