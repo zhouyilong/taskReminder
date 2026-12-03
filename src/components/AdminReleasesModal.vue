@@ -56,7 +56,7 @@
         <code :title="release.sha256">SHA-256 {{ release.sha256.slice(0, 12) }}…</code>
         <button type="button" class="button secondary compact-btn" @click="copyHash(release)">复制 SHA-256</button>
       </div>
-      <p v-if="release.notes" class="admin-release-notes">{{ release.notes }}</p>
+      <MarkdownView v-if="release.notes" class="admin-release-notes" :source="release.notes" />
     </div>
     <div class="modal-actions">
       <button class="button secondary" type="button" :disabled="busy" @click="close">关闭</button>
@@ -90,6 +90,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import Modal from "./Modal.vue";
+import MarkdownView from "./MarkdownView.vue";
 import { api } from "../api";
 import { copyText } from "../clipboard";
 import { errorMessage, formatBytes, formatDateTime } from "../format";
@@ -321,11 +322,8 @@ async function copyHash(release: AdminReleaseSummary) {
 }
 .admin-release-notes {
   margin: 0;
-  max-height: 120px;
+  max-height: 160px;
   overflow: auto;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  line-height: 1.55;
   color: var(--text-base);
 }
 .release-delete-confirm {
