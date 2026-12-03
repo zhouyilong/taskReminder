@@ -1197,6 +1197,12 @@ textarea:focus-visible {
   font-variant-numeric: tabular-nums;
 }
 
+.form-error {
+  margin: 6px 0 0;
+  color: var(--danger-text);
+  font-size: var(--font-meta);
+}
+
 .shortcut-input.is-recording {
   border-color: var(--primary);
   box-shadow: 0 0 0 3px var(--primary-soft);
@@ -2586,6 +2592,10 @@ label:has(> input[type="checkbox"]) {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 9px;
+}
+
+.notification-meta.is-single {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .notification-meta-item {

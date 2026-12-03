@@ -3,6 +3,7 @@
 //! 并发 push 严格递增 sync_seq、LWW 冲突裁决、墓碑不复活、模式切换 merge；
 //! `console` 子模块覆盖 v3.1.0 Web 管理后台接口。
 
+mod chat;
 mod console;
 mod updates;
 
@@ -23,7 +24,7 @@ use task_reminder_core::protocol::{
 };
 use tower::ServiceExt;
 
-use task_reminder_server::bootstrap::{ensure_initial_admin, run_migrations};
+use task_reminder_server::bootstrap::{ensure_initial_admin, ensure_public_lobby, run_migrations};
 use task_reminder_server::config::ServerConfig;
 use task_reminder_server::routes::build_router;
 use task_reminder_server::state::AppState;
@@ -60,6 +61,11 @@ async fn setup_test_app() -> Option<TestApp> {
         .execute(&pool)
         .await
         .unwrap();
+    // 级联清理成员与消息
+    sqlx::query("DELETE FROM chat_conversations")
+        .execute(&pool)
+        .await
+        .unwrap();
     // 恢复预置角色（测试可能修改或新增自定义角色）
     sqlx::query("DELETE FROM roles WHERE is_system = 0")
         .execute(&pool)
@@ -92,10 +98,16 @@ async fn setup_test_app() -> Option<TestApp> {
         business_timezone: task_reminder_server::config::DEFAULT_BUSINESS_TIMEZONE,
         audit_retention_days: 180,
         trust_proxy_headers: false,
+        chat_enabled: true,
+        chat_retention_days: 0,
+        chat_rate_limit_per_10s: 100,
     };
     ensure_initial_admin(&pool, &config)
         .await
         .expect("初始化管理员失败");
+    ensure_public_lobby(&pool)
+        .await
+        .expect("初始化公共大厅失败");
 
     let app = test_router(pool.clone(), config.clone());
     Some(TestApp {

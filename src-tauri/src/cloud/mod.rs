@@ -1,5 +1,10 @@
 //! 客户端云端同步引擎（方案 B：统一本地 SQLite + 账号镜像库 + 增量推拉 + SSE 实时通知）。
 
+mod chat;
+mod sse;
+
+pub use chat::ChatPreferences;
+
 use std::collections::{HashMap, HashSet};
 use std::sync::{
     atomic::{AtomicBool, AtomicU64, Ordering},
@@ -21,7 +26,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::Notify;
 
 use crate::backup;
-use crate::db::DbManager;
+use crate::db::{AppliedChanges, DbManager};
 use crate::errors::AppError;
 use crate::http;
 use crate::models::{AppSettings, BusinessDataCounts, CloudMergeProgress, CloudStatus};
@@ -179,6 +184,7 @@ pub struct CloudSyncService {
     sse_generation: Arc<AtomicU64>,
     sync_lock: Arc<tokio::sync::Mutex<()>>,
     merge_running: Arc<AtomicBool>,
+    chat: Arc<Mutex<chat::ChatRuntime>>,
 }
 
 impl CloudSyncService {
@@ -206,6 +212,7 @@ impl CloudSyncService {
             sse_generation: Arc::new(AtomicU64::new(0)),
             sync_lock: Arc::new(tokio::sync::Mutex::new(())),
             merge_running: Arc::new(AtomicBool::new(false)),
+            chat: Arc::default(),
         }
     }
 
@@ -410,12 +417,17 @@ impl CloudSyncService {
 
         // 若已在云端模式，立即切换到该账号镜像库并拉取最新数据与重连 SSE。
         if self.db.load_settings()?.app_mode == AppMode::Cloud {
+            let previous_db = self.db.db_path();
             self.db.switch_to_account(&auth.user.id)?;
+            let switched = self.db.db_path() != previous_db;
             self.set_runtime_state("syncing", None);
             self.emit_status();
             self.start_sse_loop();
             let _ = self.sync_now_async().await;
-            self.refresh_runtime_views();
+            // 同账号重新登录（凭据过期后）时活动库没变，不清空正在展示的提醒。
+            if switched {
+                self.refresh_after_db_switch();
+            }
         } else {
             self.emit_status();
         }
@@ -464,7 +476,7 @@ impl CloudSyncService {
             self.db.switch_to_local();
             self.db.set_app_mode(AppMode::Local)?;
             self.set_runtime_state("local", None);
-            self.refresh_runtime_views();
+            self.refresh_after_db_switch();
         } else {
             self.set_runtime_state("local", None);
         }
@@ -736,7 +748,7 @@ impl CloudSyncService {
                 self.db.apply_remote_changes(&batch)?;
             }
             self.db.apply_remote_changes(&server_wins)?;
-            self.pull_incremental_count_locked().await
+            Ok(self.pull_incremental_locked().await?.total())
         }
         .await;
         match applied {
@@ -786,7 +798,7 @@ impl CloudSyncService {
         self.set_runtime_state("connected", None);
         self.calibrate_clock().await;
         self.start_sse_loop();
-        self.refresh_runtime_views();
+        self.refresh_after_db_switch();
         self.emit_status();
         Ok(())
     }
@@ -848,7 +860,7 @@ impl CloudSyncService {
         self.db.switch_to_local();
         self.db.set_app_mode(AppMode::Local)?;
         self.set_runtime_state("local", None);
-        self.refresh_runtime_views();
+        self.refresh_after_db_switch();
         self.emit_status();
 
         Ok(SwitchToLocalResult {
@@ -939,8 +951,7 @@ impl CloudSyncService {
         }
 
         let mut stream = resp.bytes_stream();
-        let mut buffer = String::new();
-        let mut current_event = String::new();
+        let mut parser = sse::SseParser::default();
 
         while let Some(chunk) = stream.next().await {
             if self.sse_generation.load(Ordering::SeqCst) != generation
@@ -949,39 +960,34 @@ impl CloudSyncService {
                 return Ok(());
             }
             let bytes = chunk.map_err(|e| AppError::Sync(format!("SSE 流中断: {}", e)))?;
-            buffer.push_str(&String::from_utf8_lossy(&bytes));
 
-            while let Some(pos) = buffer.find('\n') {
-                let line = buffer[..pos].trim_end_matches('\r').to_string();
-                buffer.drain(..=pos);
-                if line.is_empty() {
-                    current_event.clear();
+            for sse::SseData { event, data } in parser.push(&bytes) {
+                if event == "chat" {
+                    self.dispatch_chat_event(&data);
                     continue;
                 }
-                if let Some(ev) = line.strip_prefix("event:") {
-                    current_event = ev.trim().to_string();
-                } else if let Some(data) = line.strip_prefix("data:") {
-                    let data = data.trim();
-                    if matches!(current_event.as_str(), "sync" | "connected" | "resync" | "") {
-                        let should_pull = if current_event == "resync" {
-                            true
-                        } else if let Ok(payload) = serde_json::from_str::<
-                            task_reminder_core::protocol::SyncEventPayload,
-                        >(data)
-                        {
-                            let local_seq = self
-                                .db
-                                .get_cloud_sync_state()
-                                .map(|s| s.last_server_seq)
-                                .unwrap_or(0);
-                            payload.server_seq > local_seq && payload.device_id != device_id
-                        } else {
-                            false
-                        };
-                        if should_pull {
-                            let _ = self.sync_now_async().await;
-                        }
-                    }
+                if !matches!(event.as_str(), "sync" | "connected" | "resync" | "") {
+                    continue;
+                }
+                if matches!(event.as_str(), "connected" | "resync") {
+                    self.emit_chat_resync();
+                }
+                let should_pull = if event == "resync" {
+                    true
+                } else if let Ok(payload) =
+                    serde_json::from_str::<task_reminder_core::protocol::SyncEventPayload>(&data)
+                {
+                    let local_seq = self
+                        .db
+                        .get_cloud_sync_state()
+                        .map(|s| s.last_server_seq)
+                        .unwrap_or(0);
+                    payload.server_seq > local_seq && payload.device_id != device_id
+                } else {
+                    false
+                };
+                if should_pull {
+                    let _ = self.sync_now_async().await;
                 }
             }
         }
@@ -996,20 +1002,20 @@ impl CloudSyncService {
         self.set_runtime_state("syncing", None);
         self.emit_status();
 
-        let result: Result<bool, AppError> = async {
-            let pushed_updates = self.push_pending_locked().await?;
-            let pulled_updates = self.pull_incremental_locked().await?;
-            Ok(pushed_updates || pulled_updates)
+        let result: Result<AppliedChanges, AppError> = async {
+            let mut applied = self.push_pending_locked().await?;
+            applied.merge(self.pull_incremental_locked().await?);
+            Ok(applied)
         }
         .await;
 
         match result {
-            Ok(changed) => {
+            Ok(applied) => {
                 let _ = self.db.set_cloud_sync_status("connected", None);
                 self.set_runtime_state("connected", None);
                 self.emit_status();
-                if changed {
-                    self.refresh_runtime_views();
+                if !applied.is_empty() {
+                    self.refresh_after_sync(&applied);
                 }
                 Ok(())
             }
@@ -1039,15 +1045,15 @@ impl CloudSyncService {
         Ok(())
     }
 
-    async fn push_pending_locked(&self) -> Result<bool, AppError> {
+    async fn push_pending_locked(&self) -> Result<AppliedChanges, AppError> {
         let pending = self.db.list_pending_mutations()?;
         if pending.is_empty() {
-            return Ok(false);
+            return Ok(AppliedChanges::default());
         }
         let changes = self.db.load_sync_rows_for_keys(&pending)?;
         if changes.is_empty() {
             self.db.clear_pending_mutations(&pending)?;
-            return Ok(false);
+            return Ok(AppliedChanges::default());
         }
 
         let loaded_keys: HashSet<(String, String)> =
@@ -1061,27 +1067,20 @@ impl CloudSyncService {
         }
 
         let device_id = self.db.load_settings()?.device_id;
-        let total_applied_wins =
-            push_change_batches(&self.db, &device_id, changes, |req| async move {
-                self.authed_sync_json::<_, SyncPushResponse>(
-                    Method::POST,
-                    "/api/v1/sync/push",
-                    Some(&req),
-                )
-                .await
-            })
-            .await?;
-
-        Ok(total_applied_wins > 0)
+        push_change_batches(&self.db, &device_id, changes, |req| async move {
+            self.authed_sync_json::<_, SyncPushResponse>(
+                Method::POST,
+                "/api/v1/sync/push",
+                Some(&req),
+            )
+            .await
+        })
+        .await
     }
 
-    async fn pull_incremental_locked(&self) -> Result<bool, AppError> {
-        Ok(self.pull_incremental_count_locked().await? > 0)
-    }
-
-    async fn pull_incremental_count_locked(&self) -> Result<usize, AppError> {
+    async fn pull_incremental_locked(&self) -> Result<AppliedChanges, AppError> {
         let mut since = self.db.get_cloud_sync_state()?.last_server_seq;
-        let mut total_applied = 0usize;
+        let mut total_applied = AppliedChanges::default();
         loop {
             let path = format!(
                 "/api/v1/sync/pull?since={}&limit={}",
@@ -1090,7 +1089,7 @@ impl CloudSyncService {
             let resp: SyncPullResponse = self
                 .authed_sync_json::<(), _>(Method::GET, &path, None)
                 .await?;
-            total_applied += self.db.apply_remote_changes(&resp.changes)?;
+            total_applied.merge(self.db.apply_remote_changes(&resp.changes)?);
             since = resp.server_seq.max(since);
             self.db.set_last_server_seq(since)?;
             if !resp.has_more {
@@ -1277,12 +1276,29 @@ impl CloudSyncService {
         Err(status_to_error(resp).await)
     }
 
-    /// 活动库切换或收到远端同步变更后，重建调度器、刷新托盘、重置便签并通知全部窗口刷新。
-    fn refresh_runtime_views(&self) {
+    /// 活动库真正切换（登录进入云端、本地 ↔ 云端切换、退出登录）后：清空提醒队列并重建调度器、
+    /// 重置便签、刷新托盘并通知全部窗口刷新。
+    fn refresh_after_db_switch(&self) {
+        self.reset_chat_runtime();
         if let Some(state) = self.app.try_state::<AppState>() {
             let _ = state.scheduler.reset_and_reschedule();
         }
         sticky::reset_sticky_windows_for_active_db(&self.app, &self.db);
+        tray::request_refresh(&self.app);
+        let _ = self.app.emit("data-updated", ());
+    }
+
+    /// 同账号增量同步写入了远端变更后：重排计时器并对账提醒队列（不清空），
+    /// 只有待办有变化时才重置便签窗口。
+    fn refresh_after_sync(&self, applied: &AppliedChanges) {
+        if let Some(state) = self.app.try_state::<AppState>() {
+            if let Err(err) = state.scheduler.reschedule_after_sync() {
+                eprintln!("[cloud] 同步后重新排程提醒失败: {}", err);
+            }
+        }
+        if applied.tasks > 0 {
+            sticky::reset_sticky_windows_for_active_db(&self.app, &self.db);
+        }
         tray::request_refresh(&self.app);
         let _ = self.app.emit("data-updated", ());
     }
@@ -1336,7 +1352,7 @@ fn change_set_keys(changes: &SyncChangeSet) -> Vec<(String, String)> {
     keys
 }
 
-/// 按批推送本机变更，写回服务端胜出版本并清理已推送的待推送记录，返回写回的行数。
+/// 按批推送本机变更，写回服务端胜出版本并清理已推送的待推送记录，返回实际写回的变更。
 ///
 /// 推送响应里的 `server_seq` 是该账号的全局序号，可能已包含其他设备推送、本机尚未拉取的变更，
 /// 所以这里不推进 `last_server_seq`，游标只由增量 Pull 推进，避免跳过这些变更。
@@ -1345,12 +1361,12 @@ async fn push_change_batches<F, Fut>(
     device_id: &str,
     changes: SyncChangeSet,
     mut send: F,
-) -> Result<usize, AppError>
+) -> Result<AppliedChanges, AppError>
 where
     F: FnMut(SyncPushRequest) -> Fut,
     Fut: std::future::Future<Output = Result<SyncPushResponse, AppError>>,
 {
-    let mut total_applied_wins = 0usize;
+    let mut total_applied_wins = AppliedChanges::default();
     for batch in changes.split_into_batches(SYNC_BATCH_MAX_ROWS, SYNC_BATCH_MAX_BYTES) {
         let batch_keys = change_set_keys(&batch);
         let resp = send(SyncPushRequest {
@@ -1358,7 +1374,7 @@ where
             changes: batch,
         })
         .await?;
-        total_applied_wins += db.apply_remote_changes(&resp.server_wins)?;
+        total_applied_wins.merge(db.apply_remote_changes(&resp.server_wins)?);
         db.clear_pending_mutations(&batch_keys)?;
     }
     Ok(total_applied_wins)
@@ -1634,7 +1650,7 @@ mod tests {
         .await
         .unwrap();
 
-        assert_eq!(wins, 0);
+        assert!(wins.is_empty());
         assert_eq!(calls.load(Ordering::SeqCst), 1);
         assert!(db.list_pending_mutations().unwrap().is_empty());
         // 游标保持不变，随后的 Pull 才能从 10 之后补齐其他设备的变更。

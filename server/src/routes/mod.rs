@@ -1,5 +1,6 @@
 pub mod admin;
 pub mod auth;
+pub mod chat;
 pub mod console;
 pub mod data;
 pub mod roles;
@@ -55,6 +56,31 @@ pub fn build_router(state: AppState) -> Router {
         .route("/sync/push", post(sync::push))
         .route("/sync/merge", post(sync::merge))
         .route("/sync/events", get(sync::events))
+        // 在线聊天
+        .route("/chat/contacts", get(chat::list_contacts))
+        .route("/chat/conversations", get(chat::list_conversations))
+        .route("/chat/conversations/direct", post(chat::open_direct))
+        .route("/chat/conversations/group", post(chat::create_group))
+        .route(
+            "/chat/conversations/{id}",
+            get(chat::get_conversation)
+                .patch(chat::update_conversation)
+                .delete(chat::dissolve_group),
+        )
+        .route("/chat/conversations/{id}/members", post(chat::add_members))
+        .route(
+            "/chat/conversations/{id}/members/{uid}",
+            delete(chat::remove_member),
+        )
+        .route(
+            "/chat/conversations/{id}/messages",
+            get(chat::list_messages).post(chat::send_message),
+        )
+        .route(
+            "/chat/conversations/{id}/messages/{msg_id}/recall",
+            post(chat::recall_message),
+        )
+        .route("/chat/conversations/{id}/read", post(chat::mark_read))
         // 管理员账号管理
         .route(
             "/admin/users",

@@ -1,0 +1,314 @@
+// 在线聊天（v3.1.1）的纯函数：列表展示、消息分组、正文分段、撤回判断与乐观发送合并（测试在 chat.spec.ts）。
+import type { ChatConversation, ChatMessage, ChatReplyPreview } from "./types";
+
+/** 与服务端一致（crates/core/src/chat.rs）。 */
+export const PUBLIC_LOBBY_ID = "public-lobby";
+export const MAX_MESSAGE_CHARS = 4000;
+export const MAX_GROUP_NAME_CHARS = 40;
+export const MAX_GROUP_MEMBERS = 100;
+export const RECALL_WINDOW_MS = 120_000;
+export const MESSAGE_PAGE = 50;
+export const CATCH_UP_PAGE = 100;
+
+const DIVIDER_GAP_MS = 5 * 60_000;
+const TODO_TITLE_CHARS = 60;
+const QUOTE_CHARS = 60;
+
+/** 尚未得到服务端确认的本机消息。 */
+export interface PendingMessage {
+  clientMsgId: string;
+  content: string;
+  replyTo: ChatReplyPreview | null;
+  createdAt: string;
+  status: "sending" | "failed";
+  error?: string;
+}
+
+export const displayName = (person: { nickname?: string | null; username: string }) =>
+  person.nickname?.trim() || person.username;
+
+export const avatarText = (name: string) => Array.from(name.trim())[0]?.toUpperCase() ?? "?";
+
+/** 超过 99 显示 `99+`，没有未读时为空串。 */
+export const formatUnread = (count: number) => (count <= 0 ? "" : count > 99 ? "99+" : String(count));
+
+export const totalUnread = (conversations: readonly ChatConversation[]) =>
+  conversations.reduce((sum, item) => sum + Math.max(0, item.unreadCount), 0);
+
+const activityTime = (item: ChatConversation) => Date.parse(item.lastMessageAt ?? item.createdAt) || 0;
+
+/** 最近有消息的排在前面。 */
+export const sortConversations = (conversations: readonly ChatConversation[]) =>
+  [...conversations].sort((a, b) => activityTime(b) - activityTime(a) || a.id.localeCompare(b.id));
+
+const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
+
+export const truncate = (text: string, limit: number) => {
+  const chars = Array.from(text);
+  return chars.length > limit ? `${chars.slice(0, limit).join("")}…` : text;
+};
+
+/** 引用条中的单行摘要。 */
+export const quoteText = (quoted: Pick<ChatReplyPreview, "content" | "recalled">) =>
+  quoted.recalled ? "原消息已撤回" : truncate(oneLine(quoted.content), QUOTE_CHARS);
+
+export const toReplyPreview = (message: ChatMessage): ChatReplyPreview => ({
+  id: message.id,
+  senderId: message.senderId,
+  senderName: message.senderName,
+  content: message.content,
+  recalled: Boolean(message.recalledAt)
+});
+
+export const recallNotice = (message: ChatMessage, currentUserId: string) => {
+  const own = message.senderId === currentUserId;
+  const byOther = Boolean(message.recalledBy) && message.recalledBy !== message.senderId;
+  if (byOther) {
+    const who = message.recalledBy === currentUserId ? "你" : "群主";
+    return `${who}撤回了${own ? "你" : ` ${message.senderName} `}的一条消息`;
+  }
+  return own ? "你撤回了一条消息" : `${message.senderName} 撤回了一条消息`;
+};
+
+/** 会话列表中的最后一条消息预览。 */
+export const conversationPreview = (conversation: ChatConversation, currentUserId: string) => {
+  const message = conversation.lastMessage;
+  if (!message) return "暂无消息";
+  if (message.recalledAt) return recallNotice(message, currentUserId);
+  if (message.msgType === "system") return oneLine(message.content);
+  const text = message.msgType === "text" ? oneLine(message.content) : "[暂不支持的消息]";
+  if (message.senderId === currentUserId) return `我：${text}`;
+  return conversation.kind === "direct" ? text : `${message.senderName}：${text}`;
+};
+
+const pad = (value: number) => String(value).padStart(2, "0");
+const clock = (date: Date) => `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+const sameDay = (a: Date, b: Date) => a.toDateString() === b.toDateString();
+const monthDay = (date: Date) => `${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+
+const dayBefore = (date: Date) => {
+  const result = new Date(date);
+  result.setDate(result.getDate() - 1);
+  return result;
+};
+
+/** 会话列表右侧的时间：今天只显示时刻，更早的显示日期。 */
+export const formatListTime = (value: string | null | undefined, now = new Date()) => {
+  const date = new Date(value ?? "");
+  if (Number.isNaN(date.getTime())) return "";
+  if (sameDay(date, now)) return clock(date);
+  if (sameDay(date, dayBefore(now))) return "昨天";
+  return date.getFullYear() === now.getFullYear() ? monthDay(date) : `${date.getFullYear()}-${monthDay(date)}`;
+};
+
+/** 消息流中的时间分隔线。 */
+export const formatDividerTime = (value: string, now = new Date()) => {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  if (sameDay(date, now)) return clock(date);
+  if (sameDay(date, dayBefore(now))) return `昨天 ${clock(date)}`;
+  const day = date.getFullYear() === now.getFullYear() ? monthDay(date) : `${date.getFullYear()}-${monthDay(date)}`;
+  return `${day} ${clock(date)}`;
+};
+
+export type MessageRow =
+  | { type: "time"; key: string; label: string }
+  | { type: "notice"; key: string; text: string }
+  | { type: "message"; key: string; message: ChatMessage; own: boolean; showSender: boolean };
+
+/** 把消息整理成消息流的行：间隔超过 5 分钟插入时间线；群聊中同一人连续发言只显示一次名字。 */
+export const buildMessageRows = (
+  messages: readonly ChatMessage[],
+  options: { currentUserId: string; direct: boolean; now?: Date }
+): MessageRow[] => {
+  const rows: MessageRow[] = [];
+  let previousTime = Number.NEGATIVE_INFINITY;
+  let previousSender: string | null = null;
+  for (const message of messages) {
+    const time = Date.parse(message.createdAt) || 0;
+    if (time - previousTime >= DIVIDER_GAP_MS) {
+      rows.push({ type: "time", key: `t-${message.id}`, label: formatDividerTime(message.createdAt, options.now) });
+      previousSender = null;
+    }
+    previousTime = time;
+    if (message.recalledAt || message.msgType === "system") {
+      const text = message.recalledAt ? recallNotice(message, options.currentUserId) : message.content;
+      rows.push({ type: "notice", key: `m-${message.id}`, text });
+      previousSender = null;
+      continue;
+    }
+    const own = message.senderId === options.currentUserId;
+    const sender = message.senderId ?? `deleted:${message.senderName}`;
+    rows.push({
+      type: "message",
+      key: `m-${message.id}`,
+      message,
+      own,
+      showSender: !own && !options.direct && sender !== previousSender
+    });
+    previousSender = sender;
+  }
+  return rows;
+};
+
+export type MessageSegment =
+  | { type: "text"; value: string }
+  | { type: "code"; value: string }
+  | { type: "codeblock"; value: string; lang: string }
+  | { type: "link"; value: string };
+
+const FENCE = /^[ \t]*```([^\n`]*)\n([\s\S]*?)\n?^[ \t]*```[ \t]*(?:\n|$)/m;
+const INLINE = /`([^`\n]+)`|(https?:\/\/[^\s<>"'`，。！？；：、（）【】《》「」]+)/gi;
+
+/** 去掉紧跟在链接后的标点；成对出现在链接里的右括号保留。 */
+const trimLink = (url: string) => {
+  let end = url.length;
+  while (end > 0) {
+    const char = url[end - 1];
+    if (".,;:!?".includes(char)) {
+      end -= 1;
+      continue;
+    }
+    const open = char === ")" ? "(" : char === "]" ? "[" : char === "}" ? "{" : "";
+    if (open) {
+      const body = url.slice(0, end);
+      if (body.split(char).length > body.split(open).length) {
+        end -= 1;
+        continue;
+      }
+    }
+    break;
+  }
+  return url.slice(0, end);
+};
+
+const pushText = (segments: MessageSegment[], value: string) => {
+  if (!value) return;
+  const last = segments[segments.length - 1];
+  if (last?.type === "text") last.value += value;
+  else segments.push({ type: "text", value });
+};
+
+const parseInline = (text: string, segments: MessageSegment[]) => {
+  let cursor = 0;
+  for (const match of text.matchAll(INLINE)) {
+    pushText(segments, text.slice(cursor, match.index));
+    cursor = match.index + match[0].length;
+    if (match[1] !== undefined) {
+      segments.push({ type: "code", value: match[1] });
+      continue;
+    }
+    const url = trimLink(match[2]);
+    if (/^https?:\/\/[^/]/i.test(url)) segments.push({ type: "link", value: url });
+    else pushText(segments, url);
+    pushText(segments, match[2].slice(url.length));
+  }
+  pushText(segments, text.slice(cursor));
+};
+
+/**
+ * 把消息正文拆成纯文本、行内代码、代码块与链接。结果只用文本节点渲染，
+ * 正文中的任何标记都不会被当作 HTML。没有闭合的代码围栏按普通文本处理。
+ */
+export const parseMessageSegments = (content: string): MessageSegment[] => {
+  const segments: MessageSegment[] = [];
+  let rest = content.replace(/\r\n?/g, "\n");
+  for (let match = FENCE.exec(rest); match; match = FENCE.exec(rest)) {
+    parseInline(rest.slice(0, match.index).replace(/\n$/, ""), segments);
+    segments.push({ type: "codeblock", lang: match[1].trim(), value: match[2] });
+    rest = rest.slice(match.index + match[0].length);
+  }
+  parseInline(rest, segments);
+  return segments;
+};
+
+/** 本人 2 分钟内可撤回；群主可随时撤回群内消息（服务端会再次校验）。 */
+export const canRecall = (
+  message: ChatMessage,
+  options: { currentUserId: string; groupOwner: boolean; now?: number }
+) => {
+  if (message.recalledAt || message.msgType !== "text") return false;
+  if (options.groupOwner) return true;
+  if (message.senderId !== options.currentUserId) return false;
+  const sentAt = Date.parse(message.createdAt);
+  return !Number.isNaN(sentAt) && (options.now ?? Date.now()) - sentAt < RECALL_WINDOW_MS;
+};
+
+/** 按 ID 合并消息，后到的覆盖先到的，结果按 ID 升序。 */
+export const mergeMessages = (existing: readonly ChatMessage[], incoming: readonly ChatMessage[]) => {
+  const byId = new Map<number, ChatMessage>();
+  for (const message of existing) byId.set(message.id, message);
+  for (const message of incoming) byId.set(message.id, message);
+  return [...byId.values()].sort((a, b) => a.id - b.id);
+};
+
+/** 去掉已经由服务端确认（按幂等键匹配本人消息）的待发消息。 */
+export const reconcilePending = (
+  pending: readonly PendingMessage[],
+  confirmed: readonly ChatMessage[],
+  currentUserId: string
+) => {
+  const keys = new Set(
+    confirmed.filter(item => item.senderId === currentUserId && item.clientMsgId).map(item => item.clientMsgId)
+  );
+  return pending.filter(item => !keys.has(item.clientMsgId));
+};
+
+const recalled = (message: ChatMessage, messageId: number, recalledBy: string, recalledAt: string): ChatMessage => {
+  if (message.id === messageId) {
+    return { ...message, content: "", recalledBy, recalledAt };
+  }
+  if (message.replyTo?.id === messageId) {
+    return { ...message, replyTo: { ...message.replyTo, content: "", recalled: true } };
+  }
+  return message;
+};
+
+/** 应用一次撤回：原消息清空正文，引用它的消息同步更新引用条。 */
+export const applyRecall = (
+  messages: readonly ChatMessage[],
+  messageId: number,
+  recalledBy: string,
+  recalledAt: string
+) => messages.map(message => recalled(message, messageId, recalledBy, recalledAt));
+
+/**
+ * 用一条新消息更新会话摘要。已经算进摘要的消息（ID 不大于最后一条）不重复计未读。
+ */
+export const withNewMessage = (
+  conversation: ChatConversation,
+  message: ChatMessage,
+  currentUserId: string
+): ChatConversation => {
+  const lastId = conversation.lastMessage?.id ?? 0;
+  if (message.id < lastId) return conversation;
+  const unread = message.id > lastId && message.id > conversation.lastReadMsgId && message.senderId !== currentUserId;
+  return {
+    ...conversation,
+    lastMessage: message,
+    lastMessageAt: message.createdAt,
+    unreadCount: conversation.unreadCount + (unread ? 1 : 0)
+  };
+};
+
+/** 搜索会话或联系人：所有关键词都要命中。 */
+export const matchesKeyword = (keyword: string, ...fields: Array<string | null | undefined>) => {
+  const haystack = fields.filter(Boolean).join("\n").toLowerCase();
+  return keyword
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean)
+    .every(word => haystack.includes(word));
+};
+
+/** 消息转待办：首行作标题；正文放不进标题时全文写入便签正文，并注明来源。 */
+export const todoDraftFromMessage = (message: Pick<ChatMessage, "content" | "senderName">) => {
+  const content = message.content.replace(/\r\n?/g, "\n").trim();
+  const firstLine = oneLine(content.split("\n").find(line => line.trim() && !/^\s*```/.test(line)) ?? content);
+  const description = truncate(firstLine, TODO_TITLE_CHARS);
+  const source = `来自聊天 · ${message.senderName}`;
+  return {
+    description,
+    stickyContent: description === content ? source : `${content}\n\n${source}`
+  };
+};

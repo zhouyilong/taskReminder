@@ -1010,6 +1010,21 @@ fn attention_settings_roundtrip_with_defaults_and_light_read() {
 }
 
 #[test]
+fn chat_preferences_default_on_and_survive_saving_settings() {
+    let (db, dir) = temp_db();
+    assert_eq!(db.chat_preferences().unwrap(), Default::default());
+    let prefs = crate::cloud::ChatPreferences {
+        notification_enabled: false,
+        sound_enabled: true,
+    };
+    db.save_chat_preferences(prefs).unwrap();
+    let settings = db.load_settings().unwrap();
+    db.save_settings(&settings).unwrap();
+    assert_eq!(db.chat_preferences().unwrap(), prefs);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn task_project_roundtrip_batch_and_import() {
     let (db, dir) = temp_db();
     let meta = TaskMeta {

@@ -25,6 +25,8 @@
     <AdminUsersModal />
     <AdminReleasesModal />
     <AccountProfileModal />
+    <ChatCreateGroupModal />
+    <ChatGroupModal />
     <CloudAuthOverlay />
     <!-- 放在最后：确认框需要叠在设置类弹窗之上。 -->
     <SharedDialogs />
@@ -49,6 +51,11 @@ import AdminReleasesModal from "./components/AdminReleasesModal.vue";
 import UpdateDialogs from "./components/UpdateDialogs.vue";
 import type { CloudMergeFinished, UpdaterSnapshot } from "./types";
 import AccountProfileModal from "./components/AccountProfileModal.vue";
+import ChatCreateGroupModal from "./components/ChatCreateGroupModal.vue";
+import ChatGroupModal from "./components/ChatGroupModal.vue";
+import ChatView from "./views/ChatView.vue";
+import { useChat } from "./composables/useChat";
+import "./chat.css";
 import TodayView from "./views/TodayView.vue";
 import CalendarView from "./views/CalendarView.vue";
 import TasksView from "./views/TasksView.vue";
@@ -82,6 +89,7 @@ const VIEWS: Record<TabKey, Component> = {
   records: RecordsView,
   stats: StatsView,
   trash: TrashView,
+  chat: ChatView,
 };
 
 const storedTab = safeStorage.getItem("activeTab");
@@ -100,6 +108,15 @@ const { isLightTheme, uiScale, windowOpacity, emitCurrentUiState } = useUiPrefs(
 const { loadSettings, applyQuickAddShortcut, openSettings } = useSettings();
 const { cloudStatus, refreshCloudStatus, handleMergeFinished } = useCloud();
 const { openSearch } = useSearchPalette();
+const { initializeChat } = useChat();
+
+// 切回本地模式时聊天入口消失，停在聊天页则回到“今天”。状态尚未读到时不处理。
+watch(
+  () => cloudStatus.value?.mode,
+  mode => {
+    if (mode === "local" && activeTab.value === "chat") activeTab.value = "today";
+  }
+);
 const { initializeUpdater, applyStatus, checkForUpdates, openUpdateDialog } = useUpdater();
 
 const handleCreateStickyNote = async () => {
@@ -179,6 +196,8 @@ const handleShortcut = (event: KeyboardEvent) => {
 window.addEventListener("keydown", handleShortcut);
 
 onMounted(async () => {
+  // 聊天自行随云端账号加载，不排在下面的初始化后面。
+  void initializeChat();
   try {
     const { getVersion } = await import("@tauri-apps/api/app");
     appVersion.value = await getVersion();

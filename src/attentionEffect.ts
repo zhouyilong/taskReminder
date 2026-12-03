@@ -152,10 +152,10 @@ export const NOTIFICATION_SCREEN_OPTIONS: Array<{ value: NotificationScreen; lab
 /** 设置中“全屏提醒效果”的说明。 */
 export const attentionEffectHint = (effect: AttentionEffect, untilHandled: boolean): string => {
   if (effect === "off") {
-    return "到点时只弹出提醒窗口";
+    return untilHandled ? "到点时只弹出提醒窗口，持续停留直到处理完提醒" : "到点时只弹出提醒窗口，15 分钟后自动关闭";
   }
   const what = effect === "banner" ? "每块屏幕边缘亮起柔光，顶部显示提醒内容" : "每块屏幕边缘亮起柔光";
-  const until = untilHandled ? "直到处理完提醒" : "约 6 秒后淡出";
+  const until = untilHandled ? "弹窗与柔光持续停留直到处理完提醒" : "约 6 秒后淡出";
   return `${what}，${until}；不挡操作、不抢焦点，勿扰时段内不播放`;
 };
 

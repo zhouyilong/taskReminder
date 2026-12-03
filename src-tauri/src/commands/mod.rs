@@ -1,5 +1,6 @@
 //! Tauri 命令模块，按业务域拆分。
 
+pub mod chat;
 pub mod cloud;
 pub mod data;
 pub mod notification;

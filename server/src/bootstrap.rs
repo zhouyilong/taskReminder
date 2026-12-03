@@ -1,6 +1,8 @@
 //! 服务端启动迁移与初始管理员自动创建。
 
+use chrono::Utc;
 use sqlx::{MySqlPool, Row};
+use task_reminder_core::chat::{PUBLIC_LOBBY_ID, PUBLIC_LOBBY_NAME};
 use uuid::Uuid;
 
 use crate::auth::{generate_random_password, hash_password, validate_username};
@@ -9,6 +11,22 @@ use crate::error::ServerResult;
 
 pub async fn run_migrations(pool: &MySqlPool) -> Result<(), sqlx::migrate::MigrateError> {
     sqlx::migrate!("./migrations").run(pool).await
+}
+
+/// 幂等创建内置全员频道「公共大厅」。
+pub async fn ensure_public_lobby(pool: &MySqlPool) -> ServerResult<()> {
+    let now = Utc::now().naive_utc();
+    sqlx::query(
+        "INSERT IGNORE INTO chat_conversations (id, kind, name, created_at, updated_at)
+         VALUES (?, 'channel', ?, ?, ?)",
+    )
+    .bind(PUBLIC_LOBBY_ID)
+    .bind(PUBLIC_LOBBY_NAME)
+    .bind(now)
+    .bind(now)
+    .execute(pool)
+    .await?;
+    Ok(())
 }
 
 /// 首次启动检查是否存在 `role = 'admin'` 的账号；若不存在则自动创建。

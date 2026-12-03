@@ -227,6 +227,11 @@ pub(super) fn migration_scripts() -> Vec<MigrationScript> {
             description: "self update settings".to_string(),
             sql: include_str!("../../migrations/V3.0.2__self_update_settings.sql"),
         },
+        MigrationScript {
+            version: "3.1.1".to_string(),
+            description: "add chat preferences".to_string(),
+            sql: include_str!("../../migrations/V3.1.1__add_chat_preferences.sql"),
+        },
     ]
 }
 

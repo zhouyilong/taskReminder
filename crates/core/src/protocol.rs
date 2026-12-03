@@ -58,6 +58,9 @@ pub struct HealthResponse {
     pub status: String,
     pub version: String,
     pub schema_version: String,
+    /// v3.1.1：服务端是否开启在线聊天；旧服务端不返回该字段。
+    #[serde(default)]
+    pub chat_enabled: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

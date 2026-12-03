@@ -19,9 +19,13 @@ const detailState = reactive({
   items: [] as DetailItem[],
 });
 
+/** 尚未保存的新待办（如由聊天消息转来），在编辑弹窗中补充后创建。 */
+export type TaskDraft = { description: string; stickyContent: string };
+
 const taskEditor = reactive({
   open: false,
   task: null as Task | null,
+  draft: null as TaskDraft | null,
 });
 
 const recurringEditor = reactive({
@@ -64,7 +68,14 @@ const openDetail = (title: string, items: DetailItem[]) => {
 };
 
 const openTaskEditor = (task: Task) => {
+  taskEditor.draft = null;
   taskEditor.task = task;
+  taskEditor.open = true;
+};
+
+const openTaskDraft = (draft: TaskDraft) => {
+  taskEditor.task = null;
+  taskEditor.draft = draft;
   taskEditor.open = true;
 };
 
@@ -98,6 +109,7 @@ export const useDialogs = () => ({
   runConfirm,
   openDetail,
   openTaskEditor,
+  openTaskDraft,
   openRecurringEditor,
   openTempReminderEditor,
 });

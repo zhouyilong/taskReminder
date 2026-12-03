@@ -409,3 +409,113 @@ export interface UpdaterSnapshot {
   downloadedBytes: number;
   error: string | null;
 }
+
+// ---------- 在线聊天（v3.1.1，对应 crates/core/src/chat.rs） ----------
+
+export type ChatConversationKind = "direct" | "group" | "channel" | "unknown";
+
+export type ChatMessageType = "text" | "system" | "unknown";
+
+export type ChatMemberRole = "owner" | "member";
+
+export interface ChatContact {
+  id: string;
+  username: string;
+  nickname: string;
+  online: boolean;
+  lastActiveAt?: string | null;
+}
+
+export interface ChatMember {
+  userId: string;
+  username: string;
+  nickname: string;
+  role: ChatMemberRole;
+  online: boolean;
+  enabled: boolean;
+}
+
+export interface ChatReplyPreview {
+  id: number;
+  senderId?: string | null;
+  senderName: string;
+  content: string;
+  recalled: boolean;
+}
+
+export interface ChatMessage {
+  id: number;
+  conversationId: string;
+  /** 账号被删除后为空。 */
+  senderId?: string | null;
+  senderName: string;
+  msgType: ChatMessageType;
+  content: string;
+  replyToId?: number | null;
+  replyTo?: ChatReplyPreview | null;
+  clientMsgId?: string | null;
+  /** UTC 时间（RFC 3339）。 */
+  createdAt: string;
+  recalledAt?: string | null;
+  recalledBy?: string | null;
+}
+
+export interface ChatConversation {
+  id: string;
+  kind: ChatConversationKind;
+  name: string;
+  ownerId?: string | null;
+  peer?: ChatContact | null;
+  memberCount: number;
+  lastMessage?: ChatMessage | null;
+  lastMessageAt?: string | null;
+  unreadCount: number;
+  lastReadMsgId: number;
+  muted: boolean;
+  myRole: ChatMemberRole;
+  createdAt: string;
+}
+
+export interface ChatConversationDetail {
+  conversation: ChatConversation;
+  members: ChatMember[];
+}
+
+export interface ChatMessagePage {
+  messages: ChatMessage[];
+  hasMore: boolean;
+}
+
+export interface ChatReadState {
+  conversationId: string;
+  lastReadMsgId: number;
+  unreadCount: number;
+}
+
+export interface ChatPreferences {
+  notificationEnabled: boolean;
+  soundEnabled: boolean;
+}
+
+export type ChatConversationChange =
+  | "created"
+  | "renamed"
+  | "members_changed"
+  | "removed"
+  | "dissolved"
+  | "preferences"
+  | "unknown";
+
+export type ChatEvent =
+  | {
+      type: "message_created";
+      conversationId: string;
+      conversationKind: ChatConversationKind;
+      conversationName: string;
+      muted: boolean;
+      message: ChatMessage;
+    }
+  | { type: "message_recalled"; conversationId: string; messageId: number; recalledBy: string; recalledAt: string }
+  | { type: "conversation_updated"; conversationId: string; change: ChatConversationChange }
+  | { type: "conversation_read"; conversationId: string; userId: string; lastReadMsgId: number }
+  | { type: "presence_changed"; userId: string; online: boolean };

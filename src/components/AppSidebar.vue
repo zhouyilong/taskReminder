@@ -32,13 +32,18 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import type { TabKey } from "../navigation";
+import { formatUnread } from "../chat";
 import { useAppData } from "../composables/useAppData";
+import { useChat } from "../composables/useChat";
+import { useCloud } from "../composables/useCloud";
 import { useUiPrefs } from "../composables/useUiPrefs";
 
 const activeTab = defineModel<TabKey>({ required: true });
 
 const { tasks, activeRecurringCount } = useAppData();
 const { isSidebarCollapsed, toggleSidebar } = useUiPrefs();
+const { isCloudMode } = useCloud();
+const { unreadTotal } = useChat();
 
 const icon = (body: string) =>
   `<svg viewBox="0 0 24 24" aria-hidden="true" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
@@ -52,6 +57,7 @@ const ICONS: Record<TabKey, string> = {
   stickies: icon('<path d="M5 4.5h14v9.5l-5 5H5z" /><path d="M14 19v-5h5" /><path d="M8.5 9h7M8.5 12.5h4" />'),
   records: icon('<rect x="5" y="4" width="14" height="16" rx="2" ry="2" /><path d="M8 9h8M8 13h8M8 17h6" />'),
   stats: icon('<path d="M4 20h16" /><path d="M7 16v-5M12 16V7M17 16v-8" />'),
+  chat: icon('<path d="M5 5h14a1.5 1.5 0 0 1 1.5 1.5v8A1.5 1.5 0 0 1 19 16h-7l-4.5 3.5V16H5a1.5 1.5 0 0 1-1.5-1.5v-8A1.5 1.5 0 0 1 5 5z" /><path d="M8 9.5h8M8 12.5h5" />'),
   trash: icon('<path d="M4.5 7h15" /><path d="M9.5 7V5h5v2" /><path d="M6.5 7l1 12.5h9l1-12.5" /><path d="M10.5 11v5M13.5 11v5" />'),
 };
 
@@ -63,6 +69,8 @@ const tabs = computed(() => [
   { key: "recurring" as const, label: "循环提醒", badge: activeRecurringCount.value },
   { key: "stickies" as const, label: "便签", badge: 0 },
   { key: "records" as const, label: "提醒记录", badge: 0 },
+  // 聊天依赖云端账号，本地模式不显示入口。
+  ...(isCloudMode.value ? [{ key: "chat" as const, label: "聊天", badge: formatUnread(unreadTotal.value) }] : []),
   { key: "stats" as const, label: "统计", badge: 0 },
   { key: "trash" as const, label: "回收站", badge: 0 },
 ].map(tab => ({ ...tab, icon: ICONS[tab.key] })));

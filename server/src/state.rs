@@ -7,7 +7,7 @@ use sqlx::MySqlPool;
 
 use crate::config::ServerConfig;
 use crate::events::EventHub;
-use crate::limiter::LoginLimiter;
+use crate::limiter::{LoginLimiter, SendLimiter};
 
 #[derive(Clone)]
 pub struct AppState {
@@ -15,6 +15,7 @@ pub struct AppState {
     pub config: Arc<ServerConfig>,
     pub events: EventHub,
     pub login_limiter: LoginLimiter,
+    pub chat_send_limiter: SendLimiter,
     pub started_at: DateTime<Utc>,
 }
 
@@ -25,6 +26,7 @@ impl AppState {
             config: Arc::new(config),
             events: EventHub::new(),
             login_limiter: LoginLimiter::default(),
+            chat_send_limiter: SendLimiter::default(),
             started_at: Utc::now(),
         }
     }

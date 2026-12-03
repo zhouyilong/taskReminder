@@ -7,7 +7,9 @@ export type TabKey =
   | "stickies"
   | "records"
   | "stats"
-  | "trash";
+  | "trash"
+  /** 仅云端模式（v3.1.1）。排在最后，使 Alt+1…9 对应的页签不变。 */
+  | "chat";
 
 export const TAB_KEYS: TabKey[] = [
   "today",
@@ -19,6 +21,7 @@ export const TAB_KEYS: TabKey[] = [
   "records",
   "stats",
   "trash",
+  "chat",
 ];
 
 export const isTabKey = (value: unknown): value is TabKey =>

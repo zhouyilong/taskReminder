@@ -147,8 +147,31 @@ impl ReminderScheduler {
         &self.queue
     }
 
-    /// 切换活动业务库（本地 ↔ 云端）或同步拉取后彻底重置计时器与待处理队列，再按当前库重新调度。
+    /// 切换活动业务库（本地 ↔ 云端、登录、退出登录）后彻底重置计时器与待处理队列，
+    /// 再按当前库重新调度。同账号的增量同步用 `reschedule_after_sync`。
     pub fn reset_and_reschedule(&self) -> Result<(), AppError> {
+        self.abort_all_jobs();
+        let _ = self.queue.drain();
+        publish_queue(&self.app, &[]);
+        self.schedule_existing()
+    }
+
+    /// 同账号增量同步之后：重排计时器，并对待处理队列逐条对账。
+    /// 只撤下已在其他设备处理掉的提醒，队列没有变化时不触碰弹窗与全屏效果。
+    pub fn reschedule_after_sync(&self) -> Result<(), AppError> {
+        self.abort_all_jobs();
+        let changed = {
+            // 与 `handle_*` 串行，避免对账时恰好有提醒正在写记录、入队。
+            let _guard = self.fire_lock.lock().unwrap_or_else(|e| e.into_inner());
+            reconcile_queue(&self.db, &self.queue)
+        };
+        if let Some(remaining) = changed {
+            publish_queue(&self.app, &remaining);
+        }
+        self.schedule_existing()
+    }
+
+    fn abort_all_jobs(&self) {
         {
             let mut jobs = self.task_jobs.lock().unwrap_or_else(|e| e.into_inner());
             for (_, handle) in jobs.drain() {
@@ -170,9 +193,6 @@ impl ReminderScheduler {
                 handle.abort();
             }
         }
-        let _ = self.queue.drain();
-        publish_queue(&self.app, &[]);
-        self.schedule_existing()
     }
 
     /// 勿扰时段已结束（或被关闭）时，弹出勿扰期间积压的提醒。
@@ -572,6 +592,37 @@ impl ReminderScheduler {
     }
 }
 
+/// 按当前库状态对账待处理队列：移除记录已被处理或删除、待办已完成或删除、
+/// 循环提醒已删除的条目，其余原样保留。有条目被移除时返回剩余队列。
+fn reconcile_queue(db: &DbManager, queue: &NotificationQueue) -> Option<Vec<NotificationPayload>> {
+    queue.retain_pending(|item| match is_still_pending(db, item) {
+        Ok(pending) => pending,
+        Err(err) => {
+            // 读库失败时宁可保留，不能让未处理的提醒悄悄消失。
+            eprintln!("[scheduler] 提醒队列对账失败: {}", err);
+            true
+        }
+    })
+}
+
+fn is_still_pending(db: &DbManager, item: &NotificationPayload) -> Result<bool, AppError> {
+    let Some(record) = db.get_reminder_record(&item.record_id)? else {
+        return Ok(false);
+    };
+    if record.deleted_at.is_some() || record.action != ReminderAction::Pending {
+        return Ok(false);
+    }
+    Ok(match item.reminder_type {
+        ReminderKind::Task => db
+            .get_task(&item.reminder_id)?
+            .is_some_and(|task| task.deleted_at.is_none() && task.status != TaskStatus::Completed),
+        ReminderKind::Recurring => db
+            .get_recurring_task(&item.reminder_id)?
+            .is_some_and(|task| task.deleted_at.is_none()),
+        _ => true,
+    })
+}
+
 /// 系统通知标题：晚于原定时间 2 分钟以上的（错过的提醒）标注原定时间。
 fn native_notification_title(payload: &NotificationPayload, now: NaiveDateTime) -> String {
     let scheduled = payload
@@ -587,7 +638,7 @@ fn native_notification_title(payload: &NotificationPayload, now: NaiveDateTime) 
 }
 
 /// 发送系统原生通知（全屏程序中也能看到）；失败只记日志，不影响应用内弹窗。
-fn send_native_notification(app: &AppHandle, title: &str, body: &str) {
+pub(crate) fn send_native_notification(app: &AppHandle, title: &str, body: &str) {
     use tauri_plugin_notification::NotificationExt;
     if let Err(err) = app.notification().builder().title(title).body(body).show() {
         eprintln!("[scheduler] 发送系统通知失败: {}", err);
@@ -737,6 +788,97 @@ mod tests {
             scheduled_time: scheduled.map(str::to_string),
             sound: false,
         }
+    }
+
+    /// 临时库里放两条未处理的待办提醒，返回库、队列与两条提醒。
+    fn queued_reminders() -> (
+        DbManager,
+        NotificationQueue,
+        Vec<NotificationPayload>,
+        std::path::PathBuf,
+    ) {
+        let dir = std::env::temp_dir().join(format!("taskreminder-queue-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = DbManager::new(dir.join("taskreminder.db")).unwrap();
+        let queue = NotificationQueue::new();
+        let items = ["开会", "交周报"]
+            .iter()
+            .map(|description| {
+                let task = db.create_task(description, None).unwrap();
+                let record = db
+                    .create_reminder_record(&task.id, description, ReminderKind::Task)
+                    .unwrap();
+                let item = NotificationPayload {
+                    record_id: record.id,
+                    reminder_id: task.id,
+                    description: description.to_string(),
+                    ..payload(None)
+                };
+                queue.push(item.clone());
+                item
+            })
+            .collect();
+        (db, queue, items, dir)
+    }
+
+    fn queued_ids(queue: &NotificationQueue) -> Vec<String> {
+        queue
+            .snapshot()
+            .into_iter()
+            .map(|item| item.record_id)
+            .collect()
+    }
+
+    #[test]
+    fn unrelated_sync_changes_keep_the_whole_queue() {
+        let (db, queue, items, dir) = queued_reminders();
+        db.create_task("另一台设备新建的待办", None).unwrap();
+        assert!(reconcile_queue(&db, &queue).is_none());
+        assert_eq!(
+            queued_ids(&queue),
+            vec![items[0].record_id.clone(), items[1].record_id.clone()]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reminders_handled_elsewhere_are_withdrawn_one_by_one() {
+        let (db, queue, items, dir) = queued_reminders();
+        db.update_reminder_record_action(&items[0].record_id, ReminderAction::Dismissed)
+            .unwrap();
+        let remaining = reconcile_queue(&db, &queue).unwrap();
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].record_id, items[1].record_id);
+
+        db.complete_task(&items[1].reminder_id).unwrap();
+        assert!(reconcile_queue(&db, &queue).unwrap().is_empty());
+        assert!(queued_ids(&queue).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn deleted_records_and_reminders_are_withdrawn() {
+        let (db, queue, items, dir) = queued_reminders();
+        db.delete_reminder_record(&items[0].record_id).unwrap();
+        db.delete_task(&items[1].reminder_id).unwrap();
+        assert!(reconcile_queue(&db, &queue).unwrap().is_empty());
+
+        // 记录已不存在、循环提醒已不存在的条目同样撤下。
+        queue.push(NotificationPayload {
+            record_id: "missing".to_string(),
+            ..payload(None)
+        });
+        let record = db
+            .create_reminder_record("gone", "循环", ReminderKind::Recurring)
+            .unwrap();
+        queue.push(NotificationPayload {
+            record_id: record.id,
+            reminder_id: "gone".to_string(),
+            reminder_type: ReminderKind::Recurring,
+            ..payload(None)
+        });
+        assert!(reconcile_queue(&db, &queue).unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

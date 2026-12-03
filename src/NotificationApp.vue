@@ -42,17 +42,17 @@
         />
         <span class="notification-custom-hint" :class="{ 'is-error': customSnooze.error }">{{ customSnoozeHint }}</span>
       </div>
-      <div v-else class="notification-meta">
+      <div v-else class="notification-meta" :class="{ 'is-single': persistUntilHandled }">
         <div class="notification-meta-item">
           <span class="notification-meta-label">已停留</span>
           <strong class="notification-meta-value">{{ elapsedLabel }}</strong>
         </div>
-        <div class="notification-meta-item">
+        <div v-if="!persistUntilHandled" class="notification-meta-item">
           <span class="notification-meta-label">剩余</span>
           <strong class="notification-meta-value">{{ remainingLabel }}</strong>
         </div>
       </div>
-      <div v-if="!snoozePickerOpen" class="notification-progress" aria-hidden="true">
+      <div v-if="!snoozePickerOpen && !persistUntilHandled" class="notification-progress" aria-hidden="true">
         <div class="notification-progress-bar" :style="{ width: `${progressPercent}%` }"></div>
       </div>
       <div v-if="snoozePickerOpen" class="notification-actions is-snooze">
@@ -108,6 +108,10 @@ const visible = ref(false);
 const isLightTheme = ref(false);
 const notificationTheme = ref<NotificationThemeMode>("app");
 const shownAt = ref<number | null>(null);
+// “持续到处理”：弹窗不自动关闭，也不显示倒计时。
+const persistUntilHandled = ref(false);
+// 自动关闭倒计时的起点：一般与弹出时间相同，弹出后才关掉“持续到处理”时从那一刻算起。
+const autoCloseFrom = ref<number | null>(null);
 const nowTick = ref(Date.now());
 const isLinuxPlatform =
   typeof navigator !== "undefined" && /linux/i.test(navigator.userAgent);
@@ -124,6 +128,7 @@ let elapsedTicker: number | null = null;
 let unlistenTheme: (() => void) | null = null;
 let unlistenThemeEvent: (() => void) | null = null;
 let unlistenDataUpdated: (() => void) | null = null;
+let unlistenSettings: (() => void) | null = null;
 let unlistenQueue: (() => void) | null = null;
 let unlistenNudge: (() => void) | null = null;
 let nudgeTimer: number | null = null;
@@ -152,7 +157,14 @@ const elapsedMs = computed(() => {
   return Math.max(0, nowTick.value - shownAt.value);
 });
 
-const remainingMs = computed(() => Math.max(0, AUTO_CLOSE_MS - elapsedMs.value));
+const countedMs = computed(() => {
+  if (!autoCloseFrom.value) {
+    return 0;
+  }
+  return Math.max(0, nowTick.value - autoCloseFrom.value);
+});
+
+const remainingMs = computed(() => Math.max(0, AUTO_CLOSE_MS - countedMs.value));
 const elapsedLabel = computed(() => formatDuration(elapsedMs.value));
 const remainingLabel = computed(() => formatDuration(remainingMs.value));
 const notificationDescription = computed(() => {
@@ -228,12 +240,7 @@ const missedLabel = computed(() => {
   return `原定 ${formatScheduledTime(scheduled)}`;
 });
 
-const progressPercent = computed(() => {
-  if (!shownAt.value) {
-    return 0;
-  }
-  return Math.min(100, (elapsedMs.value / AUTO_CLOSE_MS) * 100);
-});
+const progressPercent = computed(() => Math.min(100, (countedMs.value / AUTO_CLOSE_MS) * 100));
 
 const stopAutoClose = () => {
   if (timer !== null) {
@@ -259,6 +266,12 @@ const startElapsedTicker = () => {
 
 const startAutoClose = () => {
   stopAutoClose();
+  if (persistUntilHandled.value) {
+    autoCloseFrom.value = null;
+    return;
+  }
+  autoCloseFrom.value = Date.now();
+  nowTick.value = autoCloseFrom.value;
   timer = window.setTimeout(() => {
     void handleDismiss();
   }, AUTO_CLOSE_MS);
@@ -307,10 +320,11 @@ const syncThemeFromBackend = async () => {
   }
 };
 
-const loadNotificationTheme = async () => {
+const loadNotificationSettings = async () => {
   try {
     const settings = await api.getSettings();
     notificationTheme.value = settings.notificationTheme ?? "app";
+    persistUntilHandled.value = settings.attentionUntilHandled === true;
   } catch {
     // 忽略设置读取失败
   }
@@ -409,22 +423,36 @@ const stopThemePolling = () => {
   }
 };
 
+// 每次展示或隐藏都换一个序号：`show` 等待设置与主题期间队列又变化时，让旧的那次作废，
+// 避免把已清空的弹窗重新显示出来，或用过期的一次覆盖当前计时。
+let showSequence = 0;
+
 const show = async () => {
+  const sequence = ++showSequence;
   shownAt.value = Date.now();
   nowTick.value = shownAt.value;
   visible.value = true;
-  await loadNotificationTheme();
+  stopAutoClose();
+  await loadNotificationSettings();
   await applyThemeByMode();
+  if (sequence !== showSequence) {
+    return;
+  }
   if (appWindow) {
     await appWindow.show();
+  }
+  if (sequence !== showSequence) {
+    return;
   }
   startElapsedTicker();
   startAutoClose();
 };
 
 const hide = async () => {
+  showSequence += 1;
   visible.value = false;
   shownAt.value = null;
+  autoCloseFrom.value = null;
   stopAutoClose();
   stopElapsedTicker();
   stopThemePolling();
@@ -547,6 +575,13 @@ watch(snoozePickerOpen, open => {
   if (!open) customSnoozeText.value = "";
 });
 
+// 弹窗显示期间改了“持续到处理”：立即停掉或重新开始自动关闭。
+watch(persistUntilHandled, () => {
+  if (visible.value) {
+    startAutoClose();
+  }
+});
+
 const handleCustomSnooze = async () => {
   const time = customSnooze.value.time;
   if (!time) return;
@@ -566,9 +601,14 @@ const handleComplete = async () => {
   );
 };
 
+const reloadNotificationSettings = async () => {
+  await loadNotificationSettings();
+  await applyThemeByMode();
+};
+
 onMounted(async () => {
   await setupThemeListeners();
-  await loadNotificationTheme();
+  await loadNotificationSettings();
   await applyThemeByMode();
   try {
     await applyQueue(await api.getNotificationQueue());
@@ -590,12 +630,14 @@ onMounted(async () => {
     console.error("[notification] 监听 notification-nudge 失败", error);
   }
   try {
-    unlistenDataUpdated = await listen("data-updated", async () => {
-      await loadNotificationTheme();
-      await applyThemeByMode();
-    });
+    unlistenDataUpdated = await listen("data-updated", reloadNotificationSettings);
   } catch (error) {
     console.error("[notification] 监听 data-updated 失败", error);
+  }
+  try {
+    unlistenSettings = await listen("settings-updated", reloadNotificationSettings);
+  } catch (error) {
+    console.error("[notification] 监听 settings-updated 失败", error);
   }
   storageHandler = event => {
     if (event.key === "appTheme" && notificationTheme.value === "app") {
@@ -619,6 +661,7 @@ onBeforeUnmount(() => {
     unlistenQueue();
   }
   unlistenNudge?.();
+  unlistenSettings?.();
   if (nudgeTimer !== null) {
     clearTimeout(nudgeTimer);
   }

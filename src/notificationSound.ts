@@ -12,8 +12,8 @@ export const nextSoundState = (seen: ReadonlySet<string>, items: readonly SoundI
 
 let context: AudioContext | null = null;
 
-/** 播放一段约 0.6 秒的双音提示（Web Audio 合成，不需要音频文件）。失败时静默忽略。 */
-export const playChime = async () => {
+/** 用正弦波合成一组音符（频率、起始偏移秒）。失败时静默忽略。 */
+const playNotes = async (notes: ReadonlyArray<readonly [number, number]>, peak: number, length: number) => {
   try {
     const AudioCtor =
       window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
@@ -21,10 +21,6 @@ export const playChime = async () => {
     context ??= new AudioCtor();
     if (context.state === "suspended") await context.resume();
     const start = context.currentTime + 0.02;
-    const notes: Array<[number, number]> = [
-      [880, 0],
-      [1318.5, 0.16]
-    ];
     for (const [frequency, offset] of notes) {
       const oscillator = context.createOscillator();
       const gain = context.createGain();
@@ -32,13 +28,19 @@ export const playChime = async () => {
       oscillator.frequency.value = frequency;
       const at = start + offset;
       gain.gain.setValueAtTime(0.0001, at);
-      gain.gain.exponentialRampToValueAtTime(0.22, at + 0.02);
-      gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.45);
+      gain.gain.exponentialRampToValueAtTime(peak, at + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, at + length);
       oscillator.connect(gain).connect(context.destination);
       oscillator.start(at);
-      oscillator.stop(at + 0.5);
+      oscillator.stop(at + length + 0.05);
     }
   } catch (error) {
     console.warn("[notification] 播放提示音失败", error);
   }
 };
+
+/** 任务提醒：约 0.6 秒的双音提示（Web Audio 合成，不需要音频文件）。 */
+export const playChime = () => playNotes([[880, 0], [1318.5, 0.16]], 0.22, 0.45);
+
+/** 聊天新消息：更短更轻的单音，和任务提醒区分开。 */
+export const playChatChime = () => playNotes([[660, 0]], 0.12, 0.22);

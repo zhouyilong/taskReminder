@@ -1,5 +1,12 @@
 <template>
-  <Modal :open="taskEditor.open" title="编辑任务" :showDelete="true" @close="close" @confirm="save" @delete="remove">
+  <Modal
+    :open="taskEditor.open"
+    :title="taskEditor.draft ? '新建待办' : '编辑任务'"
+    :showDelete="!taskEditor.draft"
+    @close="close"
+    @confirm="save"
+    @delete="remove"
+  >
     <div class="form-row">
       <input class="input" v-model="description" placeholder="任务标题" style="flex: 1" />
     </div>
@@ -61,6 +68,7 @@
         <option v-for="item in projectSuggestions" :key="item.project" :value="item.project" />
       </datalist>
     </div>
+    <p v-if="draftError" class="form-error" role="alert">{{ draftError }}</p>
   </Modal>
 </template>
 
@@ -73,7 +81,7 @@ import TagInput from "./TagInput.vue";
 import { MAX_PROJECT_CHARS, collectProjects, collectTags, normalizeProject, priorityOf } from "../tasks";
 import { LEAD_OPTIONS, NO_REMINDER, leadOf, reminderForDue, type LeadChoice } from "../due";
 import { api } from "../api";
-import { fromDatetimeLocal, isLinuxPlatform, toDatetimeLocal } from "../format";
+import { errorMessage, fromDatetimeLocal, isLinuxPlatform, toDatetimeLocal } from "../format";
 import { useAppData } from "../composables/useAppData";
 import { useDialogs } from "../composables/useDialogs";
 import { useItemActions } from "../composables/useItemActions";
@@ -101,25 +109,32 @@ const tagSuggestions = computed(() => collectTags([...tasks.value, ...completedT
 const project = ref("");
 const projectSuggestions = computed(() => collectProjects([...tasks.value, ...completedTasks.value]));
 
+// 新建（由草稿打开）时的校验与保存错误。
+const draftError = ref("");
+const creating = ref(false);
+
 watch(
   () => taskEditor.open,
   open => {
-    const task = taskEditor.task;
+    // 草稿按“还没有任何设置的待办”载入。
+    const task = taskEditor.task ?? taskEditor.draft;
     if (!open || !task) {
       return;
     }
+    draftError.value = "";
     description.value = task.description;
     stickyContent.value = task.stickyContent || "";
     loading = true;
     void nextTick(() => {
       loading = false;
     });
-    reminder.value = toDatetimeLocal(task.reminderTime ?? null);
-    due.value = toDatetimeLocal(task.dueAt ?? null);
+    const saved = taskEditor.task;
+    reminder.value = toDatetimeLocal(saved?.reminderTime ?? null);
+    due.value = toDatetimeLocal(saved?.dueAt ?? null);
     lead.value = due.value ? leadOf(due.value, reminder.value) : reminder.value ? "custom" : NO_REMINDER;
-    priority.value = priorityOf(task);
-    tags.value = [...(task.tags ?? [])];
-    project.value = task.project ?? "";
+    priority.value = saved ? priorityOf(saved) : 0;
+    tags.value = [...(saved?.tags ?? [])];
+    project.value = saved?.project ?? "";
   }
 );
 
@@ -165,9 +180,45 @@ const clearDue = () => {
 
 const noteEditor = ref<InstanceType<typeof MarkdownNoteEditor> | null>(null);
 
+const createFromDraft = async () => {
+  if (creating.value) return;
+  const title = description.value.trim();
+  if (!title) {
+    draftError.value = "请输入待办标题";
+    return;
+  }
+  const reminderTime = fromDatetimeLocal(reminder.value);
+  if (reminderTime && new Date(reminderTime).getTime() <= Date.now()) {
+    draftError.value = "提醒时间需晚于当前时间";
+    return;
+  }
+  creating.value = true;
+  try {
+    await api.createTask({
+      description: title,
+      stickyContent: stickyContent.value.trim() ? stickyContent.value : null,
+      reminderTime,
+      dueAt: fromDatetimeLocal(due.value),
+      tags: tags.value,
+      priority: priority.value,
+      project: normalizeProject(project.value)
+    });
+    close();
+    await refreshAll();
+  } catch (error) {
+    draftError.value = errorMessage(error);
+  } finally {
+    creating.value = false;
+  }
+};
+
 const save = async () => {
   // 编辑器内容变更有 200ms 防抖：保存前先取当前内容，避免丢掉最后的输入。
   noteEditor.value?.flush();
+  if (taskEditor.draft) {
+    await createFromDraft();
+    return;
+  }
   const task = taskEditor.task;
   if (!task) {
     close();

@@ -38,6 +38,7 @@ mod sticky;
 mod tasks;
 mod tombstones;
 
+pub use cloud_sync::AppliedChanges;
 #[cfg(test)]
 pub(crate) use migrations::create_schema_up_to;
 #[cfg(test)]

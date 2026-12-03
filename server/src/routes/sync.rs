@@ -9,6 +9,7 @@ use axum::{
     response::sse::{Event, KeepAlive, Sse},
     Json,
 };
+use chrono::Utc;
 use futures_core::Stream;
 use serde::Deserialize;
 use sqlx::{MySql, QueryBuilder, Row, Transaction};
@@ -19,11 +20,14 @@ use task_reminder_core::protocol::{
     SyncPullResponse, SyncPushRequest, SyncPushResponse, SyncRecurringTaskRow,
     SyncReminderRecordRow, SyncTaskRow,
 };
-use tokio_stream::wrappers::BroadcastStream;
+use tokio::sync::broadcast::error::RecvError;
+use tokio::sync::mpsc;
+use tokio_stream::wrappers::ReceiverStream;
 use tokio_stream::StreamExt;
 
 use crate::auth::AuthUser;
 use crate::error::{ServerError, ServerResult};
+use crate::events::ServerEvent;
 use crate::state::AppState;
 
 const DEFAULT_PULL_LIMIT: i64 = 500;
@@ -989,6 +993,36 @@ pub async fn merge(
     }))
 }
 
+/// SSE 长连接里复核登录会话是否仍然有效的间隔：账号被禁用、设备被下线或退出登录后断开推送。
+const SSE_SESSION_RECHECK: Duration = Duration::from_secs(15);
+/// 单条连接的待发送事件缓冲。
+const SSE_BUFFER: usize = 64;
+
+async fn session_is_active(pool: &sqlx::MySqlPool, session_id: &str) -> bool {
+    let found = sqlx::query(
+        "SELECT 1 FROM user_sessions s
+         INNER JOIN users u ON u.id = s.user_id
+         WHERE s.id = ? AND s.revoked_at IS NULL AND s.expires_at > ? AND u.status = 1",
+    )
+    .bind(session_id)
+    .bind(Utc::now().naive_utc())
+    .fetch_optional(pool)
+    .await;
+    // 数据库抖动时保留连接，下一轮再查。
+    !matches!(found, Ok(None))
+}
+
+fn to_sse_event(event: ServerEvent) -> Event {
+    match event {
+        ServerEvent::Sync(payload) => Event::default()
+            .event("sync")
+            .data(serde_json::to_string(&payload).unwrap_or_else(|_| "{}".to_string())),
+        ServerEvent::Chat(payload) => Event::default()
+            .event("chat")
+            .data(serde_json::to_string(&payload).unwrap_or_else(|_| "{}".to_string())),
+    }
+}
+
 pub async fn events(
     State(state): State<AppState>,
     auth: AuthUser,
@@ -999,7 +1033,9 @@ pub async fn events(
         .await?
         .try_get("sync_seq")?;
 
-    let rx = state.events.subscribe(&auth.user_id);
+    let mut subscription = state
+        .events
+        .subscribe(&auth.user_id, state.config.chat_enabled);
     let initial_payload = serde_json::to_string(&SyncEventPayload {
         server_seq: current_seq,
         device_id: String::new(),
@@ -1010,18 +1046,36 @@ pub async fn events(
         .event("connected")
         .data(initial_payload)));
 
-    let updates = BroadcastStream::new(rx).filter_map(|msg| match msg {
-        Ok(payload) => {
-            let data = serde_json::to_string(&payload).unwrap_or_else(|_| "{}".to_string());
-            Some(Ok(Event::default().event("sync").data(data)))
-        }
-        Err(_) => {
-            // 消费端滞后丢消息时，发出 resync 事件触发客户端拉取最新增量。
-            Some(Ok(Event::default().event("resync").data("{}")))
+    let (tx, rx) = mpsc::channel::<Result<Event, Infallible>>(SSE_BUFFER);
+    let pool = state.pool.clone();
+    let session_id = auth.session_id.clone();
+    tokio::spawn(async move {
+        let mut recheck = tokio::time::interval(SSE_SESSION_RECHECK);
+        recheck.tick().await;
+        loop {
+            let event = tokio::select! {
+                // 客户端断开：结束任务并释放订阅（在线状态随之更新）。
+                _ = tx.closed() => break,
+                _ = recheck.tick() => {
+                    if session_is_active(&pool, &session_id).await {
+                        continue;
+                    }
+                    break;
+                }
+                message = subscription.recv() => match message {
+                    Ok(event) => to_sse_event(event),
+                    // 消费端滞后丢消息时，发出 resync 事件触发客户端拉取最新增量。
+                    Err(RecvError::Lagged(_)) => Event::default().event("resync").data("{}"),
+                    Err(RecvError::Closed) => break,
+                },
+            };
+            if tx.send(Ok(event)).await.is_err() {
+                break;
+            }
         }
     });
 
-    Ok(Sse::new(initial.chain(updates)).keep_alive(
+    Ok(Sse::new(initial.chain(ReceiverStream::new(rx))).keep_alive(
         KeepAlive::new()
             .interval(Duration::from_secs(20))
             .text("ping"),

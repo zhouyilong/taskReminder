@@ -1,0 +1,56 @@
+import { test, expect, invokeCalls } from "./fixtures";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import type { Page } from "@playwright/test";
+
+const MOCK_SOURCE = readFileSync(fileURLToPath(new URL("./tauri-mock.js", import.meta.url)), "utf8");
+
+const reminder = {
+  recordId: "rec-popup",
+  reminderId: "t-report",
+  reminderType: "TASK",
+  description: "写季度报告",
+  snoozeMinutes: 10,
+  scheduledTime: null,
+  sound: false
+};
+
+/** 用虚拟时钟打开提醒弹窗窗口，队列里放一条未处理的提醒。 */
+const openPopup = async (page: Page, attentionUntilHandled: boolean) => {
+  await page.clock.install();
+  const seed = JSON.stringify({ notificationQueue: [reminder] });
+  await page.addInitScript({ content: `window.__TAURI_MOCK_SEED__ = ${seed};\n${MOCK_SOURCE}` });
+  await page.addInitScript(persist => {
+    const internals = (window as unknown as { __TAURI_INTERNALS__: { invoke: Function } }).__TAURI_INTERNALS__;
+    const invoke = internals.invoke.bind(internals);
+    internals.invoke = async (cmd: string, args: unknown) => {
+      const result = await invoke(cmd, args);
+      return cmd === "get_settings" ? { ...(result as object), attentionUntilHandled: persist } : result;
+    };
+  }, attentionUntilHandled);
+  await page.goto("/notification.html");
+  await expect(page.locator(".notification-body")).toHaveText("写季度报告");
+};
+
+test("持续到处理时弹窗超过 15 分钟也不自动关闭", async ({ page }) => {
+  await openPopup(page, true);
+  await expect(page.locator(".notification-meta")).toContainText("已停留");
+  await expect(page.locator(".notification-meta")).not.toContainText("剩余");
+  await expect(page.locator(".notification-progress")).toHaveCount(0);
+
+  await page.clock.runFor("20:00");
+  await expect(page.locator(".notification-body")).toHaveText("写季度报告");
+  expect(await invokeCalls(page, "ack_notification")).toHaveLength(0);
+});
+
+test("未勾选持续到处理时保留 15 分钟自动关闭", async ({ page }) => {
+  await openPopup(page, false);
+  await expect(page.locator(".notification-meta")).toContainText("剩余");
+  await expect(page.locator(".notification-progress")).toHaveCount(1);
+
+  await page.clock.runFor("15:05");
+  await expect(page.locator(".notification-window")).toHaveCount(0);
+  const calls = await invokeCalls(page, "ack_notification");
+  expect(calls).toHaveLength(1);
+  expect((calls[0].args.payload as { action: string }).action).toBe("DISMISSED");
+});
