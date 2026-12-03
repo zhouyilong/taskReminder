@@ -1,6 +1,7 @@
 //! 本机设备级设置的读写（始终存于主库 `taskreminder.db`，不受云端账号业务库切换影响）。
 
 use super::*;
+use crate::cloud::ChatPreferences;
 
 pub(super) fn normalize_sticky_note_opacity(opacity: Option<f64>) -> f64 {
     let value = opacity.filter(|v| v.is_finite()).unwrap_or(0.95);
@@ -148,6 +149,33 @@ impl DbManager {
             )
             .optional()?;
         Ok(prefs.unwrap_or_default())
+    }
+
+    /// 聊天新消息提醒开关；单独读写，避免被整份设置的保存覆盖。
+    pub fn chat_preferences(&self) -> Result<ChatPreferences, AppError> {
+        let conn = self.get_settings_conn()?;
+        let prefs = conn
+            .query_row(
+                "SELECT chat_notification_enabled, chat_sound_enabled FROM settings WHERE id = 1",
+                [],
+                |row| {
+                    Ok(ChatPreferences {
+                        notification_enabled: row.get(0)?,
+                        sound_enabled: row.get(1)?,
+                    })
+                },
+            )
+            .optional()?;
+        Ok(prefs.unwrap_or_default())
+    }
+
+    pub fn save_chat_preferences(&self, prefs: ChatPreferences) -> Result<(), AppError> {
+        let conn = self.get_settings_conn()?;
+        conn.execute(
+            "UPDATE settings SET chat_notification_enabled = ?, chat_sound_enabled = ? WHERE id = 1",
+            params![prefs.notification_enabled, prefs.sound_enabled],
+        )?;
+        Ok(())
     }
 
     pub fn load_settings(&self) -> Result<AppSettings, AppError> {

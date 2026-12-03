@@ -36,8 +36,8 @@ use tauri::Manager;
 
 use crate::cloud::CloudSyncService;
 use crate::commands::{
-    cloud as cloud_cmd, data, notification, recurring, settings, sticky, system, tasks, trash,
-    updater as update_cmd,
+    chat, cloud as cloud_cmd, data, notification, recurring, settings, sticky, system, tasks,
+    trash, updater as update_cmd,
 };
 use crate::db::DbManager;
 use crate::errors::AppError;
@@ -156,7 +156,25 @@ fn main() {
             cloud_cmd::admin_create_user,
             cloud_cmd::admin_update_user,
             cloud_cmd::admin_reset_password,
-            cloud_cmd::admin_delete_user
+            cloud_cmd::admin_delete_user,
+            chat::chat_check_availability,
+            chat::chat_list_contacts,
+            chat::chat_list_conversations,
+            chat::chat_get_conversation,
+            chat::chat_open_direct,
+            chat::chat_create_group,
+            chat::chat_update_conversation,
+            chat::chat_add_members,
+            chat::chat_remove_member,
+            chat::chat_dissolve_group,
+            chat::chat_list_messages,
+            chat::chat_send_message,
+            chat::chat_recall_message,
+            chat::chat_mark_read,
+            chat::chat_get_preferences,
+            chat::chat_set_preferences,
+            chat::chat_set_active_conversation,
+            chat::chat_open_link
         ])
         .setup(|app| {
             let result: Result<(), AppError> = (|| {

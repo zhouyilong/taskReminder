@@ -5,6 +5,7 @@ use axum::{
     response::{IntoResponse, Response},
     Json,
 };
+use task_reminder_core::chat::CHAT_DISABLED_CODE;
 use task_reminder_core::protocol::ApiErrorBody;
 use thiserror::Error;
 
@@ -16,6 +17,8 @@ pub enum ServerError {
     Unauthorized(String),
     #[error("{0}")]
     Forbidden(String),
+    #[error("服务端已关闭聊天功能")]
+    ChatDisabled,
     #[error("{0}")]
     NotFound(String),
     #[error("{0}")]
@@ -36,6 +39,7 @@ impl ServerError {
             Self::BadRequest(_) => (StatusCode::BAD_REQUEST, "BAD_REQUEST"),
             Self::Unauthorized(_) => (StatusCode::UNAUTHORIZED, "UNAUTHORIZED"),
             Self::Forbidden(_) => (StatusCode::FORBIDDEN, "FORBIDDEN"),
+            Self::ChatDisabled => (StatusCode::FORBIDDEN, CHAT_DISABLED_CODE),
             Self::NotFound(_) => (StatusCode::NOT_FOUND, "NOT_FOUND"),
             Self::Conflict(_) => (StatusCode::CONFLICT, "CONFLICT"),
             Self::PayloadTooLarge(_) => (StatusCode::PAYLOAD_TOO_LARGE, "PAYLOAD_TOO_LARGE"),

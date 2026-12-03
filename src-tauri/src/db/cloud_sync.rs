@@ -2,7 +2,7 @@
 //! 全量导出与远端增量 LWW 应用。
 
 use super::*;
-use task_reminder_core::lww::{effective_compare_time, is_incoming_newer};
+use task_reminder_core::lww::is_incoming_newer;
 use task_reminder_core::protocol::{
     SyncChangeSet, SyncRecurringTaskRow, SyncReminderRecordRow, SyncTaskRow,
 };
@@ -12,6 +12,33 @@ pub struct CloudSyncStateRow {
     pub last_server_seq: i64,
     pub last_sync_time: Option<String>,
 }
+
+/// 远端变更按表细分的实际写入（新增或内容有变化的覆盖）行数。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AppliedChanges {
+    pub tasks: usize,
+    pub recurring_tasks: usize,
+    pub reminder_records: usize,
+}
+
+impl AppliedChanges {
+    pub fn total(&self) -> usize {
+        self.tasks + self.recurring_tasks + self.reminder_records
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.total() == 0
+    }
+
+    pub fn merge(&mut self, other: AppliedChanges) {
+        self.tasks += other.tasks;
+        self.recurring_tasks += other.recurring_tasks;
+        self.reminder_records += other.reminder_records;
+    }
+}
+
+/// 浮点同步列的比较容差：SQLite 与 MySQL 往返后的尾差不算内容变化。
+const FLOAT_TOLERANCE: f64 = 1e-6;
 
 impl DbManager {
     pub fn get_cloud_sync_state(&self) -> Result<CloudSyncStateRow, AppError> {
@@ -187,43 +214,55 @@ impl DbManager {
     }
 
     /// 将服务端拉取/合并返回的远端行按 LWW 写入当前活动库（不写 `pending_mutations`，避免回声循环）。
-    /// 返回实际写入（新增或覆盖）的行数。
-    pub fn apply_remote_changes(&self, changes: &SyncChangeSet) -> Result<usize, AppError> {
+    /// 返回按表细分的实际写入行数；与本地内容完全一致的回声行（本机刚推送又被拉回）不写入、不计数。
+    pub fn apply_remote_changes(
+        &self,
+        changes: &SyncChangeSet,
+    ) -> Result<AppliedChanges, AppError> {
+        let mut applied = AppliedChanges::default();
         if changes.is_empty() {
-            return Ok(0);
+            return Ok(applied);
         }
         let mut conn = self.get_conn()?;
         let tx = conn.transaction()?;
-        let mut applied = 0usize;
 
         for row in &changes.tasks {
-            if should_apply_remote(&tx, "tasks", &row.id, "created_at", row.compare_time())? {
+            let existing = load_sync_task_by_id(&tx, &row.id)?;
+            let should = should_apply_remote(
+                existing.as_ref(),
+                row,
+                SyncTaskRow::compare_time,
+                same_task_row,
+            );
+            if should {
                 upsert_sync_task(&tx, row)?;
-                applied += 1;
+                applied.tasks += 1;
             }
         }
         for row in &changes.recurring_tasks {
-            if should_apply_remote(
-                &tx,
-                "recurring_tasks",
-                &row.id,
-                "created_at",
-                row.compare_time(),
-            )? {
+            let existing = load_sync_recurring_by_id(&tx, &row.id)?;
+            let should = should_apply_remote(
+                existing.as_ref(),
+                row,
+                SyncRecurringTaskRow::compare_time,
+                |a, b| a == b,
+            );
+            if should {
                 upsert_sync_recurring(&tx, row)?;
-                applied += 1;
+                applied.recurring_tasks += 1;
             }
         }
         for row in &changes.reminder_records {
-            if should_apply_remote(
-                &tx,
-                "reminder_records",
-                &row.id,
-                "trigger_time",
-                row.compare_time(),
-            )? {
+            let existing = load_sync_record_by_id(&tx, &row.id)?;
+            let should = should_apply_remote(
+                existing.as_ref(),
+                row,
+                SyncReminderRecordRow::compare_time,
+                |a, b| a == b,
+            );
+            if should {
                 upsert_sync_record(&tx, row)?;
-                applied += 1;
+                applied.reminder_records += 1;
             }
         }
 
@@ -232,30 +271,50 @@ impl DbManager {
     }
 }
 
-fn should_apply_remote(
-    conn: &Connection,
-    table: &str,
-    id: &str,
-    fallback_col: &str,
-    incoming_time: Option<NaiveDateTime>,
-) -> Result<bool, AppError> {
-    let existing: Option<(Option<String>, Option<String>, Option<String>)> = conn
-        .query_row(
-            &format!(
-                "SELECT updated_at, deleted_at, {} FROM {} WHERE id = ?",
-                fallback_col, table
-            ),
-            [id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-        )
-        .optional()?;
-    let Some((updated, deleted, fallback)) = existing else {
-        return Ok(true);
+/// 远端行是否需要写入：本地没有、远端较新，或时间戳相同但内容不同（以远端权威版本为准）。
+fn should_apply_remote<T>(
+    existing: Option<&T>,
+    incoming: &T,
+    compare_time: impl Fn(&T) -> Option<NaiveDateTime>,
+    same_content: impl Fn(&T, &T) -> bool,
+) -> bool {
+    let Some(existing) = existing else {
+        return true;
     };
-    let existing_time =
-        effective_compare_time(updated.as_deref(), deleted.as_deref(), fallback.as_deref());
-    // 远端较新或时间戳相等时采用远端权威版本。
-    Ok(is_incoming_newer(existing_time, incoming_time) || existing_time == incoming_time)
+    let existing_time = compare_time(existing);
+    let incoming_time = compare_time(incoming);
+    if is_incoming_newer(existing_time, incoming_time) {
+        return true;
+    }
+    existing_time == incoming_time && !same_content(existing, incoming)
+}
+
+fn close_enough(a: f64, b: f64) -> bool {
+    (a - b).abs() <= FLOAT_TOLERANCE
+}
+
+/// 待办同步行的内容等价比较：浮点列按容差比较，其余列要求完全一致。
+fn same_task_row(existing: &SyncTaskRow, incoming: &SyncTaskRow) -> bool {
+    let sort_order_same = match (existing.sort_order, incoming.sort_order) {
+        (Some(a), Some(b)) => close_enough(a, b),
+        (None, None) => true,
+        _ => false,
+    };
+    if !(sort_order_same
+        && close_enough(existing.sticky_pos_x, incoming.sticky_pos_x)
+        && close_enough(existing.sticky_pos_y, incoming.sticky_pos_y)
+        && close_enough(existing.sticky_width, incoming.sticky_width)
+        && close_enough(existing.sticky_height, incoming.sticky_height))
+    {
+        return false;
+    }
+    let mut normalized = incoming.clone();
+    normalized.sort_order = existing.sort_order;
+    normalized.sticky_pos_x = existing.sticky_pos_x;
+    normalized.sticky_pos_y = existing.sticky_pos_y;
+    normalized.sticky_width = existing.sticky_width;
+    normalized.sticky_height = existing.sticky_height;
+    *existing == normalized
 }
 
 const SELECT_SYNC_TASK_SQL: &str =
@@ -527,4 +586,85 @@ fn upsert_sync_record(conn: &Connection, row: &SyncReminderRecordRow) -> Result<
         ],
     )?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_db() -> (DbManager, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("taskreminder-echo-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = DbManager::new(dir.join("taskreminder.db")).unwrap();
+        db.switch_to_account("user-1").unwrap();
+        (db, dir)
+    }
+
+    fn pending_rows(db: &DbManager) -> SyncChangeSet {
+        db.load_sync_rows_for_keys(&db.list_pending_mutations().unwrap())
+            .unwrap()
+    }
+
+    #[test]
+    fn identical_echo_rows_are_not_counted_as_changes() {
+        let (db, dir) = temp_db();
+        let task = db.create_task("echo", None).unwrap();
+        db.create_reminder_record(&task.id, "echo", ReminderKind::Task)
+            .unwrap();
+        db.create_task("another", None).unwrap();
+        let echo = pending_rows(&db);
+        assert!(echo.total_rows() >= 3);
+
+        assert_eq!(db.apply_remote_changes(&echo).unwrap().total(), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn float_round_trip_noise_is_still_an_echo() {
+        let (db, dir) = temp_db();
+        db.create_task("float", None).unwrap();
+        let mut echo = pending_rows(&db);
+        echo.tasks[0].sticky_pos_x += 1e-9;
+        assert!(db.apply_remote_changes(&echo).unwrap().is_empty());
+
+        echo.tasks[0].sticky_pos_x += 1.0;
+        assert_eq!(db.apply_remote_changes(&echo).unwrap().tasks, 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn same_timestamp_with_different_content_takes_the_remote_row() {
+        let (db, dir) = temp_db();
+        let record = db
+            .create_reminder_record("task-1", "desc", ReminderKind::Task)
+            .unwrap();
+        let mut remote = pending_rows(&db);
+        remote.reminder_records[0].action = ReminderAction::Dismissed;
+
+        let applied = db.apply_remote_changes(&remote).unwrap();
+        assert_eq!(
+            applied,
+            AppliedChanges {
+                reminder_records: 1,
+                ..AppliedChanges::default()
+            }
+        );
+        let stored = db.get_reminder_record(&record.id).unwrap().unwrap();
+        assert_eq!(stored.action, ReminderAction::Dismissed);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn older_rows_are_ignored_and_new_rows_are_inserted() {
+        let (db, dir) = temp_db();
+        db.create_task("current", None).unwrap();
+        let mut remote = pending_rows(&db);
+        remote.tasks[0].description = "stale".to_string();
+        remote.tasks[0].updated_at = Some("2000-01-01T00:00:00".to_string());
+        assert!(db.apply_remote_changes(&remote).unwrap().is_empty());
+
+        remote.tasks[0].id = "brand-new".to_string();
+        assert_eq!(db.apply_remote_changes(&remote).unwrap().tasks, 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

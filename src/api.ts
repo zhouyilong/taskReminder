@@ -30,7 +30,14 @@ import type {
   UpdaterSnapshot,
   AdminReleaseSummary,
   PickedReleaseFile,
-  ReleaseUpload
+  ReleaseUpload,
+  ChatContact,
+  ChatConversation,
+  ChatConversationDetail,
+  ChatMessage,
+  ChatMessagePage,
+  ChatPreferences,
+  ChatReadState
 } from "./types";
 
 export const api = {
@@ -451,5 +458,69 @@ export const api = {
   },
   async adminDeleteUser(userId: string): Promise<void> {
     return invoke("admin_delete_user", { userId });
+  },
+  // ---------- 在线聊天（仅云端登录态） ----------
+  async chatCheckAvailability(): Promise<boolean> {
+    return invoke("chat_check_availability");
+  },
+  async chatListContacts(): Promise<ChatContact[]> {
+    return invoke("chat_list_contacts");
+  },
+  async chatListConversations(): Promise<ChatConversation[]> {
+    return invoke("chat_list_conversations");
+  },
+  async chatGetConversation(conversationId: string): Promise<ChatConversationDetail> {
+    return invoke("chat_get_conversation", { conversationId });
+  },
+  async chatOpenDirect(peerUserId: string): Promise<ChatConversation> {
+    return invoke("chat_open_direct", { payload: { peerUserId } });
+  },
+  async chatCreateGroup(name: string, memberIds: string[]): Promise<ChatConversation> {
+    return invoke("chat_create_group", { payload: { name, memberIds } });
+  },
+  async chatUpdateConversation(
+    conversationId: string,
+    payload: { name?: string; muted?: boolean }
+  ): Promise<ChatConversation> {
+    return invoke("chat_update_conversation", { conversationId, payload });
+  },
+  async chatAddMembers(conversationId: string, userIds: string[]): Promise<ChatConversationDetail> {
+    return invoke("chat_add_members", { conversationId, payload: { userIds } });
+  },
+  async chatRemoveMember(conversationId: string, userId: string): Promise<void> {
+    return invoke("chat_remove_member", { conversationId, userId });
+  },
+  async chatDissolveGroup(conversationId: string): Promise<void> {
+    return invoke("chat_dissolve_group", { conversationId });
+  },
+  async chatListMessages(
+    conversationId: string,
+    cursor: { beforeId?: number; afterId?: number; limit?: number } = {}
+  ): Promise<ChatMessagePage> {
+    return invoke("chat_list_messages", { conversationId, ...cursor });
+  },
+  async chatSendMessage(
+    conversationId: string,
+    payload: { content: string; replyToId?: number | null; clientMsgId: string }
+  ): Promise<ChatMessage> {
+    return invoke("chat_send_message", { conversationId, payload });
+  },
+  async chatRecallMessage(conversationId: string, messageId: number): Promise<ChatMessage> {
+    return invoke("chat_recall_message", { conversationId, messageId });
+  },
+  async chatMarkRead(conversationId: string, lastReadMsgId: number): Promise<ChatReadState> {
+    return invoke("chat_mark_read", { conversationId, payload: { lastReadMsgId } });
+  },
+  async chatGetPreferences(): Promise<ChatPreferences> {
+    return invoke("chat_get_preferences");
+  },
+  async chatSetPreferences(preferences: ChatPreferences): Promise<void> {
+    return invoke("chat_set_preferences", { preferences });
+  },
+  async chatSetActiveConversation(conversationId: string | null): Promise<void> {
+    return invoke("chat_set_active_conversation", { conversationId });
+  },
+  async chatOpenLink(url: string): Promise<void> {
+    return invoke("chat_open_link", { url });
   }
 };

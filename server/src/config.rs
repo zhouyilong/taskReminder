@@ -10,6 +10,7 @@ const MIB: usize = 1024 * 1024;
 const UPLOAD_FORM_OVERHEAD: usize = 128 * 1024;
 pub const DEFAULT_BUSINESS_TIMEZONE: Tz = chrono_tz::Asia::Shanghai;
 pub const DEFAULT_AUDIT_RETENTION_DAYS: i64 = 180;
+pub const DEFAULT_CHAT_RATE_LIMIT_PER_10S: usize = 20;
 
 fn env_bool(name: &str, default: bool) -> Result<bool, String> {
     match env::var(name) {
@@ -43,6 +44,12 @@ pub struct ServerConfig {
     pub audit_retention_days: i64,
     /// 是否信任 `X-Forwarded-For` 获取来源 IP（`TRUST_PROXY_HEADERS`，反向代理部署时开启）。
     pub trust_proxy_headers: bool,
+    /// 在线聊天总开关（`CHAT_ENABLED`，默认开启）。
+    pub chat_enabled: bool,
+    /// 聊天消息保留天数（`CHAT_RETENTION_DAYS`，默认 0 即永久保留）。
+    pub chat_retention_days: i64,
+    /// 单个账号每 10 秒最多发送的消息条数（`CHAT_RATE_LIMIT_PER_10S`，默认 20）。
+    pub chat_rate_limit_per_10s: usize,
 }
 
 impl ServerConfig {
@@ -102,6 +109,17 @@ impl ServerConfig {
             .unwrap_or(DEFAULT_AUDIT_RETENTION_DAYS)
             .clamp(1, 3650);
         let trust_proxy_headers = env_bool("TRUST_PROXY_HEADERS", false)?;
+        let chat_enabled = env_bool("CHAT_ENABLED", true)?;
+        let chat_retention_days = env::var("CHAT_RETENTION_DAYS")
+            .ok()
+            .and_then(|v| v.trim().parse::<i64>().ok())
+            .unwrap_or(0)
+            .clamp(0, 3650);
+        let chat_rate_limit_per_10s = env::var("CHAT_RATE_LIMIT_PER_10S")
+            .ok()
+            .and_then(|v| v.trim().parse::<usize>().ok())
+            .unwrap_or(DEFAULT_CHAT_RATE_LIMIT_PER_10S)
+            .clamp(1, 1000);
 
         Ok(Self {
             server_addr,
@@ -118,6 +136,9 @@ impl ServerConfig {
             business_timezone,
             audit_retention_days,
             trust_proxy_headers,
+            chat_enabled,
+            chat_retention_days,
+            chat_rate_limit_per_10s,
         })
     }
 

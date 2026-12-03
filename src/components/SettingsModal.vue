@@ -274,12 +274,8 @@
         <select class="select" v-model="settingsDraft.attentionEffect" aria-label="全屏提醒效果">
           <option v-for="item in ATTENTION_EFFECT_OPTIONS" :key="item.value" :value="item.value">{{ item.label }}</option>
         </select>
-        <label title="闪烁结束后保留边缘的柔光（横幅收起），处理完提醒才消失">
-          <input
-            type="checkbox"
-            v-model="settingsDraft.attentionUntilHandled"
-            :disabled="settingsDraft.attentionEffect === 'off'"
-          />
+        <label title="提醒弹窗（及全屏边缘柔光）持续停留，直到处理完提醒才消失">
+          <input type="checkbox" v-model="settingsDraft.attentionUntilHandled" />
           持续到处理
         </label>
         <button

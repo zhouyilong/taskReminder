@@ -52,6 +52,17 @@ impl NotificationQueue {
         removed
     }
 
+    /// 按条件保留仍需处理的提醒（顺序不变）。有条目被移除时返回剩余队列，否则返回 `None`。
+    pub fn retain_pending(
+        &self,
+        mut is_pending: impl FnMut(&NotificationPayload) -> bool,
+    ) -> Option<Vec<NotificationPayload>> {
+        let mut items = self.lock();
+        let before = items.len();
+        items.retain(|item| is_pending(item));
+        (items.len() != before).then(|| items.clone())
+    }
+
     /// 清空队列，返回被清空的条目。
     pub fn drain(&self) -> Vec<NotificationPayload> {
         std::mem::take(&mut *self.lock())
@@ -107,6 +118,19 @@ mod tests {
         assert_eq!(remaining.len(), 1);
         assert_eq!(remaining[0].record_id, "r2");
         assert!(queue.remove_record("missing").len() == 1);
+    }
+
+    #[test]
+    fn retain_pending_reports_only_real_changes() {
+        let queue = NotificationQueue::new();
+        queue.push(payload("r1", "a"));
+        queue.push(payload("r2", "b"));
+        assert!(queue.retain_pending(|_| true).is_none());
+        let remaining = queue.retain_pending(|item| item.record_id != "r1").unwrap();
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].record_id, "r2");
+        assert!(queue.retain_pending(|_| false).unwrap().is_empty());
+        assert!(queue.retain_pending(|_| false).is_none());
     }
 
     #[test]

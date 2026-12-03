@@ -13,26 +13,27 @@
   - 快速添加：`quick-add.html` → `src/quickAdd.ts` → `src/QuickAddApp.vue`（标签 `quick-add`，由全局快捷键或托盘打开）。
   - 待办清单便签：`sticky-todo-list.html` → `src/stickyTodoList.ts` → `src/StickyTodoListApp.vue`（单例窗口 `sticky-todo-list`，列出未完成待办，双击打开对应便签）。
 - **`src/views/`**（Tab 定义在 `src/navigation.ts`，上次页签存 `localStorage.activeTab`）：
-  - `TodayView`（今天时间线）、`CalendarView`（月/周视图，支持拖动改期）、`TasksView`（搜索、标签/项目/优先级筛选与排序）、`CompletedView`、`RecurringView`、`StickiesView`（便签管理）、`RecordsView`、`StatsView`（统计）、`TrashView`（回收站）。
+  - `TodayView`（今天时间线）、`CalendarView`（月/周视图，支持拖动改期）、`TasksView`（搜索、标签/项目/优先级筛选与排序）、`CompletedView`、`RecurringView`、`StickiesView`（便签管理）、`RecordsView`、`StatsView`（统计）、`TrashView`（回收站）、`ChatView`（在线聊天，仅云端模式显示入口）。
 - **`src/composables/`**（模块级单例状态）：
-  - `useAppData`（核心列表、`refreshAll`、`dataVersion`）、`useCloud`（本地/云端运行模式、登录态、同步状态与模式切换流程）、`useSettings`（本机设置草稿与弹窗开关）、`useUpdater`（应用更新状态）、`useUiPrefs`（主题、缩放、透明度、侧边栏）、`useDialogs`（编辑/详情/确认弹窗）、`useItemActions`、`useSmartAdd`（自然语言新建）、`useContextMenu`、`usePagination`、`useNow`、`useSearchPalette`、`useLabelManager`、`useListSelection`（提醒记录与已办多选）。
+  - `useAppData`（核心列表、`refreshAll`、`dataVersion`）、`useCloud`（本地/云端运行模式、登录态、同步状态与模式切换流程）、`useSettings`（本机设置草稿与弹窗开关）、`useUpdater`（应用更新状态）、`useUiPrefs`（主题、缩放、透明度、侧边栏）、`useDialogs`（编辑/详情/确认弹窗）、`useItemActions`、`useSmartAdd`（自然语言新建）、`useContextMenu`、`usePagination`、`useNow`、`useSearchPalette`、`useLabelManager`、`useListSelection`（提醒记录与已办多选）、`useChat`（聊天会话、消息缓存、实时事件与断线补拉）。
 - **`src/components/`**（可复用组件）：
   - 外壳与全局弹窗：`AppTitlebar.vue`、`AppSidebar.vue`、`Modal.vue`、`SharedDialogs.vue`（`TaskEditModal`、`RecurringEditModal`、`RecurringTempModal`、详情、确认框、`ContextMenu`）、`SettingsModal.vue`、`DataModal.vue`、`SearchPalette.vue`（`Ctrl+K`）、`TagProjectManager.vue`。
   - 云端与账号：`CloudAuthOverlay.vue`（云端登录拦截层）、`ModeSwitchModal.vue`（本地/云端切换与合并确认）、`AccountProfileModal.vue`（昵称与改密）、`AdminUsersModal.vue`（管理员账号管理）。
+  - 聊天（v3.1.1）：`ChatThread.vue`、`ChatMessageContent.vue`、`ChatContactPicker.vue`、`ChatCreateGroupModal.vue`、`ChatGroupModal.vue`；样式在 `src/chat.css`（由 `App.vue` 引入）。
   - 业务控件：`MarkdownNoteEditor.vue`（Milkdown Crepe，`card`/`ghost` 两种样式，200ms 防抖，提交前必须先调 `flush()`；`focus()` 将光标移至末尾）、`RecurringFields.vue`、`RecurringEndFields.vue`、`WeekdayPicker.vue`、`TaskBadges.vue`、`TagInput.vue`、`PriorityPicker.vue`、`SmartParseHint.vue`、`ChecklistProgress.vue`、`TaskBatchBar.vue`、`ListBatchBar.vue`、`Pagination.vue`、`StatsBarChart.vue`。
 - **工具与纯函数模块**（含同名 `*.spec.ts` 单测）：
   - 接口与类型：`src/api.ts`（全部 Tauri `invoke` 封装）、`src/types.ts`。
-  - 业务纯函数：`timeline.ts`、`calendar.ts`、`tasks.ts`、`stickies.ts`、`stats.ts`、`recurring.ts`、`nlp.ts`、`search.ts`（多词为“且”，`#标签` / `@项目` 前缀匹配）、`due.ts`、`reorder.ts`、`selection.ts`、`records.ts`、`retention.ts`、`todoSticky.ts`、`pagination.ts`、`attentionEffect.ts`、`cloudMode.ts`、`syncStatus.ts`、`quietHours.ts`、`keyboard.ts`、`modalStack.ts`、`notificationSound.ts`。
+  - 业务纯函数：`timeline.ts`、`calendar.ts`、`tasks.ts`、`stickies.ts`、`stats.ts`、`recurring.ts`、`nlp.ts`、`search.ts`（多词为“且”，`#标签` / `@项目` 前缀匹配）、`due.ts`、`reorder.ts`、`selection.ts`、`records.ts`、`retention.ts`、`todoSticky.ts`、`pagination.ts`、`attentionEffect.ts`、`cloudMode.ts`、`syncStatus.ts`、`quietHours.ts`、`keyboard.ts`、`modalStack.ts`、`notificationSound.ts`、`chat.ts`。
   - 编辑器与基础工具：`markdown.ts`、`markdownBaseline.ts`、`noteTextColor.ts`（便签文字颜色）、`stickyStrikeThrough.ts`（删除线移底）、`clipboard.ts`、`format.ts`、`weekdays.ts`、`shortcut.ts`、`safeStorage.ts`、`startupError.ts`、`update.ts`。
   - `src/styles.css`：全部窗口共用的全局样式表与主题设计令牌；组件私有样式写在 `.vue` 内。
 
 ### 2. 共享核心与云端服务（Rust Workspace：`Cargo.toml`）
-- **`crates/core/`**（`task_reminder_core`）：客户端与服务端共享的模型（`models.rs`）、强类型枚举（`kinds.rs`）、LWW 冲突裁决（`lww.rs`）、REST/同步/更新包协议 DTO（`protocol.rs`）、后台权限点与角色规则（`permissions.rs`）、Web 后台 DTO（`console.rs`）与 SemVer 比较（`version.rs`）。
+- **`crates/core/`**（`task_reminder_core`）：客户端与服务端共享的模型（`models.rs`）、强类型枚举（`kinds.rs`）、LWW 冲突裁决（`lww.rs`）、REST/同步/更新包协议 DTO（`protocol.rs`）、后台权限点与角色规则（`permissions.rs`）、Web 后台 DTO（`console.rs`）、聊天协议与校验（`chat.rs`）与 SemVer 比较（`version.rs`）。
 - **`server/`**（`task_reminder_server`）：Axum + Tokio + SQLx (MySQL 8.0) 单体云端服务。
-  - `src/main.rs`（`serve` 与 `admin` CLI 应急子命令）、`src/config.rs`（环境变量配置）、`src/bootstrap.rs`（启动自动迁移与初始管理员创建）、`src/auth.rs`（Argon2id、JWT、Refresh Token、按权限点鉴权的 `AuthUser`、发布令牌 `ReleaseAdmin`、来源信息 `ClientMeta`）、`src/audit.rs`（审计日志写入、查看合并与保留期清理）、`src/limiter.rs`（登录失败限流）、`src/events.rs`（进程内 SSE 广播中心）、`src/routes/`（`system`、`auth`、`sync`、`admin`（账号）、`roles`、`sessions`、`console`（概览与审计查询）、`data`（业务数据维护）、`updates` 与 `updates/upload.rs`）。
+  - `src/main.rs`（`serve` 与 `admin` CLI 应急子命令）、`src/config.rs`（环境变量配置）、`src/bootstrap.rs`（启动自动迁移与初始管理员创建）、`src/auth.rs`（Argon2id、JWT、Refresh Token、按权限点鉴权的 `AuthUser`、发布令牌 `ReleaseAdmin`、来源信息 `ClientMeta`）、`src/audit.rs`（审计日志写入、查看合并与保留期清理）、`src/limiter.rs`（登录失败限流）、`src/events.rs`（进程内 SSE 广播中心，兼在线状态判定）、`src/routes/`（`system`、`auth`、`sync`、`admin`（账号）、`roles`、`sessions`、`console`（概览与审计查询）、`data`（业务数据维护）、`chat/`（在线聊天）、`updates` 与 `updates/upload.rs`）。
   - `server/migrations/`：MySQL 迁移脚本（由 `sqlx::migrate!` 在服务启动时自动执行）。
   - `server/Dockerfile`：多阶段构建（`rust:1-bookworm` → `debian:bookworm-slim`），以非 root 用户 `appuser` 运行，内置 `/var/lib/task-reminder/updates` 持久化目录。
-  - `server/tests/`：MySQL 集成测试（涵盖认证、账号管理、同步合并与更新包托管）。
+  - `server/tests/`：MySQL 集成测试（涵盖认证、账号管理、同步合并、更新包托管与在线聊天）。
 - **`deploy/`**：生产编排模板（`docker-compose.yml`、`.env.example`、`my.cnf`）。
 
 ### 2.1 云端 Web 管理后台（`admin-web/`，v3.1.0）
@@ -43,12 +44,12 @@
 - 构建时 `VITE_API_BASE_URL` 指定接口前缀（默认 `/api/v1`，由 Nginx 反向代理）；后台登录的设备 ID 以 `web-console-` 开头（服务端据此审计后台登录）。
 
 ### 3. 桌面端后端（`src-tauri/`）
-- **入口与命令**：`main.rs`（插件、命令注册、启动初始化）、`state.rs`、`errors.rs`、`models.rs`（复导出 `task_reminder_core` 模型并补充本机 `AppSettings`）、`kinds.rs`、`commands/`（按业务拆分为 `tasks`、`recurring`、`notification`、`trash`、`settings`、`sticky`、`system`、`data`、`cloud`，公共 `ApiResult` 在 `commands/mod.rs`）。
+- **入口与命令**：`main.rs`（插件、命令注册、启动初始化）、`state.rs`、`errors.rs`、`models.rs`（复导出 `task_reminder_core` 模型并补充本机 `AppSettings`）、`kinds.rs`、`commands/`（按业务拆分为 `tasks`、`recurring`、`notification`、`trash`、`settings`、`sticky`、`system`、`data`、`cloud`、`chat`，公共 `ApiResult` 在 `commands/mod.rs`）。
 - **数据库与本地合并**：
   - `db/`：`mod.rs`（双库句柄管理：本机设置固定在主库 `taskreminder.db`，业务库按模式切换至 `taskreminder.db` 或 `accounts/<user_id>.db`）、`tasks`、`recurring`、`records`、`sticky`、`settings`、`tombstones`、`import`、`labels`、`cloud_sync`、`migrations`、`tests`。
   - `src-tauri/migrations/`：SQLite 迁移脚本；新增后必须在 `db/migrations.rs` 的 `migration_scripts()` 中登记，新增同步列还须同步登记到 `sync_schema.rs` 的 `SYNC_TABLES`（单测会校验一致）。
   - `sync/`（`mod.rs`、`merge.rs`、`tests.rs`）：SQLite 行级 LWW 合并（供本地备份恢复与模式切换合并复用）；`sync_schema.rs` 定义同步表与列的前向兼容规则。
-- **云端同步引擎**：`cloud/mod.rs`（登录/续期、写穿防抖 Push、游标 Pull、SSE 实时通知、双模式切换合并、管理员账号接口）；`http.rs`（统一的 `reqwest` + `rustls/ring` 客户端构造器）；`secrets.rs`（系统凭据库，存放云端 Refresh Token）。
+- **云端同步引擎**：`cloud/mod.rs`（登录/续期、写穿防抖 Push、游标 Pull、SSE 实时通知、双模式切换合并、管理员账号接口）；`cloud/chat.rs`（聊天 REST 代理、`event: chat` 分发与新消息提醒）；`cloud/sse.rs`（事件流增量解析）；`http.rs`（统一的 `reqwest` + `rustls/ring` 客户端构造器）；`secrets.rs`（系统凭据库，存放云端 Refresh Token）。
 - **提醒、窗口与系统能力**：
   - `scheduler.rs`、`notification_queue.rs`、`attention.rs`、`recurrence.rs`、`quiet_hours.rs`、`time.rs`。
   - `windows/`（`mod.rs`、`sticky.rs`、`placement.rs`、`todo_sticky.rs`）、`quick_add.rs`、`tray.rs`、`shortcuts.rs`、`autostart.rs`、`single_instance.rs`、`paths.rs`、`backup.rs`、`maintenance.rs`。
@@ -225,6 +226,7 @@
 - **凭据存放（`secrets.rs`）**：云端 Refresh Token 在 Windows 上存系统凭据管理器（服务名 `TaskReminderApp`，开发构建 `TaskReminderApp-dev`，条目名 `{设备 ID}:cloud_refresh_token`），`settings.secret_storage` 记为 `keyring`；其他平台或写入失败时回退至本地数据库（`db`）。测试中的 `DbManager::new` 不访问系统凭据库，需要时用 `DbManager::with_secret_store` 注入 `secrets::MemoryStore`。
 
 ### 2. 提醒调度、循环规则与节假日
+- **同步不清队列**（v3.1.1）：只有活动库真正切换时才清空提醒队列（`reset_and_reschedule`）；同账号增量同步用 `reschedule_after_sync`（重排计时器并对账队列，只撤下已处理或删除的项）。`apply_remote_changes` 只写入并统计确实有变化的行，避免推送回声触发刷新。
 - **提醒队列与防重**：所有触发提醒的路径一律经 `ReminderScheduler::handle_task` / `handle_recurring`（持有 `fire_lock` 并按提醒记录判重），禁止绕过直接写记录或弹窗；一次性提醒只补发 7 天内错过的（`MISSED_REMINDER_LOOKBACK_DAYS`）。
 - **勿扰与原生通知**：提醒入队后经 `ReminderScheduler::present` 处理——勿扰时段内只更新已有弹窗、不主动弹出、不播全屏效果、不发系统通知，并记 `quiet_held` 待结束时统一弹出。
 - **全屏提醒效果与多屏定位**：仅 Windows 启用（`attention::supported`）；创建效果窗口与托盘“查看待处理提醒”均须在后台线程执行，避免 Windows 主线程死锁。弹窗与效果定位使用物理像素（`attention::popup_position`）。
@@ -254,7 +256,15 @@
 - **批量选择与清理**：提醒记录与已办事项多选经 `useListSelection`（已办批量删除复用 `batch_update_tasks`）；一键清理提醒记录由前端 `monthsAgoCutoff` 算好截止时间传给 `delete_reminder_records_before`（写墓碑）。
 - **导入导出与自动备份**：文件对话框在后端 async 命令中经 `tauri-plugin-dialog` 弹出，不接受前端路径；备份文件名固定 `taskreminder-YYYYMMDD-HHMMSS.db`（`backup::resolve_backup` 防路径穿越），保留份数按本机 `auto_backup_keep`（7/14/30）。
 
-### 5. 前端、托盘、快捷键与打包陷阱
+### 5. 在线聊天（v3.1.1）
+- **只存云端**：聊天数据在 MySQL（`chat_conversations` / `chat_members` / `chat_messages`），不进入 SQLite 业务库、同步表、备份与导出，也与 `SCHEMA_VERSION` 无关。本机仅有提醒开关（`settings.chat_notification_enabled` / `chat_sound_enabled`），单独读写，不放进 `AppSettings`。
+- **服务端**：每个会话接口都经 `routes/chat` 的成员校验；写消息前用 `lock_conversation` 锁会话行，保证自增 ID 按提交顺序可见（客户端依赖 `afterId` 补拉不漏）。聊天时间一律 UTC。公共大厅固定 ID `public-lobby`，由启动初始化创建。账号禁用或会话下线后，SSE 连接在 15 秒内关闭。
+- **环境变量**：`CHAT_ENABLED`（默认 `true`）、`CHAT_RETENTION_DAYS`（默认 0）、`CHAT_RATE_LIMIT_PER_10S`（默认 20）；开关状态经健康接口 `chatEnabled` 返回，旧服务端缺省视为关闭。
+- **事件流**：`/api/v1/sync/events` 上聊天用独立事件名 `chat`，旧客户端自动忽略；客户端按字节缓冲、整行解码（中文可能跨网络分块）。
+- **客户端提醒**：是否发系统通知与提示音由后端 `alert_for` 判定（本人与系统消息、免打扰、勿扰时段、正在查看、3 秒节流），聊天不得触发提醒弹窗或全屏效果。
+- **渲染安全**：消息正文只经 `parseMessageSegments` 分段后用文本节点渲染，禁止 `v-html`；链接经 `chat_open_link`（仅 `http(s)`）交给系统浏览器，不要用会让应用窗口跳转的链接。
+
+### 6. 前端、托盘、快捷键与打包陷阱
 - **Vue Proxy 与 Tauri 插件实例**：凡是 Tauri 插件返回、带 JS 私有字段（`#field`）的类实例（如 `Channel`、`Update`），一律使用 `shallowRef` 而非 `ref` 存储。
 - **`onMounted` 异常隔离**：多个相互独立的异步初始化操作必须分别用独立的 `try/catch` 包裹，避免单点失败阻断后续初始化。
 - **托盘与全局快捷键**：托盘刷新走 `tray::request_refresh`（后台线程，勿在持锁或主线程同步调菜单 API）；所有全局快捷键集中在 `shortcuts::apply_shortcuts` 统一注销后注册。

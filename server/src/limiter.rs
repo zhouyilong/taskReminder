@@ -1,6 +1,6 @@
 //! 登录失败限流（进程内内存实现）：同一用户名 + 来源 IP 在窗口期内失败过多次后临时锁定。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -77,6 +77,44 @@ impl LoginLimiter {
     }
 }
 
+/// 发消息限流的滑动窗口长度。
+pub const SEND_WINDOW: Duration = Duration::from_secs(10);
+
+/// 按账号限制窗口期内的发消息条数（进程内内存实现）。
+#[derive(Clone, Default)]
+pub struct SendLimiter {
+    inner: Arc<Mutex<HashMap<String, VecDeque<Instant>>>>,
+}
+
+impl SendLimiter {
+    /// 窗口内未达上限时记一次并放行。
+    pub fn try_acquire(&self, key: &str, limit: usize) -> bool {
+        self.try_acquire_at(key, limit, Instant::now())
+    }
+
+    fn try_acquire_at(&self, key: &str, limit: usize, now: Instant) -> bool {
+        let mut map = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if map.len() > PRUNE_THRESHOLD {
+            map.retain(|_, sent| {
+                sent.back()
+                    .is_some_and(|last| now.duration_since(*last) < SEND_WINDOW)
+            });
+        }
+        let sent = map.entry(key.to_string()).or_default();
+        while sent
+            .front()
+            .is_some_and(|first| now.duration_since(*first) >= SEND_WINDOW)
+        {
+            sent.pop_front();
+        }
+        if sent.len() >= limit {
+            return false;
+        }
+        sent.push_back(now);
+        true
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -96,6 +134,18 @@ mod tests {
             .is_some());
         let after = start + Duration::from_secs(11) + LOCK_DURATION;
         assert!(limiter.locked_for_at(&key, after).is_none());
+    }
+
+    #[test]
+    fn send_limiter_uses_a_sliding_window() {
+        let limiter = SendLimiter::default();
+        let start = Instant::now();
+        assert!(limiter.try_acquire_at("u", 2, start));
+        assert!(limiter.try_acquire_at("u", 2, start + Duration::from_secs(4)));
+        assert!(!limiter.try_acquire_at("u", 2, start + Duration::from_secs(5)));
+        assert!(limiter.try_acquire_at("other", 2, start + Duration::from_secs(5)));
+        assert!(limiter.try_acquire_at("u", 2, start + SEND_WINDOW));
+        assert!(!limiter.try_acquire_at("u", 2, start + SEND_WINDOW));
     }
 
     #[test]

@@ -121,12 +121,13 @@
   const seed = window.__TAURI_MOCK_SEED__ ?? defaultSeed();
   const state = {
     updater: {
-      revision: 0, phase: "idle", release: null, currentVersion: "3.1.0",
+      revision: 0, phase: "idle", release: null, currentVersion: "3.1.1",
       serverUrl: "https://updates.example.test", secureTransport: true, platformSupported: true,
       lastCheckAt: null, downloadedBytes: 0, error: null, ...(seed.updater ?? {})
     },
     latestRelease: seed.latestRelease ?? null,
     releases: seed.releases ?? [],
+    notificationQueue: seed.notificationQueue ?? [],
     tasks: seed.tasks ?? [],
     recurringTasks: seed.recurringTasks ?? [],
     reminderRecords: seed.reminderRecords ?? [],
@@ -224,6 +225,69 @@
       ],
       ...(seed.cloud ?? {})
     }
+  };
+
+  // 在线聊天（v3.1.1）：会话与消息保存在内存里，时间为服务端的 UTC 格式。
+  const minutesAgo = minutes => new Date(Date.now() - minutes * 60_000).toISOString();
+  const contact = (id, username, nickname, online) => ({ id, username, nickname, online, lastActiveAt: null });
+  const chatMessage = (id, conversationId, senderId, senderName, content, extra = {}) => ({
+    id, conversationId, senderId, senderName, content, msgType: "text", replyToId: null, replyTo: null,
+    clientMsgId: null, createdAt: minutesAgo(30 - Math.min(id, 29)), recalledAt: null, recalledBy: null, ...extra
+  });
+  const defaultChat = () => {
+    const contacts = [contact("u-alice", "alice", "爱丽丝", true), contact("u-bob", "bob", "小波", false)];
+    const conversation = (id, kind, name, extra = {}) => ({
+      id, kind, name, ownerId: null, peer: null, memberCount: 3, lastMessage: null, lastMessageAt: null,
+      unreadCount: 0, lastReadMsgId: 0, muted: false, myRole: "member", createdAt: minutesAgo(600), ...extra
+    });
+    return {
+      enabled: true,
+      preferences: { notificationEnabled: true, soundEnabled: true },
+      contacts,
+      conversations: [
+        conversation("public-lobby", "channel", "公共大厅"),
+        conversation("c-alice", "direct", "爱丽丝", { peer: contacts[0], memberCount: 2, unreadCount: 2, lastReadMsgId: 1 })
+      ],
+      members: {},
+      messages: [
+        chatMessage(1, "c-alice", "u-admin", "管理员", "早上好"),
+        chatMessage(2, "c-alice", "u-alice", "爱丽丝", "周五前把发布清单发我"),
+        chatMessage(3, "c-alice", "u-alice", "爱丽丝", "参考 https://example.com/guide 和 `pnpm build`\n<img src=x onerror=alert(1)>")
+      ]
+    };
+  };
+  const chat = { ...defaultChat(), ...(seed.chat ?? {}) };
+  let nextMessageId = 100;
+  const myChatName = () => state.cloud.nickname || state.cloud.username;
+  const findChat = id => {
+    const found = chat.conversations.find(item => item.id === id);
+    if (!found) throw "会话不存在";
+    return found;
+  };
+  const chatMessagesOf = id => chat.messages.filter(item => item.conversationId === id).sort((a, b) => a.id - b.id);
+  const chatSummary = item => {
+    const messages = chatMessagesOf(item.id);
+    const last = messages[messages.length - 1] ?? null;
+    return { ...item, lastMessage: last, lastMessageAt: last?.createdAt ?? null };
+  };
+  const chatDetail = id => ({ conversation: chatSummary(findChat(id)), members: chat.members[id] ?? [] });
+  const chatMember = (userId, role) => {
+    const known = chat.contacts.find(item => item.id === userId);
+    return {
+      userId, role, enabled: true,
+      username: known?.username ?? state.cloud.username,
+      nickname: known?.nickname ?? myChatName(),
+      online: known?.online ?? true
+    };
+  };
+  const addConversation = (kind, name, extra) => {
+    const created = {
+      id: newId("chat"), kind, name, ownerId: null, peer: null, memberCount: 2, lastMessage: null,
+      lastMessageAt: null, unreadCount: 0, lastReadMsgId: 0, muted: false, myRole: "member",
+      createdAt: minutesAgo(0), ...extra
+    };
+    chat.conversations.push(created);
+    return created;
   };
 
   const callbacks = new Map();
@@ -520,7 +584,7 @@
       error: state.cloud.error,
       merge: state.cloud.merge ?? null
     }),
-    cloud_test_connection: () => ({ status: "ok", version: "3.1.0", schemaVersion: "3.0.0" }),
+    cloud_test_connection: () => ({ status: "ok", version: "3.1.1", schemaVersion: "3.0.0" }),
     cloud_set_server_url: ({ serverUrl }) => {
       state.settings.cloudServerUrl = serverUrl || "";
       state.cloud.serverUrl = (serverUrl || "").trim() || state.cloud.defaultServerUrl;
@@ -702,7 +766,11 @@
     },
     get_holiday_years: () => [2025, 2026],
     check_holiday_updates: () => ({ changed: false, years: [2025, 2026] }),
-    get_notification_queue: () => [],
+    get_notification_queue: () => state.notificationQueue,
+    ack_notification: ({ payload }) => {
+      state.notificationQueue = state.notificationQueue.filter(item => item.recordId !== payload.recordId);
+      return state.notificationQueue;
+    },
     preview_attention: () => null,
     is_dev_mode: () => false,
     get_ui_state: () => null,
@@ -711,7 +779,7 @@
     list_backups: () => ({ backups: [], dir: "" }),
     create_backup_now: () => null,
     open_backup_dir: () => null,
-    "plugin:app|version": () => "3.1.0",
+    "plugin:app|version": () => "3.1.1",
     "plugin:app|name": () => "任务提醒",
     "plugin:event|listen": ({ event, handler }) => {
       const list = listeners.get(event) ?? [];
@@ -738,8 +806,8 @@
     acknowledge_updater_quit: () => null,
     admin_list_releases: () => state.releases,
     admin_pick_release_file: () => ({
-      path: "/mock/任务提醒_3.1.0_x64_zh-CN.msi",
-      fileName: "任务提醒_3.1.0_x64_zh-CN.msi", fileSize: 2048, guessedVersion: "3.1.0"
+      path: "/mock/任务提醒_3.1.1_x64_zh-CN.msi",
+      fileName: "任务提醒_3.1.1_x64_zh-CN.msi", fileSize: 2048, guessedVersion: "3.1.1"
     }),
     admin_upload_release: ({ upload }) => {
       const release = {
@@ -760,6 +828,83 @@
     admin_delete_release: ({ id }) => {
       state.releases = state.releases.filter(entry => entry.id !== id);
     },
+    chat_check_availability: () => chat.enabled,
+    chat_list_contacts: () => chat.contacts,
+    chat_list_conversations: () => chat.conversations.map(chatSummary),
+    chat_get_conversation: ({ conversationId }) => chatDetail(conversationId),
+    chat_open_direct: ({ payload }) => {
+      const peer = chat.contacts.find(item => item.id === payload.peerUserId);
+      const existing = chat.conversations.find(item => item.peer?.id === payload.peerUserId);
+      return chatSummary(existing ?? addConversation("direct", peer.nickname, { peer }));
+    },
+    chat_create_group: ({ payload }) => {
+      const created = addConversation("group", payload.name, {
+        ownerId: state.cloud.userId, myRole: "owner", memberCount: payload.memberIds.length + 1
+      });
+      chat.members[created.id] = [chatMember(state.cloud.userId, "owner"), ...payload.memberIds.map(id => chatMember(id, "member"))];
+      return chatSummary(created);
+    },
+    chat_update_conversation: ({ conversationId, payload }) => {
+      const item = findChat(conversationId);
+      if (payload.name !== undefined) item.name = payload.name;
+      if (payload.muted !== undefined) item.muted = payload.muted;
+      return chatSummary(item);
+    },
+    chat_add_members: ({ conversationId, payload }) => {
+      const members = (chat.members[conversationId] ??= []);
+      members.push(...payload.userIds.map(id => chatMember(id, "member")));
+      findChat(conversationId).memberCount = members.length;
+      return chatDetail(conversationId);
+    },
+    chat_remove_member: ({ conversationId, userId }) => {
+      chat.members[conversationId] = (chat.members[conversationId] ?? []).filter(item => item.userId !== userId);
+      if (userId === state.cloud.userId) chat.conversations = chat.conversations.filter(item => item.id !== conversationId);
+      else findChat(conversationId).memberCount = chat.members[conversationId].length;
+    },
+    chat_dissolve_group: ({ conversationId }) => {
+      chat.conversations = chat.conversations.filter(item => item.id !== conversationId);
+    },
+    chat_list_messages: ({ conversationId, beforeId, afterId, limit = 50 }) => {
+      let messages = chatMessagesOf(conversationId);
+      if (afterId !== undefined) {
+        messages = messages.filter(item => item.id > afterId);
+        return { messages: messages.slice(0, limit), hasMore: messages.length > limit };
+      }
+      if (beforeId !== undefined) messages = messages.filter(item => item.id < beforeId);
+      return { messages: messages.slice(-limit), hasMore: messages.length > limit };
+    },
+    chat_send_message: ({ conversationId, payload }) => {
+      if (chat.failSends > 0) {
+        chat.failSends -= 1;
+        throw "网络请求失败";
+      }
+      const quoted = chat.messages.find(item => item.id === payload.replyToId);
+      const created = chatMessage(nextMessageId++, conversationId, state.cloud.userId, myChatName(), payload.content, {
+        clientMsgId: payload.clientMsgId,
+        replyToId: payload.replyToId ?? null,
+        replyTo: quoted
+          ? { id: quoted.id, senderId: quoted.senderId, senderName: quoted.senderName, content: quoted.content, recalled: false }
+          : null,
+        createdAt: minutesAgo(0)
+      });
+      chat.messages.push(created);
+      return created;
+    },
+    chat_recall_message: ({ conversationId, messageId }) => {
+      const item = chatMessagesOf(conversationId).find(entry => entry.id === messageId);
+      Object.assign(item, { content: "", recalledAt: minutesAgo(0), recalledBy: state.cloud.userId });
+      return item;
+    },
+    chat_mark_read: ({ conversationId, payload }) => {
+      Object.assign(findChat(conversationId), { lastReadMsgId: payload.lastReadMsgId, unreadCount: 0 });
+      return { conversationId, lastReadMsgId: payload.lastReadMsgId, unreadCount: 0 };
+    },
+    chat_get_preferences: () => chat.preferences,
+    chat_set_preferences: ({ preferences }) => {
+      chat.preferences = preferences;
+    },
+    chat_set_active_conversation: () => null,
+    chat_open_link: () => null,
     "plugin:window|get_all_windows": () => ["main"],
     "plugin:webview|get_all_webviews": () => [{ windowLabel: "main", label: "main" }]
   };
@@ -787,7 +932,7 @@
     "save_settings"
   ]);
 
-  window.__TAURI_MOCK__ = { state, calls, emit, setUpdaterStatus };
+  window.__TAURI_MOCK__ = { state, calls, emit, setUpdaterStatus, chat };
   window.__TAURI_INTERNALS__ = {
     metadata: {
       currentWindow: { label: "main" },

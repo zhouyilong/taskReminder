@@ -172,7 +172,7 @@ test("全屏提醒效果设置与预览", async ({ app }) => {
   await expect(effectRow.locator("select")).toHaveValue("banner");
   await effectRow.locator("select").selectOption({ label: "边缘光晕" });
   await effectRow.getByLabel("持续到处理").check();
-  await expect(modal).toContainText("每块屏幕边缘亮起柔光，直到处理完提醒");
+  await expect(modal).toContainText("每块屏幕边缘亮起柔光，弹窗与柔光持续停留直到处理完提醒");
   const intensityRow = modal.locator(".form-row", { hasText: "光晕强度" });
   await expect(intensityRow).toContainText("标准");
   await intensityRow.getByLabel("光晕强度").fill("5");
@@ -198,9 +198,10 @@ test("全屏提醒效果设置与预览", async ({ app }) => {
   await modal.locator(".form-row", { hasText: "未处理时再次提醒" }).locator("select").selectOption({ label: "每 5 分钟" });
   await expect(modal).toContainText("每 5 分钟把弹窗移到鼠标所在屏幕");
   await modal.locator(".form-row", { hasText: "提醒弹窗位置" }).locator("select").selectOption({ label: "主屏幕" });
-  // 关闭效果时“持续到处理”与预览不可用。
+  // 关闭效果时预览与光晕设置不可用，“持续到处理”仍可单独控制提醒弹窗。
   await effectRow.locator("select").selectOption({ label: "关闭" });
-  await expect(effectRow.getByLabel("持续到处理")).toBeDisabled();
+  await expect(effectRow.getByLabel("持续到处理")).toBeEnabled();
+  await expect(modal).toContainText("到点时只弹出提醒窗口，持续停留直到处理完提醒");
   await expect(intensityRow.getByLabel("光晕强度")).toBeDisabled();
   await expect(colorRow.getByRole("radio", { name: "红色" })).toBeDisabled();
   await expect(effectRow.getByRole("button", { name: "预览" })).toBeDisabled();

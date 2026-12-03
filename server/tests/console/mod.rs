@@ -539,7 +539,7 @@ async fn data_maintenance_follows_sync_rules() {
     assert_eq!(found.total, 1);
     assert_eq!(found.items[0].id, "t-1");
 
-    let mut rx = events.subscribe(&alice.id);
+    let mut rx = events.subscribe(&alice.id, false);
 
     // 乐观并发：expectedUpdatedAt 不一致返回 409
     let stale = AdminTaskPatch {
@@ -586,6 +586,9 @@ async fn data_maintenance_follows_sync_rules() {
         .await
         .expect("应收到 SSE 事件")
         .unwrap();
+    let task_reminder_server::events::ServerEvent::Sync(event) = event else {
+        panic!("应收到同步事件");
+    };
     assert_eq!(event.server_seq, pushed.server_seq + 1);
     assert_eq!(event.device_id, "web-admin");
 

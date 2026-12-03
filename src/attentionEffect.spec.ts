@@ -23,9 +23,10 @@ const now = new Date(2026, 9, 13, 10, 0, 0);
 
 describe("attention effect texts", () => {
   it("describes each effect and duration in settings", () => {
-    expect(attentionEffectHint("off", false)).toBe("到点时只弹出提醒窗口");
+    expect(attentionEffectHint("off", false)).toBe("到点时只弹出提醒窗口，15 分钟后自动关闭");
+    expect(attentionEffectHint("off", true)).toBe("到点时只弹出提醒窗口，持续停留直到处理完提醒");
     expect(attentionEffectHint("edge", false)).toBe("每块屏幕边缘亮起柔光，约 6 秒后淡出；不挡操作、不抢焦点，勿扰时段内不播放");
-    expect(attentionEffectHint("banner", true)).toContain("顶部显示提醒内容，直到处理完提醒");
+    expect(attentionEffectHint("banner", true)).toContain("顶部显示提醒内容，弹窗与柔光持续停留直到处理完提醒");
   });
 
   it("describes repeat reminders", () => {
