@@ -3,6 +3,7 @@ import { api } from "../api";
 import { errorMessage, formatBytes } from "../format";
 import { safeStorage } from "../safeStorage";
 import type { ReleaseInfo, UpdaterSnapshot } from "../types";
+import type { VersionBadgeFeedback } from "../update";
 
 const status = shallowRef<UpdaterSnapshot | null>(null);
 const actionError = ref("");
@@ -10,6 +11,9 @@ const dialog = ref<"notes" | "install" | null>(null);
 const dialogRelease = shallowRef<ReleaseInfo | null>(null);
 const confirmingInstall = ref(false);
 const adminReleasesOpen = ref(false);
+const badgeFeedback = ref<VersionBadgeFeedback>(null);
+const BADGE_FEEDBACK_MS = 4000;
+let badgeFeedbackTimer: ReturnType<typeof setTimeout> | null = null;
 
 const ready = computed(() => status.value?.phase === "ready" && Boolean(status.value.release));
 const downloadProgress = computed(() => {
@@ -72,9 +76,39 @@ async function confirmInstall() {
   }
 }
 
+function showBadgeFeedback(feedback: VersionBadgeFeedback) {
+  if (badgeFeedbackTimer) clearTimeout(badgeFeedbackTimer);
+  badgeFeedbackTimer = null;
+  badgeFeedback.value = feedback;
+  if (feedback) {
+    badgeFeedbackTimer = setTimeout(() => {
+      badgeFeedback.value = null;
+      badgeFeedbackTimer = null;
+    }, BADGE_FEEDBACK_MS);
+  }
+}
+
+/** 标题栏版本标识的点击：主动检查一次，有新版本就接着下载（进度显示在标识上），不支持一键安装的平台改为查看更新内容。 */
+async function checkAndDownload() {
+  showBadgeFeedback(null);
+  await runAction(api.checkForUpdates);
+  const snapshot = status.value;
+  if (actionError.value || snapshot?.phase === "error") {
+    showBadgeFeedback("failed");
+  } else if (snapshot?.phase === "available" && snapshot.release) {
+    if (snapshot.platformSupported) {
+      await runAction(api.downloadUpdate);
+    } else {
+      openUpdateDialog("notes");
+    }
+  } else if (snapshot?.phase === "idle") {
+    showBadgeFeedback("latest");
+  }
+}
+
 export const useUpdater = () => ({
-  status, actionError, ready, downloadProgress,
-  dialog, dialogRelease, confirmingInstall, adminReleasesOpen, applyStatus, initializeUpdater,
+  status, actionError, ready, downloadProgress, badgeFeedback,
+  dialog, dialogRelease, confirmingInstall, adminReleasesOpen, applyStatus, initializeUpdater, checkAndDownload,
   checkForUpdates: () => runAction(api.checkForUpdates),
   downloadUpdate: () => runAction(api.downloadUpdate),
   cancelUpdateDownload: () => runAction(api.cancelUpdateDownload),
