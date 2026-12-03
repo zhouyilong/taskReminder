@@ -37,9 +37,13 @@ pub fn get_updater_status(state: State<AppState>) -> UpdaterSnapshot {
 }
 
 #[tauri::command]
-pub async fn check_for_updates(state: State<'_, AppState>) -> ApiResult<UpdaterSnapshot> {
+pub async fn check_for_updates(
+    state: State<'_, AppState>,
+    download_if_available: Option<bool>,
+) -> ApiResult<UpdaterSnapshot> {
     let updater = state.updater.clone();
-    tauri::async_runtime::spawn(async move { updater.check().await })
+    let download_if_available = download_if_available.unwrap_or_default();
+    tauri::async_runtime::spawn(async move { updater.check(download_if_available).await })
         .await
         .map_err(|err| err.to_string())
 }

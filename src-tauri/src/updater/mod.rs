@@ -245,16 +245,16 @@ impl UpdaterService {
                 .load_settings()
                 .is_ok_and(|settings| settings.auto_update_enabled)
         {
-            if let Err(err) = self.check_impl().await {
+            if let Err(err) = self.check_impl(false).await {
                 self.fail(err);
             }
         }
     }
 
-    pub async fn check(&self) -> UpdaterSnapshot {
+    pub async fn check(&self, download_if_available: bool) -> UpdaterSnapshot {
         if let Ok(_guard) = self.operation.try_lock() {
             if self.snapshot().phase != Phase::Installing {
-                if let Err(err) = self.check_impl().await {
+                if let Err(err) = self.check_impl(download_if_available).await {
                     self.fail(err);
                 }
             }
@@ -262,7 +262,7 @@ impl UpdaterService {
         self.snapshot()
     }
 
-    async fn check_impl(&self) -> Result<(), AppError> {
+    async fn check_impl(&self, download_if_available: bool) -> Result<(), AppError> {
         let settings = self.db.load_settings()?;
         let server = cloud::resolve_server_url(&settings.cloud_server_url)?;
         self.publish(|status| {
@@ -318,7 +318,7 @@ impl UpdaterService {
         self.show_release(&server, Phase::Available, Some(release.clone()));
         if installer::SUPPORTED
             && client::require_update_server(&server).is_ok()
-            && self.db.load_settings()?.auto_update_enabled
+            && (download_if_available || self.db.load_settings()?.auto_update_enabled)
         {
             self.download_impl(&server, release).await?;
         }

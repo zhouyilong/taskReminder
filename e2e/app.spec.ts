@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { expect, invokeCalls, openStickyNote, test } from "./fixtures";
 
 // 主窗口的关键流程：只断言界面与 invoke 参数（Tauri 运行时由 tauri-mock.js 模拟）。
@@ -92,6 +93,69 @@ test("编辑截止时间的提前量，只改提醒时间", async ({ app }) => {
   expect(due.getTime() - reminder.getTime()).toBe(24 * 60 * 60 * 1000);
   expect(task.tags).toEqual(["工作"]);
   expect(task.priority).toBe(3);
+});
+
+test("待办点选当前分钟也收起面板并保留新日期与小时", async ({ app }) => {
+  await taskRow(app, "写季度报告").dblclick();
+  const modal = app.locator(".modal", { has: app.locator(".modal-header", { hasText: "编辑任务" }) });
+  const input = modal.getByLabel("截止时间", { exact: true });
+  const date = "2099-06-16";
+  await input.fill("2099-06-15T08:45");
+  const trigger = modal.getByRole("button", { name: "选择截止时间" });
+  const picker = app.getByRole("dialog", { name: "选择截止时间" });
+  await trigger.click();
+  await picker.getByLabel("日期").fill(date);
+  await picker.getByRole("group", { name: "小时" }).getByRole("button", { name: "09", exact: true }).click();
+  await expect(picker).toBeVisible();
+  await picker.getByRole("group", { name: "分钟" }).getByRole("button", { name: "45", pressed: true }).click();
+  await expect(picker).toHaveCount(0);
+  await expect(input).toHaveValue(`${date}T09:45`);
+  await expect(trigger).toBeFocused();
+  await trigger.click();
+  await app.keyboard.press("Escape");
+  await expect(picker).toHaveCount(0);
+  await expect(modal).toBeVisible();
+  await input.fill(`${date}T09:46`);
+  await expect(input).toBeFocused();
+  await expect(input).toHaveValue(`${date}T09:46`);
+});
+
+test("小尺寸桌面便签点选分钟后收起面板并保存提醒", async ({ page }) => {
+  await page.setViewportSize({ width: 420, height: 240 });
+  await openStickyNote(page, "picker-note", "测试便签提醒时间");
+  await page.locator(".paper-note").hover();
+  await page.locator(".paper-note-reminder-trigger").click();
+  const picker = page.getByRole("dialog", { name: "选择提醒时间" });
+  const date = tomorrow();
+  await picker.getByLabel("日期").fill(date);
+  await picker.getByRole("group", { name: "小时" }).getByRole("button", { name: "08", exact: true }).click();
+  expect(await invokeCalls(page, "update_sticky_note_reminder")).toHaveLength(0);
+  await picker.getByRole("group", { name: "分钟" }).getByRole("button", { name: "25", exact: true }).click();
+  await expect(picker).toHaveCount(0);
+  const [call] = await invokeCalls(page, "update_sticky_note_reminder");
+  expect(call.args).toEqual({ payload: { taskId: "picker-note", reminderTime: `${date}T08:25:00` } });
+});
+
+test("浅色快速添加窗口点选分钟后可提交自定义提醒", async ({ page }) => {
+  await page.setViewportSize({ width: 460, height: 220 });
+  await page.addInitScript(() => localStorage.setItem("appTheme", "light"));
+  await page.addInitScript({ path: fileURLToPath(new URL("./tauri-mock.js", import.meta.url)) });
+  await page.goto("/quick-add.html");
+  await expect(page.locator("html")).toHaveClass(/light-theme/);
+  await expect(page.locator(".quick-add-input")).toBeFocused();
+  await page.locator(".quick-add-input").fill("核对材料");
+  await page.getByRole("radio", { name: "自定义" }).click();
+  await page.getByRole("button", { name: "选择提醒时间" }).click();
+  const picker = page.getByRole("dialog", { name: "选择提醒时间" });
+  const date = tomorrow();
+  await picker.getByLabel("日期").fill(date);
+  await picker.getByRole("group", { name: "小时" }).getByRole("button", { name: "08", exact: true }).click();
+  await picker.getByRole("group", { name: "分钟" }).getByRole("button", { name: "25", exact: true }).click();
+  await expect(picker).toHaveCount(0);
+  await page.getByRole("textbox", { name: "提醒时间", exact: true }).press("Enter");
+  await expect.poll(async () => (await invokeCalls(page, "quick_add_task"))[0]?.args.payload).toMatchObject({
+    description: "核对材料", reminderTime: `${date}T08:25:00`
+  });
 });
 
 test("便签清单进度", async ({ app }) => {

@@ -142,18 +142,18 @@
         <label>
           <input type="checkbox" v-model="settingsDraft.quietHoursEnabled" /> 勿扰时段
         </label>
-        <input
-          class="input"
+        <DateTimeInput
           type="time"
           v-model="settingsDraft.quietHoursStart"
+          label="勿扰开始时间"
           :disabled="!settingsDraft.quietHoursEnabled"
           style="width: 130px"
         />
         <span class="field-hint">至</span>
-        <input
-          class="input"
+        <DateTimeInput
           type="time"
           v-model="settingsDraft.quietHoursEnd"
+          label="勿扰结束时间"
           :disabled="!settingsDraft.quietHoursEnabled"
           style="width: 130px"
         />
@@ -372,6 +372,7 @@ import { api } from "../api";
 import { errorMessage, formatDateTime } from "../format";
 import { formatYearRange } from "../recurring";
 import { formatQuietHoursHint } from "../quietHours";
+import DateTimeInput from "./DateTimeInput.vue";
 import { acceleratorFromEvent, formatAccelerator } from "../shortcut";
 import { useAppData } from "../composables/useAppData";
 import { useCloud } from "../composables/useCloud";

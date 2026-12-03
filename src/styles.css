@@ -287,6 +287,7 @@ html.sticky-note-mode.is-linux #sticky-todo-list {
 }
 
 .app-version {
+  -webkit-app-region: no-drag;
   display: inline-flex;
   align-items: center;
   height: 19px;
@@ -310,7 +311,7 @@ html.sticky-note-mode.is-linux #sticky-todo-list {
   cursor: pointer;
 }
 
-/* 有新版本：版本号胶囊高亮 + 右上角红点，点击直接更新 */
+/* 有新版本：版本号高亮并显示红点 */
 .app-version.has-update {
   background: var(--primary-soft);
   border-color: var(--primary-border);
@@ -322,8 +323,60 @@ html.sticky-note-mode.is-linux #sticky-todo-list {
   color: var(--text-title);
 }
 
+/* 检查失败或下载失败：错误配色，点击重试 */
+.app-version.has-error {
+  background: var(--danger-soft);
+  border-color: var(--danger-border);
+  color: var(--danger-text);
+}
+
+.app-version.has-error.is-clickable:hover {
+  border-color: var(--danger);
+  color: var(--danger-text);
+}
+
+/* 检查、下载、校验中：主色描边 + 转圈，下载时底部显示进度条 */
+.app-version.is-busy {
+  border-color: var(--primary-border);
+  color: var(--primary-text);
+  cursor: progress;
+  overflow: hidden;
+}
+
 .app-version-hint {
   font-weight: 700;
+}
+
+.app-version-spinner {
+  width: 8px;
+  height: 8px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  border: 1.5px solid var(--primary-border);
+  border-top-color: var(--primary);
+  animation: sync-spin 0.8s linear infinite;
+}
+
+.app-version-progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: var(--primary-soft);
+}
+
+.app-version-progress-bar {
+  display: block;
+  height: 100%;
+  background: var(--primary);
+  transition: width 0.2s ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-version-spinner {
+    animation-duration: 2.4s;
+  }
 }
 
 .app-version-dot {
@@ -3709,16 +3762,6 @@ html.sticky-note-mode.is-linux .paper-note {
 .paper-note-reminder-clear:hover {
   background: var(--sticky-control-hover);
   color: var(--sticky-title);
-}
-
-.paper-note-reminder-input {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  border: 0;
-  opacity: 0;
-  pointer-events: none;
 }
 
 .paper-note-save-hint {

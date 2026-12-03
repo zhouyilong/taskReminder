@@ -21,12 +21,10 @@
     </div>
     <div class="form-row compact">
       <span class="form-row-label">截止时间</span>
-      <input
-        ref="dueInput"
-        class="input"
+      <DateTimeInput
         type="datetime-local"
         v-model="due"
-        @change="handlePicked(dueInput)"
+        label="截止时间"
       />
       <select class="select" v-model="lead" :disabled="!due" title="提醒时间 = 截止时间 - 提前量">
         <option v-for="option in LEAD_OPTIONS" :key="option.value" :value="option.value">{{ option.label }}</option>
@@ -36,13 +34,11 @@
     </div>
     <div class="form-row compact">
       <span class="form-row-label">提醒时间</span>
-      <input
-        ref="reminderInput"
-        class="input"
+      <DateTimeInput
         type="datetime-local"
         v-model="reminder"
+        label="提醒时间"
         @input="syncLeadFromReminder"
-        @change="handlePicked(reminderInput)"
       />
       <button class="button secondary" @click="clearReminder">清除提醒</button>
     </div>
@@ -81,7 +77,8 @@ import TagInput from "./TagInput.vue";
 import { MAX_PROJECT_CHARS, collectProjects, collectTags, normalizeProject, priorityOf } from "../tasks";
 import { LEAD_OPTIONS, NO_REMINDER, leadOf, reminderForDue, type LeadChoice } from "../due";
 import { api } from "../api";
-import { errorMessage, fromDatetimeLocal, isLinuxPlatform, toDatetimeLocal } from "../format";
+import { errorMessage, fromDatetimeLocal, toDatetimeLocal } from "../format";
+import DateTimeInput from "./DateTimeInput.vue";
 import { useAppData } from "../composables/useAppData";
 import { useDialogs } from "../composables/useDialogs";
 import { useItemActions } from "../composables/useItemActions";
@@ -95,10 +92,8 @@ const { isLightTheme } = useUiPrefs();
 const description = ref("");
 const stickyContent = ref("");
 const reminder = ref("");
-const reminderInput = ref<HTMLInputElement | null>(null);
 // 截止时间与提前提醒（v2.1）：选择提前量时按截止时间算出提醒时间；手动改提醒时间时反推提前量。
 const due = ref("");
-const dueInput = ref<HTMLInputElement | null>(null);
 const lead = ref<LeadChoice>(NO_REMINDER);
 // 打开弹窗时载入已有的值，不触发“按提前量重算提醒时间”。
 let loading = false;
@@ -140,16 +135,6 @@ watch(
 
 const close = () => {
   taskEditor.open = false;
-};
-
-// Linux WebKitGTK 的日期选择器选完后不会自动收起，其他平台主动失焦关闭。
-const handlePicked = (input: HTMLInputElement | null) => {
-  if (isLinuxPlatform) {
-    return;
-  }
-  requestAnimationFrame(() => {
-    input?.blur();
-  });
 };
 
 watch([due, lead], ([dueValue, leadValue], [previousDue]) => {

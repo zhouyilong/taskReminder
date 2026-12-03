@@ -3,29 +3,29 @@
     <label class="field-label">间隔</label>
     <input class="input" type="number" v-model.number="draft.intervalMinutes" min="1" placeholder="分钟" style="width: 100px" />
     <label class="field-label">开始</label>
-    <input class="input" type="time" v-model="draft.startTime" style="width: 120px" />
+    <DateTimeInput type="time" v-model="draft.startTime" label="开始时间" style="width: 120px" />
     <label class="field-label">结束</label>
-    <input class="input" type="time" v-model="draft.endTime" style="width: 120px" />
+    <DateTimeInput type="time" v-model="draft.endTime" label="结束时间" style="width: 120px" />
   </template>
   <template v-else-if="draft.mode === 'DAILY'">
     <label class="field-label">每天</label>
-    <input class="input" type="time" v-model="draft.scheduleTime" style="width: 140px" />
+    <DateTimeInput type="time" v-model="draft.scheduleTime" label="循环提醒时间" style="width: 140px" />
   </template>
   <template v-else-if="draft.mode === 'WEEKLY'">
     <label class="field-label">周几</label>
     <WeekdayPicker v-model="draft.scheduleWeekdays" />
     <label class="field-label">时间</label>
-    <input class="input" type="time" v-model="draft.scheduleTime" style="width: 140px" />
+    <DateTimeInput type="time" v-model="draft.scheduleTime" label="循环提醒时间" style="width: 140px" />
   </template>
   <template v-else-if="draft.mode === 'WORKDAY'">
     <label class="field-label">时间</label>
-    <input class="input" type="time" v-model="draft.scheduleTime" style="width: 140px" />
+    <DateTimeInput type="time" v-model="draft.scheduleTime" label="循环提醒时间" style="width: 140px" />
     <span class="field-hint">{{ workdayHint }}</span>
     <span v-if="workdayWarning" class="field-hint is-warning">{{ workdayWarning }}</span>
   </template>
   <template v-else-if="draft.mode === 'MONTHLY_LAST_DAY' || draft.mode === 'MONTHLY_LAST_WORKDAY'">
     <label class="field-label">时间</label>
-    <input class="input" type="time" v-model="draft.scheduleTime" style="width: 140px" />
+    <DateTimeInput type="time" v-model="draft.scheduleTime" label="循环提醒时间" style="width: 140px" />
     <span v-if="draft.mode === 'MONTHLY_LAST_WORKDAY'" class="field-hint">{{ monthEndHint }}</span>
     <span v-if="draft.mode === 'MONTHLY_LAST_WORKDAY' && workdayWarning" class="field-hint is-warning">{{ workdayWarning }}</span>
   </template>
@@ -33,7 +33,7 @@
     <label class="field-label">每月几号</label>
     <input class="input" type="number" min="1" max="31" v-model.number="draft.scheduleDay" style="width: 120px" />
     <label class="field-label">时间</label>
-    <input class="input" type="time" v-model="draft.scheduleTime" style="width: 140px" />
+    <DateTimeInput type="time" v-model="draft.scheduleTime" label="循环提醒时间" style="width: 140px" />
   </template>
   <template v-else>
     <label class="field-label">Cron</label>
@@ -45,6 +45,7 @@
 // 循环提醒各模式的规则字段，新建表单与编辑弹窗共用；直接修改传入的草稿对象。
 import { computed } from "vue";
 import WeekdayPicker from "./WeekdayPicker.vue";
+import DateTimeInput from "./DateTimeInput.vue";
 import { formatMonthEndWorkdayHint, formatWorkdayHint, workdayDraftWarning, type RecurringDraft } from "../recurring";
 import { useAppData } from "../composables/useAppData";
 

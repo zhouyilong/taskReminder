@@ -17,7 +17,7 @@
     <div v-if="status?.release && showRelease" class="software-release">
       <strong>v{{ status.release.version }}</strong>
       <div class="field-hint">{{ formatBytes(status.release.fileSize) }} · {{ formatDateTime(status.release.publishedAt) }}</div>
-      <p class="software-release-notes">{{ status.release.notes || "暂无更新说明" }}</p>
+      <MarkdownView class="software-release-notes" :source="status.release.notes" empty-text="暂无更新说明" />
     </div>
     <p v-if="status && !status.platformSupported" class="field-hint">当前平台可查看版本信息。一键安装支持 Windows x64。</p>
     <p v-if="insecureServer" class="cloud-banner is-warning software-update-warning">当前更新服务使用 HTTP 明文传输，安装包可能在传输中被篡改，建议配置 HTTPS。</p>
@@ -43,6 +43,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { formatBytes, formatDateTime } from "../format";
+import MarkdownView from "./MarkdownView.vue";
 import { useSettings } from "../composables/useSettings";
 import { useUpdater } from "../composables/useUpdater";
 
@@ -97,12 +98,9 @@ const statusText = computed(() => ({
   font-size: 14px;
 }
 .software-release-notes {
-  max-height: 165px;
+  max-height: 220px;
   margin: 6px 0 0;
   overflow: auto;
-  overflow-wrap: anywhere;
-  white-space: pre-wrap;
-  line-height: 1.55;
   color: var(--text-base);
 }
 .software-update-warning {
