@@ -62,7 +62,7 @@
 
 ### 4. 文档、脚本与 CI
 - `docs/ROADMAP.md`：路线图与版本变更记录；`docs/task/`：版本需求与技术策划文档；`docs/release-notes/`：各版本发布说明。
-- `.github/workflows/ci.yml`：四个任务——`holidays`（校验节假日数据只追加）、`server & core`（MySQL 8.0 + workspace `fmt`/`clippy`/`test`）、`check`（Ubuntu + Windows：`pnpm build`、`pnpm test`、`src-tauri` 的 `fmt`/`clippy`/`test`；Ubuntu 另跑 `pnpm admin:build`、`pnpm admin:test`）、`e2e`（Playwright Chromium）。
+- `.github/workflows/ci.yml`：五个任务（忽略 `docs/**`、`**/*.md`、`deploy/**`）——`holidays`（校验节假日数据只追加）、`server & core`（MySQL 8.0 + workspace `fmt`/`clippy`/`test`）、`frontend & admin`（Ubuntu：`pnpm build`、`pnpm test`、`pnpm admin:build`、`pnpm admin:test`）、`tauri (windows)`（Windows：`src-tauri` 的 `fmt`/`clippy`/`test`，用占位 `dist/` 跳过重复前端构建）、`e2e`（Playwright Chromium）。
 - `.github/workflows/windows-msi.yml`：推送 `v*` tag 或手动触发，在 `windows-latest` 上构建 Windows x86_64 MSI 并上传为 Actions Artifact，配置仓库 Secrets（`TASKREMINDER_SERVER_URL`、`TASKREMINDER_RELEASE_TOKEN`）后可自动调用 `scripts/upload-release.mjs` 上传至自建更新服务。
 - `.github/workflows/server-docker.yml`：推送 `v*` tag 或手动触发构建并推送服务端 Docker 镜像（`ghcr.io/zhouyilong/task-reminder-server:<版本>` 与 `:latest`，默认仅构建 `linux/amd64`；手动触发时可通过 `platforms` 输入指定多架构）。
 - `scripts/`：`tauri.mjs`（Tauri CLI / VS Dev Shell 包装）、`check-holidays.mjs`（+ `holidays-check.mjs` / `*.spec.mjs`）、`check-release-version.mjs`、`upload-release.mjs`（云端 MSI 发布）。

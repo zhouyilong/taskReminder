@@ -3,7 +3,15 @@ name: CI
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - "docs/**"
+      - "**/*.md"
+      - "deploy/**"
   pull_request:
+    paths-ignore:
+      - "docs/**"
+      - "**/*.md"
+      - "deploy/**"
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -68,24 +76,12 @@ jobs:
           TEST_DATABASE_URL: mysql://task_ci:ci-db-password@127.0.0.1:${{ job.services.mysql.ports[3306] }}/task_reminder_ci
         run: cargo test --workspace --locked
 
-  check:
-    name: check (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        # Windows 为主要发布平台（MSI），Linux 用于覆盖 WebKitGTK 相关代码路径。
-        os: [ubuntu-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
+  # 前端与 Web 管理后台检查（类型检查、构建、单测）。
+  frontend:
+    name: frontend & admin
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
-      - name: Install Linux system dependencies
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y build-essential pkg-config libssl-dev \
-            libgtk-3-dev libsoup-3.0-dev libwebkit2gtk-4.1-dev libjavascriptcoregtk-4.1-dev \
-            libayatana-appindicator3-dev librsvg2-dev
 
       - uses: pnpm/action-setup@v4
         with:
@@ -96,18 +92,10 @@ jobs:
           node-version: 22
           cache: pnpm
 
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri
-
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile
 
-      # pnpm build 会先执行 vue-tsc 类型检查；Rust 编译也需要 dist/ 存在。
+      # pnpm build 会先执行 vue-tsc 类型检查。
       - name: Typecheck & build frontend
         run: pnpm build
 
@@ -116,10 +104,31 @@ jobs:
 
       # Web 管理后台（admin-web，独立部署，不随客户端或服务端镜像发布）
       - name: Admin console typecheck, build & tests
-        if: runner.os == 'Linux'
         run: |
           pnpm admin:build
           pnpm admin:test
+
+  # 桌面端 Rust 检查（仅在主要发布平台 Windows 上运行；用占位 dist 跳过重复的前端安装与构建）。
+  tauri:
+    name: tauri (windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      # tauri.conf.json 的 frontendDist 指向 ../dist，Rust 编译期只需要目录非空即可。
+      - name: Create placeholder dist
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Set-Content -Path dist/index.html -Value "<!doctype html>"
 
       - name: cargo fmt
         working-directory: src-tauri
