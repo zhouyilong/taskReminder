@@ -64,6 +64,7 @@
 - `docs/ROADMAP.md`：路线图与版本变更记录；`docs/task/`：版本需求与技术策划文档；`docs/release-notes/`：各版本发布说明。
 - `.github/workflows/ci.yml`：五个任务（忽略 `docs/**`、`**/*.md`、`deploy/**`）——`holidays`（校验节假日数据只追加）、`server & core`（MySQL 8.0 + workspace `fmt`/`clippy`/`test`）、`frontend & admin`（Ubuntu：`pnpm build`、`pnpm test`、`pnpm admin:build`、`pnpm admin:test`）、`tauri (windows)`（Windows：`src-tauri` 的 `fmt`/`clippy`/`test`，用占位 `dist/` 跳过重复前端构建）、`e2e`（Playwright Chromium）。
 - `.github/workflows/windows-msi.yml`：推送 `v*` tag 或手动触发，在 `windows-latest` 上构建 Windows x86_64 MSI 并上传为 Actions Artifact，配置仓库 Secrets（`TASKREMINDER_SERVER_URL`、`TASKREMINDER_RELEASE_TOKEN`）后可自动调用 `scripts/upload-release.mjs` 上传至自建更新服务。
+- `.github/workflows/windows-release-cache.yml`：在 main 上预编译桌面端 release 依赖并保存缓存，`windows-msi.yml` 只读取（tag 之间读不到彼此的缓存）。
 - `.github/workflows/server-docker.yml`：推送 `v*` tag 或手动触发构建并推送服务端 Docker 镜像（`ghcr.io/zhouyilong/task-reminder-server:<版本>` 与 `:latest`，默认仅构建 `linux/amd64`；手动触发时可通过 `platforms` 输入指定多架构）。
 - `scripts/`：`tauri.mjs`（Tauri CLI / VS Dev Shell 包装）、`check-holidays.mjs`（+ `holidays-check.mjs` / `*.spec.mjs`）、`check-release-version.mjs`、`upload-release.mjs`（云端 MSI 发布）。
 
@@ -110,6 +111,7 @@
    - 根目录 `Cargo.toml`（`[workspace.package].version`，统一控制 `crates/core` 与 `server`）
 2. **必须联动更新的配套文件**：
    - `Cargo.lock`：同步更新 `task_reminder_core` 与 `task_reminder_server` 的 `version`（否则 CI 与 `server/Dockerfile` 的 `--locked` 构建会失败）。
+   - `src-tauri/Cargo.lock`：同步更新 `task_reminder_app` 与 `task_reminder_core` 的 `version`（CI 桌面端检查使用 `--locked`）。
    - `deploy/docker-compose.yml`：同步更新默认镜像 `image: ${SERVER_IMAGE:-ghcr.io/zhouyilong/task-reminder-server:<版本>}`。
    - `e2e/tauri-mock.js`：同步更新模拟返回的客户端与服务端 `version`（`e2e/updater.spec.ts` 中的候选新版本需高于当前版本）。
    - `admin-web/package.json` 的 `version` 仅作标识，随应用版本一并更新即可（不参与版本校验）。
@@ -268,6 +270,7 @@
 - **Vue Proxy 与 Tauri 插件实例**：凡是 Tauri 插件返回、带 JS 私有字段（`#field`）的类实例（如 `Channel`、`Update`），一律使用 `shallowRef` 而非 `ref` 存储。
 - **`onMounted` 异常隔离**：多个相互独立的异步初始化操作必须分别用独立的 `try/catch` 包裹，避免单点失败阻断后续初始化。
 - **托盘与全局快捷键**：托盘刷新走 `tray::request_refresh`（后台线程，勿在持锁或主线程同步调菜单 API）；所有全局快捷键集中在 `shortcuts::apply_shortcuts` 统一注销后注册。
+- **Tauri 版本须成对升级**：`src-tauri/Cargo.lock` 中的 `tauri` 与 `@tauri-apps/api` 的主、次版本必须一致，否则 `tauri build` 会直接报错；升级 Rust 依赖（`cargo update`）时同步升级 npm 包。
 - **不可修改的应用内部标识**：`productName` 显示为“任务提醒”，但**严禁修改** `identifier`（`ylfty.top`）、数据目录名 `TaskReminderApp`（`paths.rs`）、凭据库服务名（`secrets.rs`）、自启项名（`autostart.rs`）、Cargo 包名，以及 `bundle.windows.wix.upgradeCode`（`c07d9d18-1428-57a1-8abe-04831ec6eead`，改了会被 Windows 识别为两个应用）。安装目录通过 `wix/install-dir.wxs` 保持在 `Program Files\TaskReminderApp`。
 
 ---

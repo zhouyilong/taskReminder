@@ -257,12 +257,14 @@ pub(super) fn compare_version(a: &str, b: &str) -> std::cmp::Ordering {
 /// 之后用 `DbManager::new` 打开即可模拟从该版本升级。
 #[cfg(test)]
 pub(crate) fn create_schema_up_to(conn: &Connection, version: &str) -> Result<(), AppError> {
+    // 放在一个事务里：逐条自动提交会逐条刷盘，在 Windows CI 上要好几秒。
+    let tx = conn.unchecked_transaction()?;
     for script in migration_scripts() {
         if compare_version(&script.version, version) != std::cmp::Ordering::Greater {
-            execute_sql_script(conn, script.sql)?;
+            execute_sql_script(&tx, script.sql)?;
         }
     }
-    conn.execute_batch(
+    tx.execute_batch(
         "CREATE TABLE IF NOT EXISTS schema_version (
             id INTEGER PRIMARY KEY CHECK (id = 1),
             version TEXT NOT NULL,
@@ -270,11 +272,12 @@ pub(crate) fn create_schema_up_to(conn: &Connection, version: &str) -> Result<()
             description TEXT
         );",
     )?;
-    conn.execute(
+    tx.execute(
         "INSERT OR REPLACE INTO schema_version (id, version, applied_at, description)
          VALUES (1, ?, '2026-09-01T00:00:00', 'test fixture')",
         [version],
     )?;
+    tx.commit()?;
     Ok(())
 }
 

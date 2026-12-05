@@ -1,0 +1,54 @@
+name: Windows Release Cache
+
+# 在 main 上预编译桌面端 release 依赖，供 windows-msi.yml 打包时读取（GitHub 只允许 tag 读取默认分支的缓存）。
+# 缓存 7 天未使用会被清除，因此定期运行；已有可用缓存时跳过编译。
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "src-tauri/Cargo.toml"
+      - "src-tauri/Cargo.lock"
+      - ".github/workflows/windows-release-cache.yml"
+  schedule:
+    - cron: "17 19 * * 1,4"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-release-cache
+  cancel-in-progress: true
+
+jobs:
+  warm:
+    name: Warm release cache
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        id: cache
+        with:
+          workspaces: src-tauri
+          shared-key: windows-release
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      # 与正式打包使用同一条命令，保证编译参数一致、缓存可复用。
+      - name: Build release dependencies
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm tauri build --no-bundle

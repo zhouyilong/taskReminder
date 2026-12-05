@@ -62,5 +62,3 @@ jobs:
           platforms: ${{ steps.meta.outputs.platforms }}
           push: true
           tags: ${{ steps.meta.outputs.tags }}
-          cache-from: type=gha,scope=server-docker
-          cache-to: type=gha,scope=server-docker,mode=max
