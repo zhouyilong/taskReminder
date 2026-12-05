@@ -52,9 +52,12 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
 
+      # 只读取 windows-release-cache.yml 在 main 上生成的缓存：tag 上保存的缓存其他 tag 读不到。
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+          shared-key: windows-release
+          save-if: false
 
       - name: Check release versions
         shell: bash

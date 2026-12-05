@@ -9,7 +9,6 @@ dist/
 # Tauri / Rust
 target/
 src-tauri/target/
-src-tauri/Cargo.lock
 
 # Environment
 .env
