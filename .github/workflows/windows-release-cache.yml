@@ -46,9 +46,12 @@ jobs:
           shared-key: windows-release
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
+      # 依赖安装不受 Rust 缓存命中影响，始终执行：setup-node 的 pnpm 缓存在作业结束时保存，
+      # 跳过安装会因 pnpm store 目录不存在而报 Path Validation Error，同时也为打包预热 pnpm 缓存。
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
       # 与正式打包使用同一条命令，保证编译参数一致、缓存可复用。
       - name: Build release dependencies
         if: steps.cache.outputs.cache-hit != 'true'
-        run: |
-          pnpm install --frozen-lockfile
-          pnpm tauri build --no-bundle
+        run: pnpm tauri build --no-bundle
