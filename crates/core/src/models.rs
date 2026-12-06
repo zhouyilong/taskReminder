@@ -160,6 +160,108 @@ pub struct RecurringTask {
     /// 临时提醒替代的那一次常规提醒的原定时间（v2.2.4）；空为不替代，只多提醒一次。
     #[serde(default)]
     pub temp_replaces: Option<String>,
+    /// 新重复规则的附加参数（v3.2.0），见 [`RepeatOptions`]；空为没有。
+    #[serde(default)]
+    pub repeat_options: Option<RepeatOptions>,
+}
+
+/// 循环提醒的附加参数（v3.2.0，`recurring_tasks.repeat_options`，JSON 对象）。
+///
+/// 整个对象原样保存：本版本不认识的键（更新版本加入的参数）、类型不符的值都不丢，
+/// 读写只经下面的访问方法。日、时间、周几仍在 `schedule_day` / `schedule_time` / `schedule_weekdays`。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct RepeatOptions(pub serde_json::Map<String, serde_json::Value>);
+
+impl RepeatOptions {
+    /// 月（1–12）：`YEARLY` / `LUNAR_YEARLY`。
+    pub const MONTH: &'static str = "month";
+    /// 目标为农历闰月：`LUNAR_YEARLY`。
+    pub const LEAP: &'static str = "leap";
+    /// 闰月也提醒：`LUNAR_YEARLY`。
+    pub const INCLUDE_LEAP: &'static str = "includeLeap";
+    /// 间隔：`EVERY_N_WEEKS`（周）/ `EVERY_N_MONTHS`（月）。
+    pub const INTERVAL: &'static str = "interval";
+    /// 锚点：`EVERY_N_WEEKS` 为锚点周的周一 `YYYY-MM-DD`；`EVERY_N_MONTHS` 为 `YYYY-MM`。
+    pub const ANCHOR: &'static str = "anchor";
+    /// 本版本按模式管理的键；其他键（含后续版本新增的）原样保留。
+    pub const RULE_KEYS: [&'static str; 5] = [
+        Self::MONTH,
+        Self::LEAP,
+        Self::INCLUDE_LEAP,
+        Self::INTERVAL,
+        Self::ANCHOR,
+    ];
+
+    /// 解析数据库中的 JSON 文本；不是 JSON 对象时为 None（调用方应保留原文本，见 `db` 层）。
+    pub fn from_json(text: &str) -> Option<Self> {
+        match serde_json::from_str::<serde_json::Value>(text).ok()? {
+            serde_json::Value::Object(map) => Some(Self(map)),
+            _ => None,
+        }
+    }
+
+    pub fn to_json(&self) -> String {
+        serde_json::Value::Object(self.0.clone()).to_string()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// 非负整数参数；不存在或类型不符时为 None。
+    pub fn get_u32(&self, key: &str) -> Option<u32> {
+        self.0
+            .get(key)?
+            .as_u64()
+            .and_then(|v| u32::try_from(v).ok())
+    }
+
+    pub fn get_bool(&self, key: &str) -> bool {
+        self.0.get(key).and_then(serde_json::Value::as_bool) == Some(true)
+    }
+
+    pub fn get_str(&self, key: &str) -> Option<&str> {
+        self.0.get(key)?.as_str()
+    }
+
+    pub fn set_u32(&mut self, key: &str, value: Option<u32>) {
+        match value {
+            Some(value) => {
+                self.0.insert(key.to_string(), value.into());
+            }
+            None => {
+                self.0.remove(key);
+            }
+        }
+    }
+
+    /// `false` 不写入，保持对象简短。
+    pub fn set_bool(&mut self, key: &str, value: bool) {
+        if value {
+            self.0.insert(key.to_string(), true.into());
+        } else {
+            self.0.remove(key);
+        }
+    }
+
+    pub fn set_str(&mut self, key: &str, value: Option<String>) {
+        match value {
+            Some(value) => {
+                self.0.insert(key.to_string(), value.into());
+            }
+            None => {
+                self.0.remove(key);
+            }
+        }
+    }
+
+    /// 只保留 `keep` 中的规则键，其他规则键删除；不属于 [`Self::RULE_KEYS`] 的键不动。
+    pub fn retain_rule_keys(&mut self, keep: &[&str]) {
+        self.0.retain(|key, _| {
+            keep.contains(&key.as_str()) || !Self::RULE_KEYS.contains(&key.as_str())
+        });
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -274,4 +376,30 @@ pub struct StickyNote {
     /// 便签颜色（v2.1），空字符串为默认颜色。
     #[serde(default)]
     pub color: String,
+}
+
+#[cfg(test)]
+mod repeat_options_tests {
+    use super::RepeatOptions;
+
+    #[test]
+    fn keeps_unknown_keys_and_typed_access() {
+        let mut options =
+            RepeatOptions::from_json(r#"{"month":3,"leap":true,"future":{"x":1},"interval":"2"}"#)
+                .unwrap();
+        assert_eq!(options.get_u32(RepeatOptions::MONTH), Some(3));
+        assert!(options.get_bool(RepeatOptions::LEAP));
+        // 类型不符时读不出来，但原样保留。
+        assert_eq!(options.get_u32(RepeatOptions::INTERVAL), None);
+        options.retain_rule_keys(&[RepeatOptions::MONTH]);
+        assert_eq!(
+            serde_json::to_value(&options).unwrap(),
+            serde_json::json!({ "month": 3, "future": { "x": 1 } })
+        );
+        options.set_u32(RepeatOptions::MONTH, None);
+        options.set_bool(RepeatOptions::INCLUDE_LEAP, false);
+        assert_eq!(options.to_json(), r#"{"future":{"x":1}}"#);
+        assert!(RepeatOptions::from_json("[1]").is_none());
+        assert!(RepeatOptions::from_json("oops").is_none());
+    }
 }

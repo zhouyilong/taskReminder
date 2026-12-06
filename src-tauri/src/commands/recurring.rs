@@ -5,7 +5,7 @@ use tauri::State;
 
 use crate::commands::{into_api, ApiResult};
 use crate::kinds::{ReminderAction, RepeatMode, TaskStatus, TaskType};
-use crate::models::RecurringTask;
+use crate::models::{RecurringTask, RepeatOptions};
 use crate::state::AppState;
 use crate::{holidays, recurrence, time};
 
@@ -31,29 +31,14 @@ pub struct CreateRecurringPayload {
     /// 共提醒几次（v2.2），空为不限。
     #[serde(default)]
     remaining_count: Option<i64>,
+    /// 新重复规则的附加参数（v3.2.0）。
+    #[serde(default)]
+    repeat_options: Option<RepeatOptions>,
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RecurringPreview {
-    task_id: String,
-    times: Vec<String>,
-    /// 其中的临时提醒（v2.2.4）；被它替代的那一次已从 `times` 中去掉。
-    #[serde(skip_serializing_if = "Option::is_none")]
-    temp_time: Option<String>,
-}
-
-#[tauri::command]
-pub fn list_recurring_tasks(state: State<AppState>) -> ApiResult<Vec<RecurringTask>> {
-    into_api(state.db.list_recurring_tasks())
-}
-
-#[tauri::command]
-pub fn create_recurring_task(
-    state: State<AppState>,
-    payload: CreateRecurringPayload,
-) -> ApiResult<RecurringTask> {
-    let mut draft = RecurringTask {
+/// 表单草稿转成待保存的循环提醒（尚未校验、未计算下次触发）。
+fn draft_from_payload(payload: CreateRecurringPayload) -> RecurringTask {
+    RecurringTask {
         id: String::new(),
         description: payload.description.trim().to_string(),
         task_type: TaskType::Recurring,
@@ -85,7 +70,31 @@ pub fn create_recurring_task(
         remaining_count: payload.remaining_count,
         temp_trigger: None,
         temp_replaces: None,
-    };
+        repeat_options: payload.repeat_options,
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecurringPreview {
+    task_id: String,
+    times: Vec<String>,
+    /// 其中的临时提醒（v2.2.4）；被它替代的那一次已从 `times` 中去掉。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    temp_time: Option<String>,
+}
+
+#[tauri::command]
+pub fn list_recurring_tasks(state: State<AppState>) -> ApiResult<Vec<RecurringTask>> {
+    into_api(state.db.list_recurring_tasks())
+}
+
+#[tauri::command]
+pub fn create_recurring_task(
+    state: State<AppState>,
+    payload: CreateRecurringPayload,
+) -> ApiResult<RecurringTask> {
+    let mut draft = draft_from_payload(payload);
     into_api(recurrence::sanitize_recurring_task(&mut draft))?;
     draft.next_trigger = into_api(recurrence::compute_next_trigger(&draft, None))?;
     if recurrence::has_ended(&draft) {
@@ -242,6 +251,24 @@ pub fn delete_recurring_task(state: State<AppState>, id: String) -> ApiResult<()
     )?;
     into_api(state.sync.notify_local_change())?;
     Ok(())
+}
+
+/// 按表单草稿预估接下来几次触发时间（v3.2.0），新建或编辑时预览农历、隔周等规则；
+/// 规则无效时返回原因。最多 10 次，不早于现在。
+#[tauri::command]
+pub fn preview_recurring_rule(
+    payload: CreateRecurringPayload,
+    count: Option<usize>,
+) -> ApiResult<Vec<String>> {
+    let mut draft = draft_from_payload(payload);
+    into_api(recurrence::sanitize_recurring_task(&mut draft))?;
+    draft.next_trigger = into_api(recurrence::compute_next_trigger(&draft, None))?;
+    let until = time::now() + chrono::Duration::days(366 * 20);
+    into_api(recurrence::upcoming_triggers(
+        &draft,
+        until,
+        count.unwrap_or(3).min(10),
+    ))
 }
 
 /// 预估每个循环提醒在 `until`（含）之前的触发时间，每个任务最多 `limit` 个。

@@ -51,6 +51,7 @@ fn sample_recurring() -> RecurringTask {
         remaining_count: None,
         temp_trigger: None,
         temp_replaces: None,
+        repeat_options: None,
     }
 }
 

@@ -14,9 +14,12 @@ use serde::{Deserialize, Serialize};
 use crate::db::DbManager;
 use crate::errors::AppError;
 use crate::kinds::{RepeatMode, TaskStatus};
-use crate::models::{RecurringTask, ReminderRecord, Task, DEFAULT_AUTO_BACKUP_KEEP, PRIORITY_MAX};
+use crate::models::{
+    RecurringTask, ReminderRecord, RepeatOptions, Task, DEFAULT_AUTO_BACKUP_KEEP, PRIORITY_MAX,
+};
 use crate::recurrence::{self, weekday_mask};
 use crate::time::{self, format_datetime, parse_datetime_any};
+use task_reminder_core::lunar;
 
 pub const BACKUP_APP_ID: &str = "TaskReminder";
 pub const BACKUP_FORMAT_VERSION: u32 = 1;
@@ -178,10 +181,76 @@ fn weekday_text(mask: i64) -> String {
     }
 }
 
+fn option_u32(task: &RecurringTask, key: &str) -> Option<u32> {
+    task.repeat_options.as_ref()?.get_u32(key)
+}
+
+fn option_flag(task: &RecurringTask, key: &str) -> bool {
+    task.repeat_options
+        .as_ref()
+        .is_some_and(|options| options.get_bool(key))
+}
+
+fn number_or_dash(value: Option<impl ToString>) -> String {
+    value.map_or_else(|| "-".to_string(), |v| v.to_string())
+}
+
+/// 每隔几周的周几说明，如“的周一、三”“每天”。
+fn every_weeks_days(mask: i64) -> String {
+    match mask & recurrence::WEEKDAY_MASK_ALL {
+        0b111_1111 => "每天".to_string(),
+        mask => format!("的{}", weekday_text(mask).trim_start_matches('每')),
+    }
+}
+
 /// 循环规则的中文描述，与前端 `formatRecurringRule` 一致。
 pub fn describe_rule(task: &RecurringTask) -> String {
     let time = task.schedule_time.as_deref().unwrap_or("-");
     match &task.repeat_mode {
+        RepeatMode::Yearly => format!(
+            "每年 {} 月 {} 日 {}",
+            number_or_dash(option_u32(task, RepeatOptions::MONTH)),
+            number_or_dash(task.schedule_day),
+            time
+        ),
+        RepeatMode::LunarYearly => {
+            let month = option_u32(task, RepeatOptions::MONTH).unwrap_or(0);
+            let day = task
+                .schedule_day
+                .and_then(|d| u32::try_from(d).ok())
+                .unwrap_or(0);
+            let leap = option_flag(task, RepeatOptions::LEAP);
+            let suffix = if option_flag(task, RepeatOptions::INCLUDE_LEAP) {
+                "（含闰月）"
+            } else {
+                ""
+            };
+            format!(
+                "每年农历{}{}{} {}",
+                lunar::month_name(month, leap),
+                lunar::day_name(day),
+                suffix,
+                time
+            )
+        }
+        RepeatMode::EveryNWeeks => format!(
+            "每 {} 周{} {}",
+            number_or_dash(option_u32(task, RepeatOptions::INTERVAL)),
+            every_weeks_days(weekday_mask(task).unwrap_or(0)),
+            time
+        ),
+        RepeatMode::EveryNMonths => {
+            let every = match option_u32(task, RepeatOptions::INTERVAL) {
+                Some(3) => "每季度".to_string(),
+                interval => format!("每 {} 个月", number_or_dash(interval)),
+            };
+            format!(
+                "{} {} 日 {}",
+                every,
+                number_or_dash(task.schedule_day),
+                time
+            )
+        }
         RepeatMode::Daily => format!("每天 {}", time),
         RepeatMode::Workday => format!("法定工作日 {}", time),
         RepeatMode::MonthlyLastDay => format!("每月最后一天 {}", time),
@@ -426,25 +495,46 @@ fn ics_rrule(task: &RecurringTask) -> Option<String> {
                 .collect();
             Some(format!("FREQ=WEEKLY;BYDAY={}", days.join(",")))
         }
-        RepeatMode::Monthly => {
-            let day = task.schedule_day?.clamp(1, 31);
-            if day <= 28 {
-                Some(format!("FREQ=MONTHLY;BYMONTHDAY={}", day))
-            } else {
-                // 与应用一致：当月没有这一天时在月末提醒。
-                let days: Vec<String> = (28..=day).map(|d| d.to_string()).collect();
-                Some(format!(
-                    "FREQ=MONTHLY;BYMONTHDAY={};BYSETPOS=-1",
-                    days.join(",")
-                ))
-            }
+        RepeatMode::Monthly => Some(format!("FREQ=MONTHLY;{}", ics_month_day(task)?)),
+        RepeatMode::EveryNMonths => Some(format!(
+            "FREQ=MONTHLY;INTERVAL={};{}",
+            option_u32(task, RepeatOptions::INTERVAL)?,
+            ics_month_day(task)?
+        )),
+        RepeatMode::Yearly => Some(format!(
+            "FREQ=YEARLY;BYMONTH={};{}",
+            option_u32(task, RepeatOptions::MONTH)?,
+            ics_month_day(task)?
+        )),
+        RepeatMode::EveryNWeeks => {
+            let mask = weekday_mask(task)?;
+            let days: Vec<&str> = (0..7)
+                .filter(|index| mask & (1 << index) != 0)
+                .map(|index| ICS_WEEKDAYS[index])
+                .collect();
+            Some(format!(
+                "FREQ=WEEKLY;INTERVAL={};WKST=MO;BYDAY={}",
+                option_u32(task, RepeatOptions::INTERVAL)?,
+                days.join(",")
+            ))
         }
+        // 日历规则不支持农历、Cron 与区间间隔，这些不导出。
         _ => None,
     }
     .map(|rule| match ics_end_clause(task) {
         Some(end) => format!("{};{}", rule, end),
         None => rule,
     })
+}
+
+/// 每月几号的 `BYMONTHDAY`；与应用一致，当月没有这一天时在月末提醒。
+fn ics_month_day(task: &RecurringTask) -> Option<String> {
+    let day = task.schedule_day?.clamp(1, 31);
+    if day <= 28 {
+        return Some(format!("BYMONTHDAY={}", day));
+    }
+    let days: Vec<String> = (28..=day).map(|d| d.to_string()).collect();
+    Some(format!("BYMONTHDAY={};BYSETPOS=-1", days.join(",")))
 }
 
 /// 结束条件（v2.2）对应的 `UNTIL` / `COUNT`（两者不能同时出现）：同时设置时按先到的一个。
@@ -779,6 +869,7 @@ mod tests {
             remaining_count: None,
             temp_trigger: None,
             temp_replaces: None,
+            repeat_options: None,
         }
     }
 
@@ -952,6 +1043,88 @@ mod tests {
         for line in ics.split("\r\n") {
             assert!(line.len() <= 75, "line too long: {}", line);
         }
+    }
+
+    fn with_options(mode: &str, day: Option<i64>, options: serde_json::Value) -> RecurringTask {
+        let mut task = sample_recurring(mode);
+        task.schedule_day = day;
+        task.repeat_options = serde_json::from_value(options).unwrap();
+        task
+    }
+
+    #[test]
+    fn new_modes_describe_and_export_rules() {
+        let yearly = with_options("YEARLY", Some(29), serde_json::json!({ "month": 2 }));
+        assert_eq!(describe_rule(&yearly), "每年 2 月 29 日 17:30");
+        assert_eq!(
+            ics_rrule(&yearly).as_deref(),
+            Some("FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=28,29;BYSETPOS=-1")
+        );
+
+        let lunar = with_options("LUNAR_YEARLY", Some(15), serde_json::json!({ "month": 8 }));
+        assert_eq!(describe_rule(&lunar), "每年农历八月十五 17:30");
+        assert_eq!(ics_rrule(&lunar), None, "日历规则不支持农历");
+        let leap = with_options(
+            "LUNAR_YEARLY",
+            Some(1),
+            serde_json::json!({ "month": 6, "leap": true }),
+        );
+        assert_eq!(describe_rule(&leap), "每年农历闰六月初一 17:30");
+        let both = with_options(
+            "LUNAR_YEARLY",
+            Some(1),
+            serde_json::json!({ "month": 6, "includeLeap": true }),
+        );
+        assert_eq!(describe_rule(&both), "每年农历六月初一（含闰月） 17:30");
+
+        let weeks = with_options("EVERY_N_WEEKS", None, serde_json::json!({ "interval": 2 }));
+        assert_eq!(describe_rule(&weeks), "每 2 周的周一、三、五 17:30");
+        assert_eq!(
+            ics_rrule(&weeks).as_deref(),
+            Some("FREQ=WEEKLY;INTERVAL=2;WKST=MO;BYDAY=MO,WE,FR")
+        );
+
+        let quarterly = with_options(
+            "EVERY_N_MONTHS",
+            Some(15),
+            serde_json::json!({ "interval": 3 }),
+        );
+        assert_eq!(describe_rule(&quarterly), "每季度 15 日 17:30");
+        assert_eq!(
+            ics_rrule(&quarterly).as_deref(),
+            Some("FREQ=MONTHLY;INTERVAL=3;BYMONTHDAY=15")
+        );
+        let half = with_options(
+            "EVERY_N_MONTHS",
+            Some(1),
+            serde_json::json!({ "interval": 6 }),
+        );
+        assert_eq!(describe_rule(&half), "每 6 个月 1 日 17:30");
+    }
+
+    #[test]
+    fn json_backup_keeps_repeat_options() {
+        let (source, source_dir) = temp_db();
+        let mut draft = with_options(
+            "LUNAR_YEARLY",
+            Some(15),
+            serde_json::json!({ "month": 8, "future": true }),
+        );
+        recurrence::sanitize_recurring_task(&mut draft).unwrap();
+        source.create_recurring_task(&draft).unwrap();
+        let json = render_json(&build_backup(&source, "3.2.0").unwrap()).unwrap();
+
+        let (target, target_dir) = temp_db();
+        import_backup(&target, &parse_backup(&json).unwrap()).unwrap();
+        let imported = target.list_recurring_tasks().unwrap();
+        assert_eq!(imported.len(), 1);
+        assert_eq!(imported[0].repeat_mode, RepeatMode::LunarYearly);
+        assert_eq!(
+            serde_json::to_value(imported[0].repeat_options.as_ref().unwrap()).unwrap(),
+            serde_json::json!({ "month": 8, "future": true })
+        );
+        let _ = std::fs::remove_dir_all(source_dir);
+        let _ = std::fs::remove_dir_all(target_dir);
     }
 
     #[test]

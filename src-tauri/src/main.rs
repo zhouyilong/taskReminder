@@ -84,6 +84,7 @@ fn main() {
             trash::restore_recurring_task,
             trash::purge_trash,
             recurring::preview_recurring_triggers,
+            recurring::preview_recurring_rule,
             recurring::check_holiday_updates,
             settings::get_settings,
             settings::save_settings,

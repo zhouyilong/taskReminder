@@ -35,24 +35,169 @@
     <label class="field-label">时间</label>
     <DateTimeInput type="time" v-model="draft.scheduleTime" label="循环提醒时间" style="width: 140px" />
   </template>
+  <template v-else-if="draft.mode === 'YEARLY'">
+    <label class="field-label">每年</label>
+    <select class="select" v-model.number="draft.scheduleMonth" aria-label="月份" style="width: 84px">
+      <option v-for="month in 12" :key="month" :value="month">{{ month }} 月</option>
+    </select>
+    <select class="select" v-model.number="draft.scheduleDay" aria-label="日期" style="width: 84px">
+      <option v-for="day in maxSolarDay(draft.scheduleMonth)" :key="day" :value="day">{{ day }} 日</option>
+    </select>
+    <label class="field-label">时间</label>
+    <DateTimeInput type="time" v-model="draft.scheduleTime" label="循环提醒时间" style="width: 140px" />
+    <span v-if="draft.scheduleMonth === 2 && draft.scheduleDay === 29" class="field-hint">平年在 2 月 28 日提醒</span>
+  </template>
+  <template v-else-if="draft.mode === 'LUNAR_YEARLY'">
+    <label class="field-label">农历</label>
+    <select class="select" v-model.number="draft.scheduleMonth" aria-label="农历月份" style="width: 84px">
+      <option v-for="month in LUNAR_MONTH_OPTIONS" :key="month.value" :value="month.value">{{ month.label }}</option>
+    </select>
+    <select class="select" v-model.number="draft.scheduleDay" aria-label="农历日期" style="width: 84px">
+      <option v-for="day in LUNAR_DAY_OPTIONS" :key="day.value" :value="day.value">{{ day.label }}</option>
+    </select>
+    <label><input type="checkbox" v-model="draft.lunarLeap" /> 闰月</label>
+    <label v-if="!draft.lunarLeap"><input type="checkbox" v-model="draft.lunarIncludeLeap" /> 闰月也提醒</label>
+    <label class="field-label">时间</label>
+    <DateTimeInput type="time" v-model="draft.scheduleTime" label="循环提醒时间" style="width: 140px" />
+    <span class="field-hint">{{ lunarHint }}</span>
+  </template>
+  <template v-else-if="draft.mode === 'EVERY_N_WEEKS'">
+    <label class="field-label">每</label>
+    <input
+      class="input"
+      type="number"
+      :min="MIN_REPEAT_INTERVAL"
+      :max="MAX_WEEK_INTERVAL"
+      v-model.number="draft.weekInterval"
+      aria-label="间隔周数"
+      style="width: 70px"
+    />
+    <span class="field-unit">周</span>
+    <WeekdayPicker v-model="draft.scheduleWeekdays" />
+    <label class="field-label">从</label>
+    <select class="select" v-model="draft.weekAnchor" aria-label="起始周" style="width: 130px">
+      <option v-for="week in weekAnchors" :key="week.value" :value="week.value">{{ week.label }}</option>
+    </select>
+    <label class="field-label">时间</label>
+    <DateTimeInput type="time" v-model="draft.scheduleTime" label="循环提醒时间" style="width: 140px" />
+  </template>
+  <template v-else-if="draft.mode === 'EVERY_N_MONTHS'">
+    <label class="field-label">每</label>
+    <select class="select" v-model.number="draft.monthInterval" aria-label="间隔月数" style="width: 140px">
+      <option v-for="months in monthIntervals" :key="months.value" :value="months.value">{{ months.label }}</option>
+    </select>
+    <label class="field-label">几号</label>
+    <input class="input" type="number" min="1" max="31" v-model.number="draft.scheduleDay" style="width: 80px" />
+    <label class="field-label">从</label>
+    <select class="select" v-model="draft.monthAnchor" aria-label="起始月" style="width: 120px">
+      <option v-for="month in monthAnchors" :key="month.value" :value="month.value">{{ month.label }}</option>
+    </select>
+    <label class="field-label">时间</label>
+    <DateTimeInput type="time" v-model="draft.scheduleTime" label="循环提醒时间" style="width: 140px" />
+  </template>
   <template v-else>
     <label class="field-label">Cron</label>
     <input class="input" v-model="draft.cronExpression" placeholder="分 时 日 月 周，如 0 9 * * 1-5（周一至周五 9 点）" style="flex: 1" />
   </template>
+  <span v-if="previewText" class="field-hint recurring-preview">接下来：{{ previewText }}</span>
+  <span v-else-if="previewError" class="field-hint is-warning recurring-preview">{{ previewError }}</span>
 </template>
 
 <script setup lang="ts">
 // 循环提醒各模式的规则字段，新建表单与编辑弹窗共用；直接修改传入的草稿对象。
-import { computed } from "vue";
+import { computed, onBeforeUnmount, ref, watch } from "vue";
 import WeekdayPicker from "./WeekdayPicker.vue";
 import DateTimeInput from "./DateTimeInput.vue";
-import { formatMonthEndWorkdayHint, formatWorkdayHint, workdayDraftWarning, type RecurringDraft } from "../recurring";
+import { api } from "../api";
+import { errorMessage } from "../format";
+import { LUNAR_DAY_OPTIONS, LUNAR_MONTH_OPTIONS } from "../lunar";
+import {
+  MAX_MONTH_INTERVAL,
+  MAX_WEEK_INTERVAL,
+  MIN_REPEAT_INTERVAL,
+  buildRecurringPayload,
+  formatMonthEndWorkdayHint,
+  formatTriggerPreview,
+  formatWorkdayHint,
+  maxSolarDay,
+  monthAnchorOptions,
+  usesRepeatOptions,
+  validateRecurringDraft,
+  weekAnchorOptions,
+  workdayDraftWarning,
+  type RecurringDraft
+} from "../recurring";
 import { useAppData } from "../composables/useAppData";
 
-defineProps<{ draft: RecurringDraft }>();
+const props = defineProps<{ draft: RecurringDraft }>();
 
 const { holidayYears } = useAppData();
 const workdayHint = computed(() => formatWorkdayHint(holidayYears.value));
 const workdayWarning = computed(() => workdayDraftWarning(holidayYears.value));
 const monthEndHint = computed(() => formatMonthEndWorkdayHint(holidayYears.value));
+
+const lunarHint = computed(() =>
+  props.draft.lunarLeap ? "当年没有这个闰月时在同名月份提醒" : "小月没有三十时在廿九提醒"
+);
+const weekAnchors = computed(() => weekAnchorOptions(props.draft.weekAnchor));
+const monthAnchors = computed(() => monthAnchorOptions(props.draft.monthAnchor));
+const monthIntervals = Array.from({ length: MAX_MONTH_INTERVAL - MIN_REPEAT_INTERVAL + 1 }, (_, index) => {
+  const value = index + MIN_REPEAT_INTERVAL;
+  const extra = value === 3 ? "（每季度）" : value === 6 ? "（每半年）" : "";
+  return { value, label: `${value} 个月${extra}` };
+});
+
+// 公历每年：换月份后日期超出当月天数时取当月最后一天。
+watch(
+  () => props.draft.scheduleMonth,
+  month => {
+    if (props.draft.mode === "YEARLY" && props.draft.scheduleDay > maxSolarDay(month)) {
+      props.draft.scheduleDay = maxSolarDay(month);
+    }
+  }
+);
+
+// 新重复规则：按草稿向后端预估接下来几次（农历等规则在前端不好心算）。
+const previewText = ref("");
+const previewError = ref("");
+let previewTimer: ReturnType<typeof setTimeout> | null = null;
+let previewSeq = 0;
+
+const refreshPreview = async () => {
+  const seq = ++previewSeq;
+  previewText.value = "";
+  previewError.value = "";
+  if (!usesRepeatOptions(props.draft.mode) || validateRecurringDraft(props.draft)) {
+    return;
+  }
+  try {
+    const times = await api.previewRecurringRule(buildRecurringPayload(props.draft), 3);
+    if (seq === previewSeq) previewText.value = formatTriggerPreview(times);
+  } catch (error) {
+    if (seq === previewSeq) previewError.value = errorMessage(error);
+  }
+};
+
+watch(
+  () => props.draft,
+  () => {
+    if (previewTimer) clearTimeout(previewTimer);
+    previewTimer = setTimeout(() => {
+      previewTimer = null;
+      void refreshPreview();
+    }, 250);
+  },
+  { deep: true, immediate: true }
+);
+
+onBeforeUnmount(() => {
+  if (previewTimer) clearTimeout(previewTimer);
+  previewSeq += 1;
+});
 </script>
+
+<style scoped>
+.recurring-preview {
+  flex-basis: 100%;
+}
+</style>

@@ -6,7 +6,9 @@
     <div class="form-row compact">
       <label class="field-label">模式</label>
       <select class="select" v-model="draft.mode" style="width: 180px">
-        <option v-for="mode in recurringModeOptions" :key="mode.value" :value="mode.value">{{ mode.label }}</option>
+        <option v-for="mode in modeChoices" :key="mode.value" :value="mode.value" :disabled="mode.disabled">
+          {{ mode.label }}
+        </option>
       </select>
     </div>
     <div class="form-row compact">
@@ -36,10 +38,12 @@ import {
   buildRecurringPayload,
   createRecurringDraft,
   draftFromRecurringTask,
-  recurringModeOptions,
-  validateRecurringDraft
+  recurringModeChoices,
+  validateRecurringForSave
 } from "../recurring";
+import { SYNC_FEATURE_RECURRING_REPEAT_OPTIONS } from "../cloudMode";
 import { useAppData } from "../composables/useAppData";
+import { useCloud } from "../composables/useCloud";
 import { useDialogs } from "../composables/useDialogs";
 import { useItemActions } from "../composables/useItemActions";
 
@@ -51,6 +55,10 @@ const tagSuggestions = computed(() =>
 const { confirmDeleteRecurring } = useItemActions();
 
 const draft = reactive(createRecurringDraft());
+
+const { canUseSyncFeature } = useCloud();
+const repeatOptionsSupported = computed(() => canUseSyncFeature(SYNC_FEATURE_RECURRING_REPEAT_OPTIONS));
+const modeChoices = computed(() => recurringModeChoices(repeatOptionsSupported.value));
 
 watch(
   () => recurringEditor.open,
@@ -73,7 +81,7 @@ const save = async () => {
     close();
     return;
   }
-  const error = validateRecurringDraft(draft);
+  const error = validateRecurringForSave(draft, repeatOptionsSupported.value);
   if (error) {
     alert(error);
     return;

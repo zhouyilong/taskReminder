@@ -361,6 +361,47 @@ test("循环提醒的结束条件", async ({ app }) => {
   expect(create.args.payload).toMatchObject({ description: "吃药", repeatMode: "DAILY", endsOn: "2099-12-31", remainingCount: 7 });
 });
 
+test("新建每年农历提醒：预览下次日期并提交附加参数", async ({ app }) => {
+  await app.locator(".sidebar").getByText("循环提醒").click();
+  const form = app.locator(".form-card");
+  await form.locator("input[data-shortcut='new']").fill("妈妈生日");
+  await form.locator("select").first().selectOption({ label: "每年（农历）" });
+  await form.getByLabel("农历月份").selectOption({ label: "八月" });
+  await form.getByLabel("农历日期").selectOption({ label: "十五" });
+  await expect(form.locator(".recurring-preview")).toContainText("接下来：2027-09-15 周三 20:00");
+  const [preview] = (await invokeCalls(app, "preview_recurring_rule")).slice(-1);
+  expect(preview.args.payload).toMatchObject({ repeatMode: "LUNAR_YEARLY", scheduleDay: 15, repeatOptions: { month: 8 } });
+
+  await form.getByRole("button", { name: "添加提醒" }).click();
+  await expect(app.locator(".table-row", { hasText: "妈妈生日" })).toContainText("每年农历八月十五");
+  const [create] = await invokeCalls(app, "create_recurring_task");
+  expect(create.args.payload).toMatchObject({
+    description: "妈妈生日",
+    repeatMode: "LUNAR_YEARLY",
+    scheduleDay: 15,
+    repeatOptions: { month: 8 }
+  });
+});
+
+test("新建每隔几周提醒：选择间隔、周几与起始周", async ({ app }) => {
+  await app.locator(".sidebar").getByText("循环提醒").click();
+  const form = app.locator(".form-card");
+  await form.locator("input[data-shortcut='new']").fill("双周例会");
+  await form.locator("select").first().selectOption({ label: "每隔几周" });
+  await form.getByLabel("间隔周数").fill("2");
+  await form.getByLabel("起始周").selectOption({ label: "下周" });
+  await form.getByRole("button", { name: "添加提醒" }).click();
+  const [create] = await invokeCalls(app, "create_recurring_task");
+  expect(create.args.payload).toMatchObject({
+    description: "双周例会",
+    repeatMode: "EVERY_N_WEEKS",
+    repeatOptions: { interval: 2 }
+  });
+  const anchor = (create.args.payload as { repeatOptions: { anchor: string } }).repeatOptions.anchor;
+  expect(new Date(`${anchor}T00:00:00`).getDay()).toBe(1);
+  await expect(app.locator(".table-row", { hasText: "双周例会" })).toContainText("每 2 周的周一至周五");
+});
+
 test("自然语言识别循环提醒的次数", async ({ app }) => {
   const input = app.locator(".composer-input");
   await input.fill("每天8点 吃药 共7次");

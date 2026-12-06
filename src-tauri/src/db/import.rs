@@ -88,9 +88,9 @@ impl DbManager {
                     last_triggered, next_trigger, is_paused, start_time, end_time,
                     repeat_mode, schedule_time, schedule_weekday, schedule_day, cron_expression,
                     updated_at, deleted_at, schedule_weekdays, tags, ends_on, remaining_count,
-                    temp_trigger, temp_replaces
+                    temp_trigger, temp_replaces, repeat_options
                  )
-                 VALUES (?, ?, 'RECURRING', 'PENDING', ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 VALUES (?, ?, 'RECURRING', 'PENDING', ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                  ON CONFLICT(id) DO UPDATE SET
                     description = excluded.description, type = excluded.type, status = excluded.status,
                     created_at = excluded.created_at, completed_at = excluded.completed_at,
@@ -103,7 +103,8 @@ impl DbManager {
                     deleted_at = excluded.deleted_at, schedule_weekdays = excluded.schedule_weekdays,
                     tags = excluded.tags, ends_on = excluded.ends_on,
                     remaining_count = excluded.remaining_count,
-                    temp_trigger = excluded.temp_trigger, temp_replaces = excluded.temp_replaces",
+                    temp_trigger = excluded.temp_trigger, temp_replaces = excluded.temp_replaces,
+                    repeat_options = excluded.repeat_options",
                 params![
                     task.id,
                     task.description.trim(),
@@ -127,6 +128,7 @@ impl DbManager {
                     task.remaining_count.map(|count| count.max(0)),
                     task.temp_trigger,
                     task.temp_replaces,
+                    super::recurring::repeat_options_to_db(task.repeat_options.as_ref()),
                 ],
             )?;
             self.mark_pending(&tx, "recurring_tasks", &task.id)?;

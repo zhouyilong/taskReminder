@@ -140,6 +140,14 @@ string_enum! {
         MonthlyLastDay => "MONTHLY_LAST_DAY",
         /// 每月最后一个法定工作日（v2.1）。
         MonthlyLastWorkday => "MONTHLY_LAST_WORKDAY",
+        /// 每年公历某月某日（v3.2.0，月份在 `repeat_options.month`）。
+        Yearly => "YEARLY",
+        /// 每年农历某月某日（v3.2.0）。
+        LunarYearly => "LUNAR_YEARLY",
+        /// 每隔 N 周的周几（v3.2.0，间隔与锚点周在 `repeat_options`）。
+        EveryNWeeks => "EVERY_N_WEEKS",
+        /// 每隔 N 个月的几号（v3.2.0）。
+        EveryNMonths => "EVERY_N_MONTHS",
     }
 }
 

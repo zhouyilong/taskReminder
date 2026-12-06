@@ -1,0 +1,645 @@
+//! v3.2.0 新增的重复规则：每年（公历 / 农历）、每隔 N 周、每隔 N 个月。
+//!
+//! 日、时间、周几沿用 `schedule_day` / `schedule_time` / `schedule_weekdays`，
+//! 月份、间隔、锚点与闰月选项在 `repeat_options`（见 [`RepeatOptions`]）。
+//! 日期超出当月天数时取月末，与“每月 31 号”一致：公历平年 2 月 29 日取 28 日，农历小月三十取廿九。
+
+use chrono::{Datelike, Duration, NaiveDate, NaiveDateTime};
+use task_reminder_core::lunar;
+
+use super::{
+    first_weekday, month_datetime, parse_time, weekday_bit, weekday_mask, WEEKDAY_MASK_ALL,
+};
+use crate::errors::AppError;
+use crate::models::{RecurringTask, RepeatOptions};
+use crate::time;
+
+pub const MIN_INTERVAL: u32 = 2;
+pub const MAX_WEEK_INTERVAL: u32 = 52;
+pub const MAX_MONTH_INTERVAL: u32 = 12;
+
+fn invalid(message: impl Into<String>) -> AppError {
+    AppError::Invalid(message.into())
+}
+
+fn options_of(task: &RecurringTask) -> RepeatOptions {
+    task.repeat_options.clone().unwrap_or_default()
+}
+
+/// 写回附加参数：只保留本模式用到的规则键（其他未知键原样保留），为空时存 NULL。
+fn store_options(task: &mut RecurringTask, mut options: RepeatOptions, keep: &[&str]) {
+    options.retain_rule_keys(keep);
+    task.repeat_options = (!options.is_empty()).then_some(options);
+}
+
+/// 旧模式不使用规则键：删掉残留的（例如从“每年”改成“每天”），保留其他键。
+pub(super) fn clear_rule_options(task: &mut RecurringTask) {
+    let options = options_of(task);
+    store_options(task, options, &[]);
+}
+
+fn require_time(task: &RecurringTask, mode_label: &str) -> Result<(), AppError> {
+    if task.schedule_time.is_none() {
+        return Err(invalid(format!("{}模式需要设置触发时间", mode_label)));
+    }
+    Ok(())
+}
+
+fn require_interval(options: &RepeatOptions, max: u32, unit: &str) -> Result<u32, AppError> {
+    options
+        .get_u32(RepeatOptions::INTERVAL)
+        .filter(|value| (MIN_INTERVAL..=max).contains(value))
+        .ok_or_else(|| invalid(format!("间隔需为 {} 到 {} {}", MIN_INTERVAL, max, unit)))
+}
+
+/// 公历月份的最多天数（按闰年算，2 月为 29 天）。
+fn max_solar_day(month: u32) -> u32 {
+    match month {
+        2 => 29,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    }
+}
+
+fn clear_unused_fields(task: &mut RecurringTask) {
+    task.start_time = None;
+    task.end_time = None;
+    task.cron_expression = None;
+}
+
+pub(super) fn sanitize_yearly(task: &mut RecurringTask) -> Result<(), AppError> {
+    require_time(task, "每年")?;
+    let options = options_of(task);
+    let month = options
+        .get_u32(RepeatOptions::MONTH)
+        .filter(|month| (1..=12).contains(month))
+        .ok_or_else(|| invalid("每年模式需要设置月份（1 到 12）"))?;
+    let day = task
+        .schedule_day
+        .ok_or_else(|| invalid("每年模式需要设置几号"))?;
+    if !(1..=i64::from(max_solar_day(month))).contains(&day) {
+        return Err(invalid(format!("{} 月没有 {} 日", month, day)));
+    }
+    clear_unused_fields(task);
+    task.schedule_weekday = None;
+    task.schedule_weekdays = None;
+    store_options(task, options, &[RepeatOptions::MONTH]);
+    Ok(())
+}
+
+pub(super) fn sanitize_lunar_yearly(task: &mut RecurringTask) -> Result<(), AppError> {
+    require_time(task, "农历每年")?;
+    let mut options = options_of(task);
+    options
+        .get_u32(RepeatOptions::MONTH)
+        .filter(|month| (1..=12).contains(month))
+        .ok_or_else(|| invalid("农历每年模式需要设置月份（正月到腊月）"))?;
+    let day = task
+        .schedule_day
+        .ok_or_else(|| invalid("农历每年模式需要设置日期"))?;
+    if !(1..=30).contains(&day) {
+        return Err(invalid("农历日期需在初一到三十之间"));
+    }
+    // 目标本身是闰月时，“闰月也提醒”没有意义。
+    if options.get_bool(RepeatOptions::LEAP) {
+        options.set_bool(RepeatOptions::INCLUDE_LEAP, false);
+    }
+    clear_unused_fields(task);
+    task.schedule_weekday = None;
+    task.schedule_weekdays = None;
+    store_options(
+        task,
+        options,
+        &[
+            RepeatOptions::MONTH,
+            RepeatOptions::LEAP,
+            RepeatOptions::INCLUDE_LEAP,
+        ],
+    );
+    Ok(())
+}
+
+/// 某天所在周的周一。
+fn monday_of(date: NaiveDate) -> NaiveDate {
+    date - Duration::days(i64::from(date.weekday().num_days_from_monday()))
+}
+
+fn week_anchor(options: &RepeatOptions) -> Option<NaiveDate> {
+    options
+        .get_str(RepeatOptions::ANCHOR)
+        .and_then(time::parse_date)
+        .map(monday_of)
+}
+
+pub(super) fn sanitize_every_n_weeks(task: &mut RecurringTask) -> Result<(), AppError> {
+    require_time(task, "每隔几周")?;
+    let mut options = options_of(task);
+    require_interval(&options, MAX_WEEK_INTERVAL, "周")?;
+    if let Some(mask) = task.schedule_weekdays {
+        if mask & !WEEKDAY_MASK_ALL != 0 {
+            return Err(invalid("每隔几周模式中的周几无效"));
+        }
+    }
+    let mask = weekday_mask(task).ok_or_else(|| invalid("每隔几周模式需要至少选择一天"))?;
+    // 锚点统一成所在周的周一；没有时从本周开始。
+    let anchor = match options.get_str(RepeatOptions::ANCHOR) {
+        None => monday_of(time::now().date()),
+        Some(_) => week_anchor(&options).ok_or_else(|| invalid("起始周格式无效"))?,
+    };
+    options.set_str(RepeatOptions::ANCHOR, Some(time::format_date(&anchor)));
+    task.schedule_weekdays = Some(mask);
+    task.schedule_weekday = first_weekday(mask);
+    task.schedule_day = None;
+    clear_unused_fields(task);
+    store_options(
+        task,
+        options,
+        &[RepeatOptions::INTERVAL, RepeatOptions::ANCHOR],
+    );
+    Ok(())
+}
+
+/// `YYYY-MM` 形式的锚点月。
+fn month_anchor(options: &RepeatOptions) -> Option<(i32, u32)> {
+    let text = options.get_str(RepeatOptions::ANCHOR)?;
+    let (year, month) = text.trim().split_once('-')?;
+    let year: i32 = year.parse().ok()?;
+    let month: u32 = month.parse().ok()?;
+    ((1..=12).contains(&month) && (1900..=9999).contains(&year)).then_some((year, month))
+}
+
+pub(super) fn sanitize_every_n_months(task: &mut RecurringTask) -> Result<(), AppError> {
+    require_time(task, "每隔几个月")?;
+    let mut options = options_of(task);
+    require_interval(&options, MAX_MONTH_INTERVAL, "个月")?;
+    let day = task
+        .schedule_day
+        .ok_or_else(|| invalid("每隔几个月模式需要设置几号"))?;
+    if !(1..=31).contains(&day) {
+        return Err(invalid("几号必须在 1 到 31 之间"));
+    }
+    let (year, month) = match options.get_str(RepeatOptions::ANCHOR) {
+        None => {
+            let today = time::now().date();
+            (today.year(), today.month())
+        }
+        Some(_) => month_anchor(&options).ok_or_else(|| invalid("起始月格式无效"))?,
+    };
+    options.set_str(
+        RepeatOptions::ANCHOR,
+        Some(format!("{:04}-{:02}", year, month)),
+    );
+    clear_unused_fields(task);
+    task.schedule_weekday = None;
+    task.schedule_weekdays = None;
+    store_options(
+        task,
+        options,
+        &[RepeatOptions::INTERVAL, RepeatOptions::ANCHOR],
+    );
+    Ok(())
+}
+
+fn schedule_clock(task: &RecurringTask) -> Result<chrono::NaiveTime, AppError> {
+    parse_time(
+        task.schedule_time
+            .as_deref()
+            .ok_or_else(|| invalid("缺少触发时间"))?,
+    )
+}
+
+fn schedule_day(task: &RecurringTask) -> Result<u32, AppError> {
+    task.schedule_day
+        .and_then(|day| u32::try_from(day).ok())
+        .filter(|day| *day >= 1)
+        .ok_or_else(|| invalid("缺少日期"))
+}
+
+pub(super) fn compute_yearly_next(
+    task: &RecurringTask,
+    base: NaiveDateTime,
+) -> Result<NaiveDateTime, AppError> {
+    let time = schedule_clock(task)?;
+    let day = schedule_day(task)?;
+    let month = options_of(task)
+        .get_u32(RepeatOptions::MONTH)
+        .ok_or_else(|| invalid("每年模式缺少月份"))?;
+    for year in base.year()..=base.year() + 1 {
+        let candidate = month_datetime(year, month, day, time)?;
+        if candidate > base {
+            return Ok(candidate);
+        }
+    }
+    Err(invalid("每年模式无法计算下次触发时间"))
+}
+
+/// 农历某月某日对应的公历日期；超出当月天数时取月末，当年没有该月（闰月）时为 None。
+fn lunar_date(year: i32, month: u32, day: u32, is_leap: bool) -> Option<NaiveDate> {
+    let days = lunar::month_days(year, month, is_leap)?;
+    lunar::lunar_to_solar(year, month, day.min(days), is_leap)
+}
+
+/// 某个农历年里要提醒的日期（按先后）：常规月，或目标闰月（当年没有时用同名常规月），
+/// 以及勾选“闰月也提醒”时的同名闰月。
+fn lunar_occurrences(year: i32, month: u32, day: u32, options: &RepeatOptions) -> Vec<NaiveDate> {
+    let has_leap = lunar::leap_month(year) == Some(month);
+    let mut dates = Vec::with_capacity(2);
+    if options.get_bool(RepeatOptions::LEAP) && has_leap {
+        dates.extend(lunar_date(year, month, day, true));
+    } else {
+        dates.extend(lunar_date(year, month, day, false));
+        if options.get_bool(RepeatOptions::INCLUDE_LEAP) && has_leap {
+            dates.extend(lunar_date(year, month, day, true));
+        }
+    }
+    dates
+}
+
+pub(super) fn compute_lunar_yearly_next(
+    task: &RecurringTask,
+    base: NaiveDateTime,
+) -> Result<NaiveDateTime, AppError> {
+    let time = schedule_clock(task)?;
+    let day = schedule_day(task)?;
+    let options = options_of(task);
+    let month = options
+        .get_u32(RepeatOptions::MONTH)
+        .ok_or_else(|| invalid("农历每年模式缺少月份"))?;
+    // 公历年初的日期属于上一个农历年，从上一年开始找。
+    let first_year = lunar::solar_to_lunar(base.date()).map_or(base.year(), |date| date.year) - 1;
+    for year in first_year..=first_year + 3 {
+        for date in lunar_occurrences(year, month, day, &options) {
+            let candidate = NaiveDateTime::new(date, time);
+            if candidate > base {
+                return Ok(candidate);
+            }
+        }
+    }
+    Err(invalid(format!(
+        "超出农历数据支持范围（{}–{} 年）",
+        lunar::MIN_YEAR,
+        lunar::MAX_YEAR
+    )))
+}
+
+pub(super) fn compute_every_n_weeks_next(
+    task: &RecurringTask,
+    base: NaiveDateTime,
+) -> Result<NaiveDateTime, AppError> {
+    let time = schedule_clock(task)?;
+    let options = options_of(task);
+    let interval = i64::from(
+        options
+            .get_u32(RepeatOptions::INTERVAL)
+            .filter(|value| *value >= 1)
+            .ok_or_else(|| invalid("每隔几周模式缺少间隔"))?,
+    );
+    let anchor = week_anchor(&options).ok_or_else(|| invalid("每隔几周模式缺少起始周"))?;
+    let mask = weekday_mask(task).ok_or_else(|| invalid("每隔几周模式缺少周几"))?;
+    let start = base.date().max(anchor);
+    // 最多看一个完整周期再多一周，一定能找到下一个选中的日子。
+    for offset in 0..(7 * interval + 7) {
+        let date = start + Duration::days(offset);
+        let weeks = (monday_of(date) - anchor).num_days() / 7;
+        let weekday = i64::from(date.weekday().number_from_monday());
+        let candidate = NaiveDateTime::new(date, time);
+        if weeks % interval == 0 && mask & weekday_bit(weekday) != 0 && candidate > base {
+            return Ok(candidate);
+        }
+    }
+    Err(invalid("每隔几周模式无法计算下次触发时间"))
+}
+
+pub(super) fn compute_every_n_months_next(
+    task: &RecurringTask,
+    base: NaiveDateTime,
+) -> Result<NaiveDateTime, AppError> {
+    let time = schedule_clock(task)?;
+    let day = schedule_day(task)?;
+    let options = options_of(task);
+    let interval = i64::from(
+        options
+            .get_u32(RepeatOptions::INTERVAL)
+            .filter(|value| *value >= 1)
+            .ok_or_else(|| invalid("每隔几个月模式缺少间隔"))?,
+    );
+    let (anchor_year, anchor_month) =
+        month_anchor(&options).ok_or_else(|| invalid("每隔几个月模式缺少起始月"))?;
+    let anchor_index = i64::from(anchor_year) * 12 + i64::from(anchor_month) - 1;
+    let base_index = i64::from(base.year()) * 12 + i64::from(base.month()) - 1;
+    let first = base_index.max(anchor_index);
+    // 当前合格月份的这一天已过时，下一个合格月份在一个周期之后。
+    for index in first..=first + 2 * interval {
+        if (index - anchor_index) % interval == 0 {
+            let year = i32::try_from(index.div_euclid(12)).map_err(|_| invalid("年份超出范围"))?;
+            let month = (index.rem_euclid(12) + 1) as u32;
+            let candidate = month_datetime(year, month, day, time)?;
+            if candidate > base {
+                return Ok(candidate);
+            }
+        }
+    }
+    Err(invalid("每隔几个月模式无法计算下次触发时间"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{compute_next_trigger, sanitize_recurring_task, upcoming_triggers};
+    use super::*;
+    use crate::kinds::{RepeatMode, TaskStatus, TaskType};
+
+    fn dt(value: &str) -> NaiveDateTime {
+        time::parse_datetime_any(value).unwrap()
+    }
+
+    fn task(mode: RepeatMode, day: Option<i64>, options: serde_json::Value) -> RecurringTask {
+        RecurringTask {
+            id: "t".to_string(),
+            description: "test".to_string(),
+            task_type: TaskType::Recurring,
+            status: TaskStatus::Pending,
+            created_at: "2026-01-01T00:00:00".to_string(),
+            completed_at: None,
+            reminder_time: None,
+            updated_at: None,
+            deleted_at: None,
+            interval_minutes: 60,
+            last_triggered: None,
+            next_trigger: String::new(),
+            is_paused: false,
+            start_time: Some("08:00".to_string()),
+            end_time: None,
+            repeat_mode: mode,
+            schedule_time: Some("09:00".to_string()),
+            schedule_weekday: None,
+            schedule_weekdays: None,
+            schedule_day: day,
+            cron_expression: None,
+            tags: Vec::new(),
+            ends_on: None,
+            remaining_count: None,
+            temp_trigger: None,
+            temp_replaces: None,
+            repeat_options: serde_json::from_value(options).unwrap(),
+        }
+    }
+
+    fn next(task: &RecurringTask, base: &str) -> String {
+        compute_next_trigger(task, Some(dt(base))).unwrap()
+    }
+
+    fn series(task: &RecurringTask, from: &str, count: usize) -> Vec<String> {
+        let mut current = dt(from);
+        (0..count)
+            .map(|_| {
+                let value = next(task, &time::format_datetime(&current));
+                current = dt(&value);
+                value[..10].to_string()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn yearly_follows_month_and_day_and_clamps_feb_29() {
+        let t = task(
+            RepeatMode::Yearly,
+            Some(15),
+            serde_json::json!({ "month": 3 }),
+        );
+        assert_eq!(next(&t, "2026-03-15T08:59:00"), "2026-03-15T09:00:00");
+        assert_eq!(next(&t, "2026-03-15T09:00:00"), "2027-03-15T09:00:00");
+        assert_eq!(next(&t, "2026-12-31T23:00:00"), "2027-03-15T09:00:00");
+
+        let leap_day = task(
+            RepeatMode::Yearly,
+            Some(29),
+            serde_json::json!({ "month": 2 }),
+        );
+        assert_eq!(
+            series(&leap_day, "2027-01-01T00:00:00", 3),
+            ["2027-02-28", "2028-02-29", "2029-02-28"]
+        );
+    }
+
+    #[test]
+    fn yearly_validation() {
+        let mut t = task(
+            RepeatMode::Yearly,
+            Some(31),
+            serde_json::json!({ "month": 4 }),
+        );
+        assert!(sanitize_recurring_task(&mut t).is_err(), "4 月没有 31 日");
+        let mut t = task(
+            RepeatMode::Yearly,
+            Some(29),
+            serde_json::json!({ "month": 2 }),
+        );
+        sanitize_recurring_task(&mut t).unwrap();
+        assert_eq!(t.start_time, None);
+        let mut t = task(RepeatMode::Yearly, Some(1), serde_json::json!({}));
+        assert!(sanitize_recurring_task(&mut t).is_err(), "缺少月份");
+    }
+
+    #[test]
+    fn lunar_yearly_regular_month_and_lunar_new_year_boundary() {
+        // 农历八月十五（中秋）。
+        let t = task(
+            RepeatMode::LunarYearly,
+            Some(15),
+            serde_json::json!({ "month": 8 }),
+        );
+        assert_eq!(
+            series(&t, "2025-01-01T00:00:00", 3),
+            ["2025-10-06", "2026-09-25", "2027-09-15"]
+        );
+        // 正月初一：公历年初仍属上一农历年，要找到当年的春节。
+        let spring = task(
+            RepeatMode::LunarYearly,
+            Some(1),
+            serde_json::json!({ "month": 1 }),
+        );
+        assert_eq!(next(&spring, "2026-01-10T00:00:00"), "2026-02-17T09:00:00");
+        assert_eq!(next(&spring, "2026-02-17T09:00:00"), "2027-02-06T09:00:00");
+    }
+
+    #[test]
+    fn lunar_yearly_small_month_and_leap_options() {
+        // 腊月三十：小月取廿九（除夕）。2025 年腊月为小月。
+        let eve = task(
+            RepeatMode::LunarYearly,
+            Some(30),
+            serde_json::json!({ "month": 12 }),
+        );
+        assert_eq!(next(&eve, "2026-01-01T00:00:00"), "2026-02-16T09:00:00");
+
+        // 2025 年闰六月：默认只在常规六月提醒。
+        let june = task(
+            RepeatMode::LunarYearly,
+            Some(1),
+            serde_json::json!({ "month": 6 }),
+        );
+        assert_eq!(next(&june, "2025-06-26T00:00:00"), "2026-07-14T09:00:00");
+        let both = task(
+            RepeatMode::LunarYearly,
+            Some(1),
+            serde_json::json!({ "month": 6, "includeLeap": true }),
+        );
+        assert_eq!(
+            series(&both, "2025-06-01T00:00:00", 3),
+            ["2025-06-25", "2025-07-25", "2026-07-14"]
+        );
+        // 目标为闰六月：有闰六月的年份在闰月，其他年份在常规六月。
+        let leap = task(
+            RepeatMode::LunarYearly,
+            Some(1),
+            serde_json::json!({ "month": 6, "leap": true }),
+        );
+        assert_eq!(
+            series(&leap, "2025-01-01T00:00:00", 2),
+            ["2025-07-25", "2026-07-14"]
+        );
+    }
+
+    #[test]
+    fn lunar_yearly_validation_and_range() {
+        let mut t = task(
+            RepeatMode::LunarYearly,
+            Some(31),
+            serde_json::json!({ "month": 1 }),
+        );
+        assert!(sanitize_recurring_task(&mut t).is_err());
+        let mut t = task(
+            RepeatMode::LunarYearly,
+            Some(1),
+            serde_json::json!({ "month": 6, "leap": true, "includeLeap": true }),
+        );
+        sanitize_recurring_task(&mut t).unwrap();
+        assert!(!t
+            .repeat_options
+            .as_ref()
+            .unwrap()
+            .get_bool(RepeatOptions::INCLUDE_LEAP));
+        let t = task(
+            RepeatMode::LunarYearly,
+            Some(1),
+            serde_json::json!({ "month": 1 }),
+        );
+        assert!(compute_next_trigger(&t, Some(dt("2101-03-01T00:00:00"))).is_err());
+    }
+
+    #[test]
+    fn every_n_weeks_skips_off_weeks() {
+        // 2026-12-07 是周一；每 2 周的周一、周四。
+        let mut t = task(
+            RepeatMode::EveryNWeeks,
+            None,
+            serde_json::json!({ "interval": 2, "anchor": "2026-12-09" }),
+        );
+        t.schedule_weekdays = Some(weekday_bit(1) | weekday_bit(4));
+        sanitize_recurring_task(&mut t).unwrap();
+        let options = t.repeat_options.clone().unwrap();
+        assert_eq!(options.get_str(RepeatOptions::ANCHOR), Some("2026-12-07"));
+        assert_eq!(t.schedule_weekday, Some(1));
+        assert_eq!(
+            series(&t, "2026-12-01T00:00:00", 5),
+            [
+                "2026-12-07",
+                "2026-12-10",
+                "2026-12-21",
+                "2026-12-24",
+                "2027-01-04"
+            ]
+        );
+    }
+
+    #[test]
+    fn every_n_weeks_validation() {
+        let mut t = task(
+            RepeatMode::EveryNWeeks,
+            None,
+            serde_json::json!({ "interval": 1, "anchor": "2026-12-07" }),
+        );
+        t.schedule_weekdays = Some(1);
+        assert!(
+            sanitize_recurring_task(&mut t).is_err(),
+            "间隔 1 周应使用每周模式"
+        );
+        let mut t = task(
+            RepeatMode::EveryNWeeks,
+            None,
+            serde_json::json!({ "interval": 2, "anchor": "2026-12-07" }),
+        );
+        assert!(sanitize_recurring_task(&mut t).is_err(), "未选周几");
+    }
+
+    #[test]
+    fn every_n_months_quarterly_and_month_end() {
+        let t = task(
+            RepeatMode::EveryNMonths,
+            Some(15),
+            serde_json::json!({ "interval": 3, "anchor": "2026-01" }),
+        );
+        assert_eq!(
+            series(&t, "2026-02-01T00:00:00", 4),
+            ["2026-04-15", "2026-07-15", "2026-10-15", "2027-01-15"]
+        );
+        // 锚点在将来：从锚点月开始。
+        assert_eq!(next(&t, "2025-06-01T00:00:00"), "2026-01-15T09:00:00");
+
+        let end = task(
+            RepeatMode::EveryNMonths,
+            Some(31),
+            serde_json::json!({ "interval": 2, "anchor": "2026-12" }),
+        );
+        assert_eq!(
+            series(&end, "2026-12-01T00:00:00", 3),
+            ["2026-12-31", "2027-02-28", "2027-04-30"]
+        );
+    }
+
+    #[test]
+    fn sanitize_keeps_unknown_keys_and_drops_other_rule_keys() {
+        let mut t = task(
+            RepeatMode::EveryNMonths,
+            Some(1),
+            serde_json::json!({ "interval": 6, "month": 3, "advanceDays": 3 }),
+        );
+        sanitize_recurring_task(&mut t).unwrap();
+        let options = serde_json::to_value(t.repeat_options.as_ref().unwrap()).unwrap();
+        assert_eq!(options["interval"], 6);
+        assert_eq!(options["advanceDays"], 3, "后续版本的键原样保留");
+        assert!(options.get("month").is_none());
+        assert!(options["anchor"].is_string(), "缺省时补上起始月");
+
+        // 改回旧模式：规则键清掉，只剩其他键；全空时为 None。
+        let mut daily = t.clone();
+        daily.repeat_mode = RepeatMode::Daily;
+        sanitize_recurring_task(&mut daily).unwrap();
+        assert_eq!(
+            serde_json::to_value(daily.repeat_options.unwrap()).unwrap(),
+            serde_json::json!({ "advanceDays": 3 })
+        );
+        let mut plain = task(RepeatMode::Daily, None, serde_json::json!({ "month": 1 }));
+        sanitize_recurring_task(&mut plain).unwrap();
+        assert_eq!(plain.repeat_options, None);
+    }
+
+    #[test]
+    fn upcoming_triggers_work_for_new_modes() {
+        let mut t = task(
+            RepeatMode::Yearly,
+            Some(1),
+            serde_json::json!({ "month": 1 }),
+        );
+        t.next_trigger = "2027-01-01T09:00:00".to_string();
+        let times = upcoming_triggers(&t, dt("2029-12-31T00:00:00"), 10).unwrap();
+        assert_eq!(
+            times,
+            [
+                "2027-01-01T09:00:00",
+                "2028-01-01T09:00:00",
+                "2029-01-01T09:00:00"
+            ]
+        );
+    }
+}

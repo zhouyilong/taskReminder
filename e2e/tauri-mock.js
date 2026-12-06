@@ -519,6 +519,9 @@
       retentionDays: 7
     }),
     preview_recurring_triggers: () => [],
+    // v3.2.0：按草稿预览接下来几次（农历八月十五 20:00 的真实日期）。
+    preview_recurring_rule: ({ count }) =>
+      ["2027-09-15T20:00:00", "2028-10-03T20:00:00", "2029-09-22T20:00:00"].slice(0, count ?? 3),
     get_settings: () => ({ ...state.settings }),
     save_settings: ({ settings }) => {
       state.settings = { ...state.settings, ...settings };
@@ -931,6 +934,7 @@
     "set_sticky_note_color",
     "create_recurring_task",
     "update_recurring_task",
+    "preview_recurring_rule",
     "pause_recurring_task",
     "resume_recurring_task",
     "delete_recurring_task",

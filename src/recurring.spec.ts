@@ -19,7 +19,13 @@ import {
   canSetTempReminder,
   defaultTempReminderTime,
   describeTempReminder,
-  formatTempTime
+  formatTempTime,
+  formatTriggerPreview,
+  monthAnchorOptions,
+  mondayOf,
+  recurringModeChoices,
+  usesRepeatOptions,
+  weekAnchorOptions
 } from "./recurring";
 import type { RecurringTask } from "./types";
 
@@ -251,5 +257,137 @@ describe("临时提醒（v2.2.4）", () => {
   it("本机认识的模式才能设置临时提醒", () => {
     expect(canSetTempReminder({ repeatMode: "DAILY" })).toBe(true);
     expect(canSetTempReminder({ repeatMode: "BIWEEKLY" as never })).toBe(false);
+  });
+});
+
+describe("v3.2.0 新重复规则", () => {
+  const now = new Date(2026, 11, 9, 10, 0); // 2026-12-09 周三
+  const yearly: RecurringTask = {
+    ...base,
+    repeatMode: "YEARLY",
+    scheduleDay: 15,
+    scheduleWeekday: null,
+    scheduleWeekdays: null,
+    repeatOptions: { month: 3, advanceDays: 3 }
+  };
+
+  it("识别使用附加参数的模式", () => {
+    expect(usesRepeatOptions("LUNAR_YEARLY")).toBe(true);
+    expect(usesRepeatOptions("MONTHLY")).toBe(false);
+    expect(isSupportedRecurringMode("EVERY_N_WEEKS")).toBe(true);
+  });
+
+  it("描述与后端 describe_rule 一致", () => {
+    expect(formatRecurringRule(yearly)).toBe("每年 3 月 15 日 09:30");
+    expect(formatRecurringRule({ ...yearly, repeatMode: "LUNAR_YEARLY", repeatOptions: { month: 8 } })).toBe(
+      "每年农历八月十五 09:30"
+    );
+    expect(
+      formatRecurringRule({ ...yearly, repeatMode: "LUNAR_YEARLY", scheduleDay: 1, repeatOptions: { month: 6, leap: true } })
+    ).toBe("每年农历闰六月初一 09:30");
+    expect(
+      formatRecurringRule({ ...yearly, repeatMode: "LUNAR_YEARLY", scheduleDay: 1, repeatOptions: { month: 6, includeLeap: true } })
+    ).toBe("每年农历六月初一（含闰月） 09:30");
+    expect(
+      formatRecurringRule({ ...base, repeatMode: "EVERY_N_WEEKS", repeatOptions: { interval: 2, anchor: "2026-12-07" } })
+    ).toBe("每 2 周的周一、三、五 09:30");
+    expect(
+      formatRecurringRule({ ...base, repeatMode: "EVERY_N_WEEKS", scheduleWeekdays: 0b1111111, repeatOptions: { interval: 3 } })
+    ).toBe("每 3 周每天 09:30");
+    expect(formatRecurringRule({ ...yearly, repeatMode: "EVERY_N_MONTHS", repeatOptions: { interval: 3 } })).toBe(
+      "每季度 15 日 09:30"
+    );
+    expect(formatRecurringRule({ ...yearly, repeatMode: "EVERY_N_MONTHS", repeatOptions: { interval: 6 } })).toBe(
+      "每 6 个月 15 日 09:30"
+    );
+  });
+
+  it("草稿往返：保留不认识的参数键，只提交当前模式的规则键", () => {
+    const draft = draftFromRecurringTask(yearly, now);
+    expect(draft).toMatchObject({ mode: "YEARLY", scheduleMonth: 3, scheduleDay: 15 });
+    expect(buildRecurringPayload(draft)).toMatchObject({
+      repeatMode: "YEARLY",
+      scheduleDay: 15,
+      scheduleTime: "09:30",
+      scheduleWeekdays: null,
+      repeatOptions: { month: 3, advanceDays: 3 }
+    });
+    // 改成每天：规则键去掉，其他键保留。
+    expect(buildRecurringPayload({ ...draft, mode: "DAILY" }).repeatOptions).toEqual({ advanceDays: 3 });
+    // 没有任何参数时为 null。
+    expect(buildRecurringPayload(createRecurringDraft(now)).repeatOptions).toBeNull();
+  });
+
+  it("农历闰月选项：目标为闰月时不再写“闰月也提醒”", () => {
+    const draft = { ...createRecurringDraft(now), mode: "LUNAR_YEARLY" as const, scheduleMonth: 6, scheduleDay: 1 };
+    expect(buildRecurringPayload({ ...draft, lunarIncludeLeap: true }).repeatOptions).toEqual({ month: 6, includeLeap: true });
+    expect(buildRecurringPayload({ ...draft, lunarLeap: true, lunarIncludeLeap: true }).repeatOptions).toEqual({
+      month: 6,
+      leap: true
+    });
+  });
+
+  it("隔周与隔月的默认值和载荷", () => {
+    const draft = createRecurringDraft(now);
+    expect(draft).toMatchObject({ weekInterval: 2, weekAnchor: "2026-12-07", monthInterval: 3, monthAnchor: "2026-12" });
+    expect(buildRecurringPayload({ ...draft, mode: "EVERY_N_WEEKS", scheduleWeekdays: 0b0001001 })).toMatchObject({
+      scheduleWeekdays: 0b0001001,
+      scheduleWeekday: 1,
+      scheduleDay: null,
+      repeatOptions: { interval: 2, anchor: "2026-12-07" }
+    });
+    expect(buildRecurringPayload({ ...draft, mode: "EVERY_N_MONTHS", scheduleDay: 15 })).toMatchObject({
+      scheduleDay: 15,
+      repeatOptions: { interval: 3, anchor: "2026-12" }
+    });
+    const edited = draftFromRecurringTask(
+      { ...base, repeatMode: "EVERY_N_MONTHS", scheduleDay: 1, repeatOptions: { interval: 6, anchor: "2026-01" } },
+      now
+    );
+    expect(edited).toMatchObject({ monthInterval: 6, monthAnchor: "2026-01", weekInterval: 2 });
+  });
+
+  it("按模式校验", () => {
+    const draft = createRecurringDraft(now);
+    expect(validateRecurringDraft({ ...draft, mode: "YEARLY", scheduleMonth: 4, scheduleDay: 31 })).toBe("4 月没有 31 日");
+    expect(validateRecurringDraft({ ...draft, mode: "YEARLY", scheduleMonth: 2, scheduleDay: 29 })).toBeNull();
+    expect(validateRecurringDraft({ ...draft, mode: "LUNAR_YEARLY", scheduleDay: 31 })).toMatch("初一到三十");
+    expect(validateRecurringDraft({ ...draft, mode: "EVERY_N_WEEKS", weekInterval: 1 })).toMatch("2 到 52");
+    expect(validateRecurringDraft({ ...draft, mode: "EVERY_N_WEEKS", scheduleWeekdays: 0 })).toMatch("至少");
+    expect(validateRecurringDraft({ ...draft, mode: "EVERY_N_MONTHS", monthInterval: 13 })).toMatch("2 到 12");
+    expect(validateRecurringDraft({ ...draft, mode: "EVERY_N_MONTHS", monthAnchor: "" })).toBe("请选择起始月");
+  });
+
+  it("起始周与起始月选项", () => {
+    expect(mondayOf(new Date(2026, 11, 13))).toBe("2026-12-07"); // 周日属于本周
+    const weeks = weekAnchorOptions("2026-12-07", now);
+    expect(weeks.slice(0, 3)).toEqual([
+      { value: "2026-12-07", label: "本周" },
+      { value: "2026-12-14", label: "下周" },
+      { value: "2026-12-21", label: "12月21日那周" }
+    ]);
+    expect(weekAnchorOptions("2026-11-02", now)[0]).toEqual({ value: "2026-11-02", label: "11月2日那周" });
+    const months = monthAnchorOptions("2026-12", now);
+    expect(months).toHaveLength(12);
+    expect(months[0]).toEqual({ value: "2026-12", label: "本月" });
+    expect(months[1]).toEqual({ value: "2027-01", label: "2027年1月" });
+    expect(monthAnchorOptions("2026-01", now)[0]).toEqual({ value: "2026-01", label: "2026年1月" });
+  });
+
+  it("服务端不支持时置灰新模式", () => {
+    const supported = recurringModeChoices(true);
+    expect(supported.every(option => !option.disabled)).toBe(true);
+    const legacy = recurringModeChoices(false);
+    expect(legacy.find(option => option.value === "YEARLY")).toMatchObject({
+      disabled: true,
+      label: "每年（公历）（需升级服务端）"
+    });
+    expect(legacy.find(option => option.value === "MONTHLY")?.disabled).toBe(false);
+  });
+
+  it("预览文案", () => {
+    expect(formatTriggerPreview(["2026-09-25T09:00:00", "2027-09-15T09:00:00"])).toBe(
+      "2026-09-25 周五 09:00、2027-09-15 周三 09:00"
+    );
   });
 });

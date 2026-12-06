@@ -20,7 +20,8 @@ use crate::models::{
     default_quick_add_shortcut, normalize_attention_repeat_minutes, normalize_auto_backup_keep,
     normalize_completed_retention_days, normalize_priority, normalize_project, tags_from_db,
     tags_to_db, AppSettings, BusinessDataCounts, NotificationPrefs, RecurringTask, ReminderRecord,
-    StickyNote, Task, TodoStickyState, DEFAULT_AUTO_BACKUP_KEEP, DEFAULT_COMPLETED_RETENTION_DAYS,
+    RepeatOptions, StickyNote, Task, TodoStickyState, DEFAULT_AUTO_BACKUP_KEEP,
+    DEFAULT_COMPLETED_RETENTION_DAYS,
 };
 use crate::paths;
 use crate::quiet_hours;

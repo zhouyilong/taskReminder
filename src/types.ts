@@ -10,7 +10,29 @@ export type RecurringMode =
   | "MONTHLY"
   | "MONTHLY_LAST_DAY"
   | "MONTHLY_LAST_WORKDAY"
+  | "YEARLY"
+  | "LUNAR_YEARLY"
+  | "EVERY_N_WEEKS"
+  | "EVERY_N_MONTHS"
   | "CRON";
+
+/**
+ * 循环提醒的附加参数（v3.2.0，`repeatOptions`）。日、时间、周几仍在 scheduleDay / scheduleTime /
+ * scheduleWeekdays。整个对象原样保存，不认识的键（更新版本加入的参数）要原样带回。
+ */
+export interface RepeatOptions {
+  /** 月（1–12）：每年（公历 / 农历）。 */
+  month?: number;
+  /** 目标为农历闰月。 */
+  leap?: boolean;
+  /** 农历闰月也提醒。 */
+  includeLeap?: boolean;
+  /** 间隔：每隔几周 / 每隔几个月。 */
+  interval?: number;
+  /** 起始周的周一（YYYY-MM-DD）或起始月（YYYY-MM）。 */
+  anchor?: string;
+  [key: string]: unknown;
+}
 
 export type AppMode = "local" | "cloud";
 export type UserRole = "admin" | "user";
@@ -76,6 +98,8 @@ export interface RecurringTask {
   tempTrigger?: string | null;
   /** 临时提醒替代的那一次常规提醒的原定时间（v2.2.4）；空为不替代，只多提醒一次。 */
   tempReplaces?: string | null;
+  /** 新重复规则的附加参数（v3.2.0）。 */
+  repeatOptions?: RepeatOptions | null;
 }
 
 export interface ReminderRecord {

@@ -4,8 +4,8 @@ use serde::{Deserialize, Serialize};
 
 pub use task_reminder_core::models::{
     is_legacy_sticky_size, normalize_priority, normalize_project, normalize_sticky_color,
-    normalize_tags, tags_from_db, tags_to_db, RecurringTask, ReminderRecord, StickyNote, Task,
-    TodoStickyState, PRIORITY_MAX, STICKY_NOTE_HEIGHT, STICKY_NOTE_MIN_HEIGHT,
+    normalize_tags, tags_from_db, tags_to_db, RecurringTask, ReminderRecord, RepeatOptions,
+    StickyNote, Task, TodoStickyState, PRIORITY_MAX, STICKY_NOTE_HEIGHT, STICKY_NOTE_MIN_HEIGHT,
     STICKY_NOTE_MIN_WIDTH, STICKY_NOTE_WIDTH, TODO_STICKY_HEIGHT, TODO_STICKY_MIN_HEIGHT,
     TODO_STICKY_MIN_WIDTH, TODO_STICKY_WIDTH,
 };

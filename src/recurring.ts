@@ -1,6 +1,7 @@
 // 循环提醒的规则展示、表单草稿、校验与提交载荷，新建与编辑共用。
+import { lunarDayName, lunarMonthName } from "./lunar";
 import { normalizeTags } from "./tasks";
-import type { RecurringMode, RecurringTask } from "./types";
+import type { RecurringMode, RecurringTask, RepeatOptions } from "./types";
 import {
   WEEKDAY_MASK_ALL,
   WEEKDAY_MASK_WORKDAYS,
@@ -17,8 +18,45 @@ export const recurringModeOptions: { value: RecurringMode; label: string }[] = [
   { value: "MONTHLY", label: "每月固定时间" },
   { value: "MONTHLY_LAST_DAY", label: "每月最后一天" },
   { value: "MONTHLY_LAST_WORKDAY", label: "每月最后一个工作日" },
+  { value: "YEARLY", label: "每年（公历）" },
+  { value: "LUNAR_YEARLY", label: "每年（农历）" },
+  { value: "EVERY_N_WEEKS", label: "每隔几周" },
+  { value: "EVERY_N_MONTHS", label: "每隔几个月" },
   { value: "CRON", label: "Cron 表达式" },
 ];
+
+/**
+ * v3.2.0 新增、参数存在 `repeatOptions` 里的模式。云端模式下服务端要声明支持
+ * `recurring.repeatOptions` 才能使用（见 `cloudMode.ts` 的 `supportsSyncFeature`）。
+ */
+export const REPEAT_OPTIONS_MODES: readonly RecurringMode[] = ["YEARLY", "LUNAR_YEARLY", "EVERY_N_WEEKS", "EVERY_N_MONTHS"];
+
+export const usesRepeatOptions = (mode?: string | null) =>
+  REPEAT_OPTIONS_MODES.includes(mode as RecurringMode);
+
+/** 云端服务端不支持附加参数时选择新模式的提示。 */
+export const REPEAT_OPTIONS_UNSUPPORTED_HINT =
+  "当前云端服务版本过低，不支持这种重复规则，请先将服务端升级到 v3.2.0 或以上";
+
+/**
+ * 模式下拉的选项：服务端不支持附加参数时，新模式置灰并注明（当前已选中的仍可显示）。
+ */
+export const recurringModeChoices = (repeatOptionsSupported: boolean) =>
+  recurringModeOptions.map(option => {
+    const disabled = !repeatOptionsSupported && usesRepeatOptions(option.value);
+    return { ...option, disabled, label: disabled ? `${option.label}（需升级服务端）` : option.label };
+  });
+
+/** 间隔范围，与后端 `recurrence::extended` 一致。 */
+export const MIN_REPEAT_INTERVAL = 2;
+export const MAX_WEEK_INTERVAL = 52;
+export const MAX_MONTH_INTERVAL = 12;
+
+/** 本版本按模式管理的附加参数键；其他键（更新版本加入的参数）原样带回。 */
+const RULE_OPTION_KEYS = ["month", "leap", "includeLeap", "interval", "anchor"];
+
+/** 公历月份的最多天数（按闰年算，2 月为 29 天）。 */
+export const maxSolarDay = (month: number) => (month === 2 ? 29 : [4, 6, 9, 11].includes(month) ? 30 : 31);
 
 /**
  * 本版本是否认识这个循环模式。不认识的模式来自更新版本的设备：后端不触发也不改写，
@@ -160,8 +198,30 @@ export const formatRecurringMode = (mode?: RecurringMode | string | null) => {
   return resolved ? resolved.label : "不支持的模式";
 };
 
+/** 每隔几周的周几说明：选了每天时为“每天”，否则如“的周一、三”。 */
+const everyWeeksDays = (mask: number) =>
+  (mask & WEEKDAY_MASK_ALL) === WEEKDAY_MASK_ALL ? "每天" : `的${formatWeekdayMask(mask)}`;
+
+const dash = (value: unknown) => (value === undefined || value === null || value === "" ? "-" : String(value));
+
 export const formatRecurringRule = (task: RecurringTask) => {
+  const options = task.repeatOptions ?? {};
   switch (task.repeatMode) {
+    case "YEARLY":
+      return `每年 ${dash(options.month)} 月 ${dash(task.scheduleDay)} 日 ${task.scheduleTime || "-"}`;
+    case "LUNAR_YEARLY": {
+      const name = `${lunarMonthName(Number(options.month), options.leap === true)}${lunarDayName(Number(task.scheduleDay))}`;
+      const suffix = options.includeLeap === true ? "（含闰月）" : "";
+      return `每年农历${name}${suffix} ${task.scheduleTime || "-"}`;
+    }
+    case "EVERY_N_WEEKS":
+      return `每 ${dash(options.interval)} 周${everyWeeksDays(
+        resolveWeekdayMask(task.scheduleWeekdays, task.scheduleWeekday)
+      )} ${task.scheduleTime || "-"}`;
+    case "EVERY_N_MONTHS": {
+      const every = options.interval === 3 ? "每季度" : `每 ${dash(options.interval)} 个月`;
+      return `${every} ${dash(task.scheduleDay)} 日 ${task.scheduleTime || "-"}`;
+    }
     case "DAILY":
       return `每天 ${task.scheduleTime || "-"}`;
     case "WEEKLY":
@@ -275,9 +335,80 @@ export interface RecurringDraft {
   endsOn: string;
   /** 次数（v2.2）：新建时为“共几次”，编辑时为“还剩几次”；null 为不限。 */
   count: number | null;
+  /** 每年（公历 / 农历）的月份（v3.2.0）；日沿用 scheduleDay。 */
+  scheduleMonth: number;
+  /** 农历：目标为闰月。 */
+  lunarLeap: boolean;
+  /** 农历：闰月也提醒。 */
+  lunarIncludeLeap: boolean;
+  /** 每隔几周。 */
+  weekInterval: number;
+  /** 起始周的周一（YYYY-MM-DD）。 */
+  weekAnchor: string;
+  /** 每隔几个月。 */
+  monthInterval: number;
+  /** 起始月（YYYY-MM）。 */
+  monthAnchor: string;
+  /** 编辑时原有的附加参数：提交时保留其中本版本不管理的键。 */
+  baseOptions: RepeatOptions | null;
 }
 
-export const createRecurringDraft = (): RecurringDraft => ({
+/** 本地日期 YYYY-MM-DD。 */
+const localDate = (date: Date) => `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
+
+/** 某天所在周的周一（YYYY-MM-DD）。 */
+export const mondayOf = (date: Date) => {
+  const monday = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
+  return localDate(monday);
+};
+
+/** 某天所在月（YYYY-MM）。 */
+export const monthOf = (date: Date) => localDate(date).slice(0, 7);
+
+export interface AnchorOption {
+  value: string;
+  label: string;
+}
+
+/**
+ * 起始周的选项：本周起的 8 周（“本周”“下周”“12月21日那周”）；当前值不在其中时放在最前面。
+ * 只能从周一算起，所以值都是周一。
+ */
+export const weekAnchorOptions = (current: string, now = new Date()): AnchorOption[] => {
+  const options: AnchorOption[] = [];
+  const monday = new Date(`${mondayOf(now)}T00:00:00`);
+  for (let index = 0; index < 8; index += 1) {
+    const value = localDate(monday);
+    const label =
+      index === 0 ? "本周" : index === 1 ? "下周" : `${monday.getMonth() + 1}月${monday.getDate()}日那周`;
+    options.push({ value, label });
+    monday.setDate(monday.getDate() + 7);
+  }
+  if (current && !options.some(option => option.value === current)) {
+    const [, month, day] = current.split("-").map(Number);
+    options.unshift({ value: current, label: month && day ? `${month}月${day}日那周` : current });
+  }
+  return options;
+};
+
+/** 起始月的选项：本月起的 12 个月；当前值不在其中时放在最前面。 */
+export const monthAnchorOptions = (current: string, now = new Date()): AnchorOption[] => {
+  const options: AnchorOption[] = [];
+  for (let index = 0; index < 12; index += 1) {
+    const date = new Date(now.getFullYear(), now.getMonth() + index, 1);
+    const value = monthOf(date);
+    const label = index === 0 ? "本月" : `${date.getFullYear() === now.getFullYear() ? "" : `${date.getFullYear()}年`}${date.getMonth() + 1}月`;
+    options.push({ value, label });
+  }
+  if (current && !options.some(option => option.value === current)) {
+    const [year, month] = current.split("-").map(Number);
+    options.unshift({ value: current, label: year && month ? `${year}年${month}月` : current });
+  }
+  return options;
+};
+
+export const createRecurringDraft = (now = new Date()): RecurringDraft => ({
   description: "",
   mode: "INTERVAL_RANGE",
   intervalMinutes: 60,
@@ -290,9 +421,27 @@ export const createRecurringDraft = (): RecurringDraft => ({
   tags: [],
   endsOn: "",
   count: null,
+  scheduleMonth: now.getMonth() + 1,
+  lunarLeap: false,
+  lunarIncludeLeap: false,
+  weekInterval: 2,
+  weekAnchor: mondayOf(now),
+  monthInterval: 3,
+  monthAnchor: monthOf(now),
+  baseOptions: null,
 });
 
-export const draftFromRecurringTask = (task: RecurringTask): RecurringDraft => ({
+const optionNumber = (options: RepeatOptions, key: string): number | null => {
+  const value = options[key];
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+};
+
+export const draftFromRecurringTask = (task: RecurringTask, now = new Date()): RecurringDraft => {
+  const options = task.repeatOptions ?? {};
+  const fresh = createRecurringDraft(now);
+  const interval = optionNumber(options, "interval");
+  const anchor = typeof options.anchor === "string" ? options.anchor : "";
+  return {
   description: task.description,
   mode: (task.repeatMode || "INTERVAL_RANGE") as RecurringMode,
   intervalMinutes: task.intervalMinutes,
@@ -306,7 +455,16 @@ export const draftFromRecurringTask = (task: RecurringTask): RecurringDraft => (
   tags: [...(task.tags ?? [])],
   endsOn: datePart(task.endsOn),
   count: typeof task.remainingCount === "number" ? task.remainingCount : null,
-});
+  scheduleMonth: optionNumber(options, "month") ?? fresh.scheduleMonth,
+  lunarLeap: options.leap === true,
+  lunarIncludeLeap: options.includeLeap === true,
+  weekInterval: task.repeatMode === "EVERY_N_WEEKS" && interval ? interval : fresh.weekInterval,
+  weekAnchor: task.repeatMode === "EVERY_N_WEEKS" && anchor ? anchor : fresh.weekAnchor,
+  monthInterval: task.repeatMode === "EVERY_N_MONTHS" && interval ? interval : fresh.monthInterval,
+  monthAnchor: task.repeatMode === "EVERY_N_MONTHS" && anchor ? anchor : fresh.monthAnchor,
+  baseOptions: task.repeatOptions ? { ...task.repeatOptions } : null,
+  };
+};
 
 /** 次数输入框清空时 v-model.number 给出空字符串，统一成 null。 */
 const normalizeCount = (value: unknown): number | null =>
@@ -327,6 +485,11 @@ const validateRecurringEnd = (draft: RecurringDraft): string | null => {
 /** 返回错误提示；通过校验时返回 null。 */
 export const validateRecurringDraft = (draft: RecurringDraft): string | null =>
   validateRecurringRule(draft) ?? validateRecurringEnd(draft);
+
+/** 保存前的校验：在草稿校验之外，云端服务端不支持附加参数时不能保存新模式。 */
+export const validateRecurringForSave = (draft: RecurringDraft, repeatOptionsSupported: boolean): string | null =>
+  validateRecurringDraft(draft) ??
+  (usesRepeatOptions(draft.mode) && !repeatOptionsSupported ? REPEAT_OPTIONS_UNSUPPORTED_HINT : null);
 
 const validateRecurringRule = (draft: RecurringDraft): string | null => {
   switch (draft.mode) {
@@ -363,9 +526,67 @@ const validateRecurringRule = (draft: RecurringDraft): string | null => {
       return null;
     case "CRON":
       return draft.cronExpression.trim() ? null : "Cron 表达式不能为空";
+    case "YEARLY":
+      if (!draft.scheduleTime) return "每年模式需要选择触发时间";
+      if (!isIntegerIn(draft.scheduleMonth, 1, 12)) return "请选择月份";
+      if (!isIntegerIn(draft.scheduleDay, 1, maxSolarDay(draft.scheduleMonth))) {
+        return `${draft.scheduleMonth} 月没有 ${draft.scheduleDay} 日`;
+      }
+      return null;
+    case "LUNAR_YEARLY":
+      if (!draft.scheduleTime) return "农历每年模式需要选择触发时间";
+      if (!isIntegerIn(draft.scheduleMonth, 1, 12)) return "请选择农历月份";
+      if (!isIntegerIn(draft.scheduleDay, 1, 30)) return "农历日期需在初一到三十之间";
+      return null;
+    case "EVERY_N_WEEKS":
+      if (!draft.scheduleTime) return "每隔几周模式需要选择触发时间";
+      if (!(draft.scheduleWeekdays & WEEKDAY_MASK_ALL)) return "每隔几周模式至少需要选择一天";
+      if (!isIntegerIn(draft.weekInterval, MIN_REPEAT_INTERVAL, MAX_WEEK_INTERVAL)) {
+        return `间隔需为 ${MIN_REPEAT_INTERVAL} 到 ${MAX_WEEK_INTERVAL} 周`;
+      }
+      return /^\d{4}-\d{2}-\d{2}$/.test(draft.weekAnchor) ? null : "请选择起始周";
+    case "EVERY_N_MONTHS":
+      if (!draft.scheduleTime) return "每隔几个月模式需要选择触发时间";
+      if (!isIntegerIn(draft.scheduleDay, 1, 31)) return "几号必须在 1 到 31 之间";
+      if (!isIntegerIn(draft.monthInterval, MIN_REPEAT_INTERVAL, MAX_MONTH_INTERVAL)) {
+        return `间隔需为 ${MIN_REPEAT_INTERVAL} 到 ${MAX_MONTH_INTERVAL} 个月`;
+      }
+      return /^\d{4}-\d{2}$/.test(draft.monthAnchor) ? null : "请选择起始月";
     default:
       return "未知的循环模式";
   }
+};
+
+const isIntegerIn = (value: unknown, min: number, max: number) =>
+  typeof value === "number" && Number.isInteger(value) && value >= min && value <= max;
+
+/** 提交用的附加参数：保留原有参数中本版本不管理的键，再写入当前模式用到的键；为空时为 null。 */
+const buildRepeatOptions = (draft: RecurringDraft): RepeatOptions | null => {
+  const options: RepeatOptions = {};
+  for (const [key, value] of Object.entries(draft.baseOptions ?? {})) {
+    if (!RULE_OPTION_KEYS.includes(key)) options[key] = value;
+  }
+  switch (draft.mode) {
+    case "YEARLY":
+      options.month = draft.scheduleMonth;
+      break;
+    case "LUNAR_YEARLY":
+      options.month = draft.scheduleMonth;
+      if (draft.lunarLeap) options.leap = true;
+      else if (draft.lunarIncludeLeap) options.includeLeap = true;
+      break;
+    case "EVERY_N_WEEKS":
+      options.interval = draft.weekInterval;
+      options.anchor = draft.weekAnchor;
+      break;
+    case "EVERY_N_MONTHS":
+      options.interval = draft.monthInterval;
+      options.anchor = draft.monthAnchor;
+      break;
+    default:
+      break;
+  }
+  return Object.keys(options).length ? options : null;
 };
 
 export const buildRecurringPayload = (draft: RecurringDraft) => {
@@ -383,6 +604,7 @@ export const buildRecurringPayload = (draft: RecurringDraft) => {
     tags: normalizeTags(draft.tags ?? []),
     endsOn: draft.endsOn || null,
     remainingCount: normalizeCount(draft.count),
+    repeatOptions: buildRepeatOptions(draft),
   };
   switch (draft.mode) {
     case "INTERVAL_RANGE":
@@ -401,8 +623,16 @@ export const buildRecurringPayload = (draft: RecurringDraft) => {
       payload.scheduleWeekday = firstWeekday(payload.scheduleWeekdays);
       break;
     case "MONTHLY":
+    case "YEARLY":
+    case "LUNAR_YEARLY":
+    case "EVERY_N_MONTHS":
       payload.scheduleTime = draft.scheduleTime || null;
       payload.scheduleDay = draft.scheduleDay;
+      break;
+    case "EVERY_N_WEEKS":
+      payload.scheduleTime = draft.scheduleTime || null;
+      payload.scheduleWeekdays = draft.scheduleWeekdays & WEEKDAY_MASK_ALL;
+      payload.scheduleWeekday = firstWeekday(payload.scheduleWeekdays);
       break;
     case "CRON":
       payload.cronExpression = draft.cronExpression.trim() || null;
@@ -412,3 +642,15 @@ export const buildRecurringPayload = (draft: RecurringDraft) => {
   }
   return payload;
 };
+
+const WEEKDAY_SHORT = ["日", "一", "二", "三", "四", "五", "六"];
+
+/** 草稿预览的下次触发时间，如“2026-09-25 周五 09:00、2027-09-15 周三 09:00”。 */
+export const formatTriggerPreview = (times: string[]) =>
+  times
+    .map(value => {
+      const [year, month, day] = value.slice(0, 10).split("-").map(Number);
+      const weekday = new Date(year, month - 1, day).getDay();
+      return `${value.slice(0, 10)} 周${WEEKDAY_SHORT[weekday]} ${value.slice(11, 16)}`;
+    })
+    .join("、");

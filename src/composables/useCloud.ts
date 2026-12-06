@@ -1,7 +1,7 @@
 // 云端模式状态、登录拦截、模式切换引导与管理员弹窗（模块级单例）。
 import { computed, ref, watch } from "vue";
 import { api } from "../api";
-import { buildModeBadge, totalBusinessCount } from "../cloudMode";
+import { buildModeBadge, supportsSyncFeature, totalBusinessCount } from "../cloudMode";
 import { errorMessage } from "../format";
 import type {
   CloudMergeFinished,
@@ -33,6 +33,44 @@ const cloudPreview = ref<SwitchToCloudPreview | null>(null);
 const localPreview = ref<SwitchToLocalPreview | null>(null);
 const modeSwitching = ref(false);
 const modeSwitchError = ref("");
+
+// 服务端经健康接口声明的同步字段（v3.2.0 syncFeatures）：按服务端地址缓存，尚未取到时为 null。
+const syncFeatures = ref<string[] | null>(null);
+let syncFeaturesServer: string | null = null;
+let syncFeaturesLoading = false;
+
+/** 云端模式下取一次当前服务端的 syncFeatures；离线或失败时保留上次结果，下次连上再取。 */
+const refreshSyncFeatures = async () => {
+  const status = cloudStatus.value;
+  if (!status || status.mode !== "cloud" || syncFeaturesLoading) return;
+  const server = status.serverUrl || status.defaultServerUrl;
+  if (server !== syncFeaturesServer) {
+    syncFeatures.value = null;
+  } else if (syncFeatures.value) {
+    return;
+  }
+  syncFeaturesLoading = true;
+  try {
+    const health = await api.cloudTestConnection(status.serverUrl);
+    syncFeatures.value = health.syncFeatures ?? [];
+    syncFeaturesServer = server;
+  } catch {
+    // 连不上服务端时不改结论，等状态变为 connected 再取。
+  } finally {
+    syncFeaturesLoading = false;
+  }
+};
+
+/** 能否使用依赖某个同步字段的功能：本地模式总是可以；云端模式要服务端声明支持。 */
+const canUseSyncFeature = (feature: string) =>
+  supportsSyncFeature(cloudStatus.value?.mode ?? "local", syncFeatures.value, feature);
+
+watch(
+  () => [cloudStatus.value?.mode, cloudStatus.value?.serverUrl, cloudStatus.value?.state] as const,
+  ([mode, , state]) => {
+    if (mode === "cloud" && state === "connected") void refreshSyncFeatures();
+  }
+);
 
 // 管理员账号管理弹窗与个人资料/改密弹窗
 const adminUsersOpen = ref(false);
@@ -265,6 +303,8 @@ export const useCloud = () => ({
   adminUsersOpen,
   profileModalOpen,
   refreshCloudStatus,
+  syncFeatures,
+  canUseSyncFeature,
   syncCloudNow,
   openLoginModal,
   closeLoginModal,
