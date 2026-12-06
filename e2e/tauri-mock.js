@@ -121,7 +121,7 @@
   const seed = window.__TAURI_MOCK_SEED__ ?? defaultSeed();
   const state = {
     updater: {
-      revision: 0, phase: "idle", release: null, currentVersion: "3.1.2",
+      revision: 0, phase: "idle", release: null, currentVersion: "3.2.0",
       serverUrl: "https://updates.example.test", secureTransport: true, platformSupported: true,
       lastCheckAt: null, downloadedBytes: 0, error: null, ...(seed.updater ?? {})
     },
@@ -595,7 +595,7 @@
     }),
     cloud_test_connection: () => ({
       status: "ok",
-      version: "3.1.2",
+      version: "3.2.0",
       schemaVersion: "3.0.0",
       syncFeatures: ["task.reminderOffsets", "recurring.repeatOptions"]
     }),
@@ -793,7 +793,7 @@
     list_backups: () => ({ backups: [], dir: "" }),
     create_backup_now: () => null,
     open_backup_dir: () => null,
-    "plugin:app|version": () => "3.1.2",
+    "plugin:app|version": () => "3.2.0",
     "plugin:app|name": () => "任务提醒",
     "plugin:event|listen": ({ event, handler }) => {
       const list = listeners.get(event) ?? [];
@@ -821,8 +821,8 @@
     acknowledge_updater_quit: () => null,
     admin_list_releases: () => state.releases,
     admin_pick_release_file: () => ({
-      path: "/mock/任务提醒_3.1.2_x64_zh-CN.msi",
-      fileName: "任务提醒_3.1.2_x64_zh-CN.msi", fileSize: 2048, guessedVersion: "3.1.2"
+      path: "/mock/任务提醒_3.2.0_x64_zh-CN.msi",
+      fileName: "任务提醒_3.2.0_x64_zh-CN.msi", fileSize: 2048, guessedVersion: "3.2.0"
     }),
     admin_upload_release: ({ upload }) => {
       const release = {
