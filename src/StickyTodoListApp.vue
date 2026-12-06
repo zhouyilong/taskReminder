@@ -136,7 +136,9 @@
           </button>
           <span v-if="item.urgent" class="todo-sticky-urgent-badge" title="加急">急</span>
           <span class="todo-sticky-text">{{ item.title }}</span>
-          <span v-if="item.when" class="todo-sticky-when">{{ item.when }}</span>
+          <span v-if="item.when" class="todo-sticky-when">
+            {{ item.when }}<template v-if="item.countdown"> · {{ item.countdown }}</template>
+          </span>
           <button
             class="todo-sticky-urgent-toggle"
             :class="{ active: item.urgent }"

@@ -54,6 +54,7 @@ import DateTimeInput from "./components/DateTimeInput.vue";
 import { safeStorage } from "./safeStorage";
 import { describeParsedSchedule, parseQuickInput } from "./nlp";
 import { buildRecurringPayload, validateRecurringDraft } from "./recurring";
+import { resolveTaskReminder } from "./due";
 import { priorityLabel } from "./tasks";
 
 type ReminderKey = "none" | "30m" | "1h" | "tonight" | "tomorrow" | "custom";
@@ -231,9 +232,11 @@ const submit = async () => {
     await submitRecurring(text);
     return;
   }
-  let target = resolveReminder();
   // 识别出截止时间时一并保存；提前量算出的提醒时间已过时只记截止时间、不提醒。
   const due = selectedKey.value === "none" ? parsed.value.dueTime : null;
+  // 多次提醒（v3.2.0）：取第一个还没到的提醒点。
+  const resolved = resolveTaskReminder(due, resolveReminder(), due ? parsed.value.reminderOffsets : null);
+  let target = resolved.reminder;
   if (due && target && target.getTime() <= Date.now() && due.getTime() > Date.now()) {
     target = null;
   }
@@ -254,7 +257,8 @@ const submit = async () => {
       tags: parsed.value.tags,
       project: parsed.value.project,
       priority: parsed.value.priority,
-      dueAt: due ? `${formatLocal(due)}:00` : null
+      dueAt: due ? `${formatLocal(due)}:00` : null,
+      reminderOffsets: resolved.offsets ?? []
     });
     savedMessage.value = target ? `已添加，${formatDisplay(target)} 提醒` : "已添加";
     description.value = "";

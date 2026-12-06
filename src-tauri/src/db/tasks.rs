@@ -29,7 +29,8 @@ pub enum TaskBatchOp {
 macro_rules! task_columns {
     () => {
         "id, description, sticky_content, type, status, created_at, completed_at, reminder_time,
-         updated_at, deleted_at, tags, priority, due_at, sticky_color, sort_order, project, urgent"
+         updated_at, deleted_at, tags, priority, due_at, sticky_color, sort_order, project, urgent,
+         reminder_offsets"
     };
 }
 
@@ -120,6 +121,7 @@ impl DbManager {
             sort_order: None,
             project,
             urgent: false,
+            reminder_offsets: None,
         })
     }
 
@@ -235,6 +237,25 @@ impl DbManager {
         )?;
         self.mark_pending(&conn, "tasks", task_id)?;
         Ok(())
+    }
+
+    /// 设置多次提醒的提醒点（v3.2.0，`None` 或少于两个时清除）。不变时不写库，返回是否改动。
+    pub fn set_task_reminder_offsets(
+        &self,
+        task_id: &str,
+        offsets: Option<&[i64]>,
+    ) -> Result<bool, AppError> {
+        let conn = self.get_conn()?;
+        let value = reminder_offsets_to_db(offsets);
+        let changed = conn.execute(
+            "UPDATE tasks SET reminder_offsets = ?1, updated_at = ?2
+             WHERE id = ?3 AND deleted_at IS NULL AND reminder_offsets IS NOT ?1",
+            params![value, now_string(), task_id],
+        )?;
+        if changed > 0 {
+            self.mark_pending(&conn, "tasks", task_id)?;
+        }
+        Ok(changed > 0)
     }
 
     /// 设置截止时间（`None` 清除）。时间不变时不写库。
@@ -358,9 +379,10 @@ impl DbManager {
                     "UPDATE tasks SET project = ?1, updated_at = ?2 WHERE id = ?3 AND project IS NOT ?1",
                     params![normalize_project(project), now, id],
                 )?,
+                // 批量指定（或清除）提醒时间即改回单次提醒，多次提醒的提醒点一并清除。
                 TaskBatchOp::SetReminder(reminder) => tx.execute(
-                    "UPDATE tasks SET reminder_time = ?1, updated_at = ?2
-                     WHERE id = ?3 AND reminder_time IS NOT ?1",
+                    "UPDATE tasks SET reminder_time = ?1, reminder_offsets = NULL, updated_at = ?2
+                     WHERE id = ?3 AND (reminder_time IS NOT ?1 OR reminder_offsets IS NOT NULL)",
                     params![reminder, now, id],
                 )?,
             };
@@ -393,5 +415,6 @@ pub(super) fn task_from_row(row: &rusqlite::Row<'_>) -> Result<Task, rusqlite::E
         sort_order: row.get(14)?,
         project: normalize_project(&row.get::<_, Option<String>>(15)?.unwrap_or_default()),
         urgent: row.get::<_, Option<i64>>(16)?.unwrap_or(0) != 0,
+        reminder_offsets: reminder_offsets_from_db(row.get::<_, Option<String>>(17)?.as_deref()),
     })
 }

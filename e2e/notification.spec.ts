@@ -54,3 +54,30 @@ test("未勾选持续到处理时保留 15 分钟自动关闭", async ({ page })
   expect(calls).toHaveLength(1);
   expect((calls[0].args.payload as { action: string }).action).toBe("DISMISSED");
 });
+
+test("提前提醒（v3.2.0）：标题与说明，只能“知道了”", async ({ page }) => {
+  const advance = {
+    ...reminder,
+    recordId: "rec-advance",
+    reminderType: "RECURRING",
+    description: "妈妈生日",
+    advanceOf: "2099-09-15T20:00:00"
+  };
+  await page.addInitScript({ content: `window.__TAURI_MOCK_SEED__ = ${JSON.stringify({ notificationQueue: [advance] })};\n${MOCK_SOURCE}` });
+  await page.goto("/notification.html");
+  await expect(page.locator(".notification-body")).toHaveText("妈妈生日");
+  await expect(page.locator(".notification-title")).toContainText("提前提醒");
+  await expect(page.locator(".notification-advance")).toContainText("2099年9月15日");
+  await expect(page.getByRole("button", { name: "稍后提醒" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "知道了" })).toBeVisible();
+});
+
+test("多次提醒与周年（v3.2.0）：弹窗标出第几次与第几周年", async ({ page }) => {
+  const items = [
+    { ...reminder, recordId: "rec-point", pointIndex: 2, pointCount: 3 },
+    { ...reminder, recordId: "rec-anniversary", reminderType: "RECURRING", description: "结婚纪念日", anniversary: 10 }
+  ];
+  await page.addInitScript({ content: `window.__TAURI_MOCK_SEED__ = ${JSON.stringify({ notificationQueue: items })};\n${MOCK_SOURCE}` });
+  await page.goto("/notification.html");
+  await expect(page.locator(".notification-title")).toContainText("第 2/3 次");
+});

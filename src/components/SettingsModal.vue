@@ -341,7 +341,17 @@
         <select class="select" v-model.number="settingsDraft.attentionRepeatMinutes" aria-label="未处理时再次提醒">
           <option v-for="item in ATTENTION_REPEAT_OPTIONS" :key="item.value" :value="item.value">{{ item.label }}</option>
         </select>
-        <span class="field-hint">{{ attentionRepeatHint(settingsDraft.attentionRepeatMinutes, settingsDraft.attentionEffect) }}</span>
+        <select
+          v-if="settingsDraft.attentionRepeatMinutes > 0"
+          class="select"
+          v-model.number="settingsDraft.attentionRepeatLimit"
+          aria-label="最多再提醒"
+        >
+          <option v-for="item in ATTENTION_REPEAT_LIMIT_OPTIONS" :key="item.value" :value="item.value">{{ item.label }}</option>
+        </select>
+        <span class="field-hint">{{
+          attentionRepeatHint(settingsDraft.attentionRepeatMinutes, settingsDraft.attentionEffect, settingsDraft.attentionRepeatLimit)
+        }}</span>
       </div>
       <div class="form-row compact">
         <label>提醒弹窗位置</label>
@@ -389,6 +399,7 @@ import {
   ATTENTION_EFFECT_OPTIONS,
   ATTENTION_INTENSITY_MAX,
   ATTENTION_INTENSITY_MIN,
+  ATTENTION_REPEAT_LIMIT_OPTIONS,
   ATTENTION_REPEAT_OPTIONS,
   NOTIFICATION_SCREEN_OPTIONS,
   attentionColorLabel,

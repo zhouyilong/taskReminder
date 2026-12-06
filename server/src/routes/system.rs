@@ -2,7 +2,9 @@
 
 use axum::{extract::State, Json};
 use chrono::Utc;
-use task_reminder_core::protocol::{HealthResponse, ServerTimeResponse, SCHEMA_VERSION};
+use task_reminder_core::protocol::{
+    HealthResponse, ServerTimeResponse, SCHEMA_VERSION, SYNC_FEATURES,
+};
 
 use crate::state::AppState;
 
@@ -12,6 +14,7 @@ pub async fn health(State(state): State<AppState>) -> Json<HealthResponse> {
         version: env!("CARGO_PKG_VERSION").to_string(),
         schema_version: SCHEMA_VERSION.to_string(),
         chat_enabled: state.config.chat_enabled,
+        sync_features: SYNC_FEATURES.iter().map(|f| f.to_string()).collect(),
     })
 }
 

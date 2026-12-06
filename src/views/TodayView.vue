@@ -41,7 +41,7 @@
               <input type="checkbox" class="check-round" title="标记完成" @change="toggleTask(task)" />
               <span class="timeline-title" :title="task.description">{{ task.description }}</span>
               <ChecklistProgress :content="task.stickyContent" />
-              <span class="status-pill action-overdue">未完成</span>
+              <span class="status-pill action-overdue">{{ dueCountdown(task, now)?.label ?? "未完成" }}</span>
             </div>
           </div>
         </div>
@@ -104,6 +104,7 @@
 
 <script setup lang="ts">
 import { taskAnchorTime } from "../due";
+import { dueCountdown } from "../countdown";
 import { computed, ref, watch } from "vue";
 import { api } from "../api";
 import ChecklistProgress from "../components/ChecklistProgress.vue";

@@ -1,5 +1,24 @@
 // 运行模式与云端服务地址的纯函数工具（测试在 cloudMode.spec.ts）。
-import type { BusinessDataCounts, CloudStatus } from "./types";
+import type { AppMode, BusinessDataCounts, CloudStatus } from "./types";
+
+/** 待办多次提醒（v3.2.0），与 `task_reminder_core::protocol::SYNC_FEATURE_TASK_REMINDER_OFFSETS` 一致。 */
+export const SYNC_FEATURE_TASK_REMINDER_OFFSETS = "task.reminderOffsets";
+/** 循环提醒附加参数（v3.2.0），与 `SYNC_FEATURE_RECURRING_REPEAT_OPTIONS` 一致。 */
+export const SYNC_FEATURE_RECURRING_REPEAT_OPTIONS = "recurring.repeatOptions";
+
+/**
+ * 能否使用依赖某个同步字段的功能：本地模式总是可以；云端模式要求服务端在健康接口的
+ * `syncFeatures` 中声明支持。旧服务端或尚未取到声明（`null`）时按不支持处理，
+ * 否则新字段写进本机后无法同步到其他设备。
+ */
+export function supportsSyncFeature(
+  mode: AppMode,
+  syncFeatures: readonly string[] | null | undefined,
+  feature: string
+): boolean {
+  if (mode !== "cloud") return true;
+  return !!syncFeatures?.includes(feature);
+}
 
 export interface ModeBadgeView {
   label: string;

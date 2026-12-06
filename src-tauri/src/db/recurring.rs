@@ -10,7 +10,7 @@ impl DbManager {
                     interval_minutes, last_triggered, next_trigger, is_paused, start_time, end_time,
                     repeat_mode, schedule_time, schedule_weekday, schedule_day, cron_expression,
                     updated_at, deleted_at, schedule_weekdays, tags, ends_on, remaining_count,
-                    temp_trigger, temp_replaces
+                    temp_trigger, temp_replaces, repeat_options
              FROM recurring_tasks
              WHERE deleted_at IS NULL
              ORDER BY created_at ASC",
@@ -26,7 +26,7 @@ impl DbManager {
                     interval_minutes, last_triggered, next_trigger, is_paused, start_time, end_time,
                     repeat_mode, schedule_time, schedule_weekday, schedule_day, cron_expression,
                     updated_at, deleted_at, schedule_weekdays, tags, ends_on, remaining_count,
-                    temp_trigger, temp_replaces
+                    temp_trigger, temp_replaces, repeat_options
              FROM recurring_tasks WHERE id = ?",
         )?;
         let task = stmt.query_row([task_id], recurring_from_row).optional()?;
@@ -42,10 +42,11 @@ impl DbManager {
                 id, description, type, status, created_at, completed_at, interval_minutes,
                 last_triggered, next_trigger, is_paused, start_time, end_time,
                 repeat_mode, schedule_time, schedule_weekday, schedule_day, cron_expression,
-                updated_at, deleted_at, schedule_weekdays, tags, ends_on, remaining_count
+                updated_at, deleted_at, schedule_weekdays, tags, ends_on, remaining_count,
+                repeat_options
             )
              VALUES (?, ?, 'RECURRING', 'PENDING', ?, NULL, ?, NULL, ?, 0, ?, ?,
-                     ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)",
+                     ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)",
             params![
                 id,
                 task.description.as_str(),
@@ -63,7 +64,8 @@ impl DbManager {
                 task.schedule_weekdays,
                 tags_to_db(&task.tags),
                 task.ends_on.as_deref(),
-                task.remaining_count
+                task.remaining_count,
+                repeat_options_to_db(task.repeat_options.as_ref()),
             ],
         )?;
         self.mark_pending(&conn, "recurring_tasks", &id)?;
@@ -94,6 +96,7 @@ impl DbManager {
             remaining_count: task.remaining_count,
             temp_trigger: None,
             temp_replaces: None,
+            repeat_options: task.repeat_options.clone(),
         })
     }
 
@@ -105,7 +108,7 @@ impl DbManager {
              SET description = ?, interval_minutes = ?, start_time = ?, end_time = ?,
                  repeat_mode = ?, schedule_time = ?, schedule_weekday = ?, schedule_weekdays = ?,
                  schedule_day = ?, cron_expression = ?, tags = ?, ends_on = ?, remaining_count = ?,
-                 is_paused = ?, next_trigger = ?, last_triggered = ?, updated_at = ?
+                 is_paused = ?, next_trigger = ?, last_triggered = ?, repeat_options = ?, updated_at = ?
              WHERE id = ?",
             params![
                 task.description.as_str(),
@@ -124,6 +127,7 @@ impl DbManager {
                 if task.is_paused { 1 } else { 0 },
                 task.next_trigger.as_str(),
                 task.last_triggered.as_deref(),
+                repeat_options_to_db(task.repeat_options.as_ref()),
                 now,
                 task.id.as_str()
             ],
@@ -183,7 +187,7 @@ impl DbManager {
                     interval_minutes, last_triggered, next_trigger, is_paused, start_time, end_time,
                     repeat_mode, schedule_time, schedule_weekday, schedule_day, cron_expression,
                     updated_at, deleted_at, schedule_weekdays, tags, ends_on, remaining_count,
-                    temp_trigger, temp_replaces
+                    temp_trigger, temp_replaces, repeat_options
              FROM recurring_tasks
              WHERE deleted_at IS NOT NULL AND deleted_at >= ?
              ORDER BY deleted_at DESC",
@@ -241,5 +245,23 @@ pub(super) fn recurring_from_row(
         remaining_count: row.get(22)?,
         temp_trigger: row.get(23)?,
         temp_replaces: row.get(24)?,
+        repeat_options: repeat_options_from_db(row.get(25)?),
     })
+}
+
+/// 附加参数（v3.2.0）写库：没有或为空对象时存 NULL。
+pub(super) fn repeat_options_to_db(options: Option<&RepeatOptions>) -> Option<String> {
+    options
+        .filter(|options| !options.is_empty())
+        .map(RepeatOptions::to_json)
+}
+
+/// 附加参数读库：不是 JSON 对象（损坏的数据）时按没有参数处理并记日志。
+pub(super) fn repeat_options_from_db(value: Option<String>) -> Option<RepeatOptions> {
+    let text = value?;
+    let parsed = RepeatOptions::from_json(&text);
+    if parsed.is_none() {
+        eprintln!("[db] 忽略无法解析的循环提醒附加参数: {}", text);
+    }
+    parsed.filter(|options| !options.is_empty())
 }

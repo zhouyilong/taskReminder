@@ -10,7 +10,29 @@ export type RecurringMode =
   | "MONTHLY"
   | "MONTHLY_LAST_DAY"
   | "MONTHLY_LAST_WORKDAY"
+  | "YEARLY"
+  | "LUNAR_YEARLY"
+  | "EVERY_N_WEEKS"
+  | "EVERY_N_MONTHS"
   | "CRON";
+
+/**
+ * 循环提醒的附加参数（v3.2.0，`repeatOptions`）。日、时间、周几仍在 scheduleDay / scheduleTime /
+ * scheduleWeekdays。整个对象原样保存，不认识的键（更新版本加入的参数）要原样带回。
+ */
+export interface RepeatOptions {
+  /** 月（1–12）：每年（公历 / 农历）。 */
+  month?: number;
+  /** 目标为农历闰月。 */
+  leap?: boolean;
+  /** 农历闰月也提醒。 */
+  includeLeap?: boolean;
+  /** 间隔：每隔几周 / 每隔几个月。 */
+  interval?: number;
+  /** 起始周的周一（YYYY-MM-DD）或起始月（YYYY-MM）。 */
+  anchor?: string;
+  [key: string]: unknown;
+}
 
 export type AppMode = "local" | "cloud";
 export type UserRole = "admin" | "user";
@@ -41,6 +63,11 @@ export interface Task {
   project?: string;
   /** 加急（v2.2.5）。 */
   urgent?: boolean;
+  /**
+   * 多次提醒（v3.2.0）：截止时间前的各提醒点（分钟，降序，至少两个）。有值时 reminderTime 是
+   * 下一个待触发的提醒点，由后端维护；为空时只有单一的 reminderTime。
+   */
+  reminderOffsets?: number[] | null;
 }
 
 export interface RecurringTask {
@@ -76,6 +103,8 @@ export interface RecurringTask {
   tempTrigger?: string | null;
   /** 临时提醒替代的那一次常规提醒的原定时间（v2.2.4）；空为不替代，只多提醒一次。 */
   tempReplaces?: string | null;
+  /** 新重复规则的附加参数（v3.2.0）。 */
+  repeatOptions?: RepeatOptions | null;
 }
 
 export interface ReminderRecord {
@@ -157,6 +186,8 @@ export interface AppSettings {
   attentionColor: string;
   /** 提醒未处理时每隔几分钟再次提醒：0（不重复）/ 2 / 5 / 10。 */
   attentionRepeatMinutes: number;
+  /** 最多再次提醒几次（v3.2.0），0 为不限。 */
+  attentionRepeatLimit: number;
   /** 提醒弹窗出现的屏幕：鼠标所在屏幕 / 主屏幕。 */
   notificationScreen: NotificationScreen;
   /** 凭据存放位置（只读）：keyring 为 Windows 凭据管理器，db 为本机数据库。 */
@@ -217,6 +248,10 @@ export interface CloudHealthResponse {
   status: string;
   version: string;
   schemaVersion: string;
+  /** v3.1.1：服务端是否开启在线聊天；旧服务端不返回。 */
+  chatEnabled?: boolean;
+  /** v3.2.0：服务端支持的同步字段（见 `cloudMode.ts` 的 `SYNC_FEATURE_*`）；旧服务端不返回。 */
+  syncFeatures?: string[];
 }
 
 export interface CloudUserInfo {
@@ -294,6 +329,13 @@ export interface NotificationPayload {
   scheduledTime?: string | null;
   /** 弹出时是否播放提示音（入队时按设置决定，勿扰期间为 false）。 */
   sound?: boolean;
+  /** 循环提醒的提前提醒（v3.2.0）：被提前的那一次的原定时间；普通提醒没有。 */
+  advanceOf?: string | null;
+  /** 每年类循环提醒这一次是第几周年（v3.2.0）。 */
+  anniversary?: number | null;
+  /** 待办多次提醒（v3.2.0）：第几个提醒点、共几个。 */
+  pointIndex?: number | null;
+  pointCount?: number | null;
 }
 
 export interface TrashPayload {
@@ -309,6 +351,8 @@ export interface RecurringPreview {
   times: string[];
   /** 其中的临时提醒（v2.2.4）。 */
   tempTime?: string | null;
+  /** 还没到的提前提醒（v3.2.0），不在 times 中。 */
+  advanceTime?: string | null;
 }
 
 /** 待办清单便签（v2.2.4）的窗口状态，本机设置。 */

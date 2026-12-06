@@ -33,6 +33,11 @@ describe("待办清单便签", () => {
     expect(items[1].when).toBe("今天 15:30");
     expect(items[2].when).toBe("明天 09:00");
     expect(items[3].when).toBe("");
+    // 倒数（v3.2.0）：只对两天以上的截止时间补充，今天、明天已在 when 中体现。
+    expect(items[0].countdown).toBe("");
+    expect(items.map(item => item.countdown).every(text => text === "")).toBe(true);
+    const far = todoStickyItems([task("far", { dueAt: "2026-11-09T18:00:00" }), task("old", { dueAt: "2026-11-01T18:00:00" })], now);
+    expect(far.map(item => item.countdown)).toEqual(["已逾期 3 天", "还剩 5 天"]);
     expect(todoStickySummary(items)).toBe("5 项 · 1 项已过期");
     expect(todoStickySummary([])).toBe("没有待办");
   });

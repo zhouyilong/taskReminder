@@ -50,8 +50,36 @@ export const REPEAT_MODE_LABELS: Record<string, string> = {
   CRON: "Cron 表达式",
   WORKDAY: "法定工作日",
   MONTHLY_LAST_DAY: "每月最后一天",
-  MONTHLY_LAST_WORKDAY: "每月最后一个工作日"
+  MONTHLY_LAST_WORKDAY: "每月最后一个工作日",
+  YEARLY: "每年（公历）",
+  LUNAR_YEARLY: "每年（农历）",
+  EVERY_N_WEEKS: "每隔几周",
+  EVERY_N_MONTHS: "每隔几个月"
 };
+
+const LUNAR_MONTHS = ["正月", "二月", "三月", "四月", "五月", "六月", "七月", "八月", "九月", "十月", "冬月", "腊月"];
+const LUNAR_DAY_TENS = ["初", "十", "廿"];
+const LUNAR_DAY_UNITS = ["一", "二", "三", "四", "五", "六", "七", "八", "九"];
+
+/** 农历月日，如“八月十五”“闰六月初一”（与桌面端 src/lunar.ts 一致）。 */
+export function lunarMonthDay(month: number, day: number, leap = false): string {
+  const monthName = LUNAR_MONTHS[month - 1];
+  if (!monthName || !Number.isInteger(day) || day < 1 || day > 30) return "-";
+  const dayName =
+    day === 10 ? "初十" : day === 20 ? "二十" : day === 30 ? "三十" : `${LUNAR_DAY_TENS[Math.floor(day / 10)]}${LUNAR_DAY_UNITS[(day % 10) - 1]}`;
+  return `${leap ? "闰" : ""}${monthName}${dayName}`;
+}
+
+/** 解析附加参数（v3.2.0，JSON 文本）；为空或不是 JSON 对象时返回空对象。 */
+export function parseRepeatOptions(value: string | null | undefined): Record<string, unknown> {
+  if (!value) return {};
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
 
 export const label = (map: Record<string, string>, value: string | null | undefined) =>
   (value && map[value]) || value || "-";
@@ -76,12 +104,36 @@ export interface RepeatRuleSource {
   intervalMinutes: number;
   startTime: string | null;
   endTime: string | null;
+  repeatOptions?: string | null;
 }
 
-/** 重复规则的可读文案（与桌面端 formatRecurringRule 一致）。 */
+const dash = (value: unknown) => (value === undefined || value === null || value === "" ? "-" : String(value));
+
+/** 重复规则的可读文案（与桌面端 formatRecurringRule 一致），设置了提前提醒时附注“（提前 N 天）”。 */
 export function describeRepeatRule(task: RepeatRuleSource): string {
+  const rule = describeBaseRule(task);
+  const advance = parseRepeatOptions(task.repeatOptions).advanceDays;
+  return typeof advance === "number" && advance > 0 ? `${rule}（提前 ${advance} 天）` : rule;
+}
+
+function describeBaseRule(task: RepeatRuleSource): string {
   const time = task.scheduleTime || "-";
+  const options = parseRepeatOptions(task.repeatOptions);
   switch (task.repeatMode || "INTERVAL_RANGE") {
+    case "YEARLY":
+      return `每年 ${dash(options.month)} 月 ${dash(task.scheduleDay)} 日 ${time}`;
+    case "LUNAR_YEARLY": {
+      const name = lunarMonthDay(Number(options.month), Number(task.scheduleDay), options.leap === true);
+      return `每年农历${name}${options.includeLeap === true ? "（含闰月）" : ""} ${time}`;
+    }
+    case "EVERY_N_WEEKS": {
+      const mask = formatWeekdayMask(task.scheduleWeekdays, task.scheduleWeekday);
+      return `每 ${dash(options.interval)} 周${mask === "每天" ? "每天" : `的${mask}`} ${time}`;
+    }
+    case "EVERY_N_MONTHS": {
+      const every = options.interval === 3 ? "每季度" : `每 ${dash(options.interval)} 个月`;
+      return `${every} ${dash(task.scheduleDay)} 日 ${time}`;
+    }
     case "DAILY":
       return `每天 ${time}`;
     case "WEEKLY":

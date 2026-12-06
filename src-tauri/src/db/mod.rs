@@ -17,9 +17,11 @@ use crate::backup::ImportSummary;
 use crate::errors::AppError;
 use crate::kinds::{AppMode, ReminderAction, ReminderKind, RepeatMode, TaskStatus, TaskType};
 use crate::models::{
-    default_quick_add_shortcut, normalize_attention_repeat_minutes, normalize_auto_backup_keep,
-    normalize_completed_retention_days, normalize_priority, normalize_project, tags_from_db,
-    tags_to_db, AppSettings, BusinessDataCounts, NotificationPrefs, RecurringTask, ReminderRecord,
+    default_quick_add_shortcut, normalize_attention_repeat_limit,
+    normalize_attention_repeat_minutes, normalize_auto_backup_keep,
+    normalize_completed_retention_days, normalize_priority, normalize_project,
+    reminder_offsets_from_db, reminder_offsets_to_db, tags_from_db, tags_to_db, AppSettings,
+    BusinessDataCounts, NotificationPrefs, RecurringTask, ReminderRecord, RepeatOptions,
     StickyNote, Task, TodoStickyState, DEFAULT_AUTO_BACKUP_KEEP, DEFAULT_COMPLETED_RETENTION_DAYS,
 };
 use crate::paths;

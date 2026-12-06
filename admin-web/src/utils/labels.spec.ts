@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { describeRepeatRule, formatWeekdayMask, label, RECORD_ACTION_LABELS } from "./labels";
+import { describeRepeatRule, formatWeekdayMask, label, lunarMonthDay, parseRepeatOptions, RECORD_ACTION_LABELS } from "./labels";
 
 const base = {
   repeatMode: "DAILY",
@@ -35,5 +35,54 @@ describe("labels", () => {
     expect(label(RECORD_ACTION_LABELS, "SNOOZED")).toBe("稍后提醒");
     expect(label(RECORD_ACTION_LABELS, "NEW")).toBe("NEW");
     expect(label(RECORD_ACTION_LABELS, null)).toBe("-");
+  });
+});
+
+describe("v3.2.0 新重复规则", () => {
+  const rule = {
+    repeatMode: "YEARLY",
+    scheduleTime: "20:00",
+    scheduleWeekday: null,
+    scheduleWeekdays: null,
+    scheduleDay: 15,
+    cronExpression: null,
+    intervalMinutes: 1,
+    startTime: null,
+    endTime: null
+  };
+
+  it("与桌面端文案一致", () => {
+    expect(describeRepeatRule({ ...rule, repeatOptions: '{"month":3}' })).toBe("每年 3 月 15 日 20:00");
+    expect(describeRepeatRule({ ...rule, repeatMode: "LUNAR_YEARLY", repeatOptions: '{"month":8}' })).toBe(
+      "每年农历八月十五 20:00"
+    );
+    expect(
+      describeRepeatRule({ ...rule, repeatMode: "LUNAR_YEARLY", repeatOptions: '{"month":8,"advanceDays":3}' })
+    ).toBe("每年农历八月十五 20:00（提前 3 天）");
+    expect(
+      describeRepeatRule({ ...rule, repeatMode: "LUNAR_YEARLY", scheduleDay: 1, repeatOptions: '{"month":6,"leap":true}' })
+    ).toBe("每年农历闰六月初一 20:00");
+    expect(
+      describeRepeatRule({
+        ...rule,
+        repeatMode: "EVERY_N_WEEKS",
+        scheduleWeekdays: 0b0001001,
+        repeatOptions: '{"interval":2,"anchor":"2026-12-07"}'
+      })
+    ).toBe("每 2 周的周一、四 20:00");
+    expect(describeRepeatRule({ ...rule, repeatMode: "EVERY_N_MONTHS", repeatOptions: '{"interval":3}' })).toBe(
+      "每季度 15 日 20:00"
+    );
+    // 旧服务端不返回附加参数。
+    expect(describeRepeatRule({ ...rule, repeatOptions: undefined })).toBe("每年 - 月 15 日 20:00");
+  });
+
+  it("解析附加参数与农历名称", () => {
+    expect(parseRepeatOptions('{"month":1}')).toEqual({ month: 1 });
+    expect(parseRepeatOptions("[1]")).toEqual({});
+    expect(parseRepeatOptions("oops")).toEqual({});
+    expect(lunarMonthDay(12, 23)).toBe("腊月廿三");
+    expect(lunarMonthDay(1, 10)).toBe("正月初十");
+    expect(lunarMonthDay(13, 1)).toBe("-");
   });
 });

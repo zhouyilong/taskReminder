@@ -3,8 +3,10 @@
 pub mod chat;
 pub mod console;
 pub mod kinds;
+pub mod lunar;
 pub mod lww;
 pub mod models;
 pub mod permissions;
+pub mod presence;
 pub mod protocol;
 pub mod version;

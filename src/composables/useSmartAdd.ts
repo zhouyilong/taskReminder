@@ -2,6 +2,7 @@
 // 提交时按识别结果创建一次性待办或循环提醒。待办视图与日历视图共用。
 import { computed, ref, watch, type Ref } from "vue";
 import { api } from "../api";
+import { resolveTaskReminder } from "../due";
 import { errorMessage, toLocalDateTimeString } from "../format";
 import { describeParsedSchedule, hasParsedMeta, parseQuickInput, type ParsedInput } from "../nlp";
 import { buildRecurringPayload, validateRecurringDraft } from "../recurring";
@@ -59,7 +60,14 @@ export const useSmartAdd = (text: Ref<string>) => {
         await api.createRecurringTask(buildRecurringPayload(draft));
       } else {
         const due = result?.dueTime ?? null;
-        let reminder = result?.reminderTime ?? options.fallbackReminder ?? null;
+        // 多次提醒（v3.2.0）：取第一个还没到的提醒点。
+        const resolved = resolveTaskReminder(
+          due,
+          result?.reminderTime ?? options.fallbackReminder ?? null,
+          result?.reminderOffsets ?? null,
+          now
+        );
+        let reminder = resolved.reminder;
         // 有截止时间而提前量算出的提醒时间已过：只记截止时间、不提醒。
         if (due && reminder && reminder.getTime() <= now.getTime() && due.getTime() > now.getTime()) {
           reminder = null;
@@ -76,6 +84,7 @@ export const useSmartAdd = (text: Ref<string>) => {
           priority: result?.priority ?? 0,
           reminderTime: reminder ? toLocalDateTimeString(reminder) : null,
           dueAt: due ? toLocalDateTimeString(due) : null,
+          reminderOffsets: resolved.offsets ?? [],
         });
       }
       text.value = "";

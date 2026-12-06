@@ -35,6 +35,16 @@
         >
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6L15.5 12L9.5 18" /></svg>
         </button>
+        <button
+          v-if="lunarSupported && mode === 'month'"
+          class="button secondary"
+          type="button"
+          :aria-pressed="showLunar"
+          :title="showLunar ? '隐藏农历与传统节日' : '显示农历与传统节日'"
+          @click="toggleLunar"
+        >
+          {{ showLunar ? "隐藏农历" : "显示农历" }}
+        </button>
       </div>
     </div>
 
@@ -125,7 +135,16 @@
             @dragleave="handleDragLeave(day)"
             @drop.prevent="handleDrop(day)"
           >
-            <span class="calendar-date">{{ day.date.getDate() }}</span>
+            <div class="calendar-date-row">
+              <span class="calendar-date">{{ day.date.getDate() }}</span>
+              <span
+                v-if="showLunar && lunarLabels.get(day.key)"
+                class="calendar-lunar"
+                :class="{ 'is-festival': lunarLabels.get(day.key)?.festival }"
+              >
+                {{ lunarLabels.get(day.key)?.text }}
+              </span>
+            </div>
             <div class="calendar-items">
               <div
                 v-for="item in (buckets.get(day.key) ?? []).slice(0, MAX_CELL_ITEMS)"
@@ -237,6 +256,7 @@ import {
 import { addDays, dateKey, errorMessage, formatClock, formatMonthDay, toLocalDateTimeString } from "../format";
 import { formatRecurringRule } from "../recurring";
 import { safeStorage } from "../safeStorage";
+import { lunarDayLabel } from "../lunar";
 import type { RecurringPreview, Task } from "../types";
 import { useAppData } from "../composables/useAppData";
 import { useItemActions } from "../composables/useItemActions";
@@ -271,6 +291,15 @@ const selectedKey = computed(() => dateKey(selectedDate.value));
 const selectedIsPast = computed(() => selectedKey.value < todayKey.value);
 
 const mode = ref<CalendarMode>(safeStorage.getItem(MODE_STORAGE_KEY) === "week" ? "week" : "month");
+
+// 月视图的农历与传统节日（v3.2.0）：运行环境支持中国历法时默认显示，本机记住开关。
+const LUNAR_STORAGE_KEY = "calendarLunar";
+const lunarSupported = lunarDayLabel(new Date()) !== null;
+const showLunar = ref(lunarSupported && safeStorage.getItem(LUNAR_STORAGE_KEY) !== "0");
+const toggleLunar = () => {
+  showLunar.value = !showLunar.value;
+  safeStorage.setItem(LUNAR_STORAGE_KEY, showLunar.value ? "1" : "0");
+};
 const grid = computed(() => buildMonthGrid(viewYear.value, viewMonth.value));
 const weekDays = computed(() => buildWeekDays(selectedDate.value));
 const monthLabel = computed(() => `${viewYear.value} 年 ${viewMonth.value + 1} 月`);
@@ -278,6 +307,13 @@ const weekLabel = computed(() => formatWeekRange(weekDays.value));
 const visibleDays = computed(() => (mode.value === "week" ? weekDays.value : grid.value));
 const rangeStart = computed(() => visibleDays.value[0].key);
 const rangeEnd = computed(() => visibleDays.value[visibleDays.value.length - 1].key);
+
+const lunarLabels = computed(() => {
+  const labels = new Map<string, ReturnType<typeof lunarDayLabel>>();
+  if (!showLunar.value) return labels;
+  for (const day of grid.value) labels.set(day.key, lunarDayLabel(day.date));
+  return labels;
+});
 
 const previews = ref<RecurringPreview[]>([]);
 const loadPreviews = async () => {

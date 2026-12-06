@@ -39,6 +39,42 @@ pub struct Task {
     /// 是否加急（v2.2.5），待办清单便签与列表中醒目标识。
     #[serde(default)]
     pub urgent: bool,
+    /// 多次提醒（v3.2.0）：截止时间前的各提醒点（分钟，降序），见 [`normalize_reminder_offsets`]。
+    /// 有值时 `reminder_time` 是“下一个待触发的提醒点”；为空时沿用单一的 `reminder_time`。
+    #[serde(default)]
+    pub reminder_offsets: Option<Vec<i64>>,
+}
+
+/// 一个待办最多几个提醒点（v3.2.0）。
+pub const MAX_REMINDER_POINTS: usize = 5;
+/// 提醒点最多提前多少分钟（30 天）。
+pub const MAX_REMINDER_OFFSET_MINUTES: i64 = 30 * 24 * 60;
+
+/// 规范化多次提醒的提前量：去掉越界值、去重、按提前量从大到小排列（最早的提醒点在前），最多
+/// [`MAX_REMINDER_POINTS`] 个。少于两个时返回 None：单个提醒点沿用 `reminder_time`，与旧版本一致。
+pub fn normalize_reminder_offsets(offsets: &[i64]) -> Option<Vec<i64>> {
+    let mut values: Vec<i64> = offsets
+        .iter()
+        .copied()
+        .filter(|value| (0..=MAX_REMINDER_OFFSET_MINUTES).contains(value))
+        .collect();
+    values.sort_unstable_by(|a, b| b.cmp(a));
+    values.dedup();
+    values.truncate(MAX_REMINDER_POINTS);
+    (values.len() >= 2).then_some(values)
+}
+
+/// 提醒点写库（JSON 整数数组）；没有时为 NULL。
+pub fn reminder_offsets_to_db(offsets: Option<&[i64]>) -> Option<String> {
+    offsets
+        .and_then(normalize_reminder_offsets)
+        .map(|values| serde_json::Value::from(values).to_string())
+}
+
+/// 提醒点读库；不是整数数组或规范化后不足两个时为 None。
+pub fn reminder_offsets_from_db(value: Option<&str>) -> Option<Vec<i64>> {
+    let values: Vec<i64> = serde_json::from_str(value?).ok()?;
+    normalize_reminder_offsets(&values)
 }
 
 pub const MAX_PROJECT_CHARS: usize = 32;
@@ -160,6 +196,114 @@ pub struct RecurringTask {
     /// 临时提醒替代的那一次常规提醒的原定时间（v2.2.4）；空为不替代，只多提醒一次。
     #[serde(default)]
     pub temp_replaces: Option<String>,
+    /// 新重复规则的附加参数（v3.2.0），见 [`RepeatOptions`]；空为没有。
+    #[serde(default)]
+    pub repeat_options: Option<RepeatOptions>,
+}
+
+/// 循环提醒的附加参数（v3.2.0，`recurring_tasks.repeat_options`，JSON 对象）。
+///
+/// 整个对象原样保存：本版本不认识的键（更新版本加入的参数）、类型不符的值都不丢，
+/// 读写只经下面的访问方法。日、时间、周几仍在 `schedule_day` / `schedule_time` / `schedule_weekdays`。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct RepeatOptions(pub serde_json::Map<String, serde_json::Value>);
+
+impl RepeatOptions {
+    /// 月（1–12）：`YEARLY` / `LUNAR_YEARLY`。
+    pub const MONTH: &'static str = "month";
+    /// 目标为农历闰月：`LUNAR_YEARLY`。
+    pub const LEAP: &'static str = "leap";
+    /// 闰月也提醒：`LUNAR_YEARLY`。
+    pub const INCLUDE_LEAP: &'static str = "includeLeap";
+    /// 间隔：`EVERY_N_WEEKS`（周）/ `EVERY_N_MONTHS`（月）。
+    pub const INTERVAL: &'static str = "interval";
+    /// 锚点：`EVERY_N_WEEKS` 为锚点周的周一 `YYYY-MM-DD`；`EVERY_N_MONTHS` 为 `YYYY-MM`。
+    pub const ANCHOR: &'static str = "anchor";
+    /// 提前几天再提醒一次（v3.2.0 阶段 2）：每月类、每隔几周 / 几个月、每年类模式。
+    pub const ADVANCE_DAYS: &'static str = "advanceDays";
+    /// 起始年份（v3.2.0 阶段 3）：每年类模式据此显示“第 N 周年”。农历按农历年计算。
+    pub const SINCE_YEAR: &'static str = "sinceYear";
+    /// 本版本按模式管理的键；其他键（含后续版本新增的）原样保留。
+    pub const RULE_KEYS: [&'static str; 7] = [
+        Self::MONTH,
+        Self::LEAP,
+        Self::INCLUDE_LEAP,
+        Self::INTERVAL,
+        Self::ANCHOR,
+        Self::ADVANCE_DAYS,
+        Self::SINCE_YEAR,
+    ];
+
+    /// 解析数据库中的 JSON 文本；不是 JSON 对象时为 None（调用方应保留原文本，见 `db` 层）。
+    pub fn from_json(text: &str) -> Option<Self> {
+        match serde_json::from_str::<serde_json::Value>(text).ok()? {
+            serde_json::Value::Object(map) => Some(Self(map)),
+            _ => None,
+        }
+    }
+
+    pub fn to_json(&self) -> String {
+        serde_json::Value::Object(self.0.clone()).to_string()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// 非负整数参数；不存在或类型不符时为 None。
+    pub fn get_u32(&self, key: &str) -> Option<u32> {
+        self.0
+            .get(key)?
+            .as_u64()
+            .and_then(|v| u32::try_from(v).ok())
+    }
+
+    pub fn get_bool(&self, key: &str) -> bool {
+        self.0.get(key).and_then(serde_json::Value::as_bool) == Some(true)
+    }
+
+    pub fn get_str(&self, key: &str) -> Option<&str> {
+        self.0.get(key)?.as_str()
+    }
+
+    pub fn set_u32(&mut self, key: &str, value: Option<u32>) {
+        match value {
+            Some(value) => {
+                self.0.insert(key.to_string(), value.into());
+            }
+            None => {
+                self.0.remove(key);
+            }
+        }
+    }
+
+    /// `false` 不写入，保持对象简短。
+    pub fn set_bool(&mut self, key: &str, value: bool) {
+        if value {
+            self.0.insert(key.to_string(), true.into());
+        } else {
+            self.0.remove(key);
+        }
+    }
+
+    pub fn set_str(&mut self, key: &str, value: Option<String>) {
+        match value {
+            Some(value) => {
+                self.0.insert(key.to_string(), value.into());
+            }
+            None => {
+                self.0.remove(key);
+            }
+        }
+    }
+
+    /// 只保留 `keep` 中的规则键，其他规则键删除；不属于 [`Self::RULE_KEYS`] 的键不动。
+    pub fn retain_rule_keys(&mut self, keep: &[&str]) {
+        self.0.retain(|key, _| {
+            keep.contains(&key.as_str()) || !Self::RULE_KEYS.contains(&key.as_str())
+        });
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -274,4 +418,70 @@ pub struct StickyNote {
     /// 便签颜色（v2.1），空字符串为默认颜色。
     #[serde(default)]
     pub color: String,
+}
+
+#[cfg(test)]
+mod repeat_options_tests {
+    use super::RepeatOptions;
+
+    #[test]
+    fn keeps_unknown_keys_and_typed_access() {
+        let mut options =
+            RepeatOptions::from_json(r#"{"month":3,"leap":true,"future":{"x":1},"interval":"2"}"#)
+                .unwrap();
+        assert_eq!(options.get_u32(RepeatOptions::MONTH), Some(3));
+        assert!(options.get_bool(RepeatOptions::LEAP));
+        // 类型不符时读不出来，但原样保留。
+        assert_eq!(options.get_u32(RepeatOptions::INTERVAL), None);
+        options.retain_rule_keys(&[RepeatOptions::MONTH]);
+        assert_eq!(
+            serde_json::to_value(&options).unwrap(),
+            serde_json::json!({ "month": 3, "future": { "x": 1 } })
+        );
+        options.set_u32(RepeatOptions::MONTH, None);
+        options.set_bool(RepeatOptions::INCLUDE_LEAP, false);
+        assert_eq!(options.to_json(), r#"{"future":{"x":1}}"#);
+        assert!(RepeatOptions::from_json("[1]").is_none());
+        assert!(RepeatOptions::from_json("oops").is_none());
+    }
+}
+
+#[cfg(test)]
+mod reminder_offsets_tests {
+    use super::*;
+
+    #[test]
+    fn normalizes_offsets() {
+        assert_eq!(
+            normalize_reminder_offsets(&[60, 1440, 60, 0, -5, 99_999]),
+            Some(vec![1440, 60, 0])
+        );
+        assert_eq!(
+            normalize_reminder_offsets(&[60]),
+            None,
+            "单个提醒点沿用 reminder_time"
+        );
+        assert_eq!(normalize_reminder_offsets(&[60, 60]), None);
+        assert_eq!(
+            normalize_reminder_offsets(&[1, 2, 3, 4, 5, 6]),
+            Some(vec![6, 5, 4, 3, 2])
+        );
+    }
+
+    #[test]
+    fn database_round_trip() {
+        assert_eq!(
+            reminder_offsets_to_db(Some(&[0, 1440, 60])).as_deref(),
+            Some("[1440,60,0]")
+        );
+        assert_eq!(reminder_offsets_to_db(Some(&[30])), None);
+        assert_eq!(reminder_offsets_to_db(None), None);
+        assert_eq!(
+            reminder_offsets_from_db(Some("[60,1440]")),
+            Some(vec![1440, 60])
+        );
+        assert_eq!(reminder_offsets_from_db(Some("{}")), None);
+        assert_eq!(reminder_offsets_from_db(Some("[5]")), None);
+        assert_eq!(reminder_offsets_from_db(None), None);
+    }
 }

@@ -115,3 +115,21 @@ describe("buildTodayData", () => {
     expect(nowMarkerIndex(data.entries, NOW)).toBe(1);
   });
 });
+
+describe("提前提醒（v3.2.0）", () => {
+  it("今天要提醒的提前提醒另起一条，其他日子与暂停时不显示", () => {
+    const birthday = recurring("b", { description: "妈妈生日", repeatMode: "YEARLY", nextTrigger: "2026-09-29T20:00:00" });
+    const data = build({
+      recurringTasks: [birthday, recurring("p", { isPaused: true })],
+      previews: [
+        { taskId: "b", times: [], advanceTime: "2026-09-26T20:00:00" },
+        { taskId: "p", times: [], advanceTime: "2026-09-26T21:00:00" }
+      ]
+    });
+    expect(data.entries.map(entry => [entry.time, entry.title])).toEqual([["2026-09-26T20:00:00", "妈妈生日（提前提醒）"]]);
+    expect(data.entries[0].state).toBe("upcoming");
+
+    const tomorrow = build({ recurringTasks: [birthday], previews: [{ taskId: "b", times: [], advanceTime: "2026-09-27T20:00:00" }] });
+    expect(tomorrow.entries).toHaveLength(0);
+  });
+});

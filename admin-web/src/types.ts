@@ -165,6 +165,8 @@ export interface RecurringRow {
   remainingCount: number | null;
   tempTrigger: string | null;
   tempReplaces: string | null;
+  /** v3.2.0：新重复规则的附加参数（JSON 文本，服务端原样存放）；旧服务端不返回。 */
+  repeatOptions?: string | null;
 }
 
 export interface RecordRow {

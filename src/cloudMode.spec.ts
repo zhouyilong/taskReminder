@@ -5,6 +5,9 @@ import {
   formatBusinessCountsSummary,
   generateStrongPassword,
   isInsecureRemoteUrl,
+  SYNC_FEATURE_RECURRING_REPEAT_OPTIONS,
+  SYNC_FEATURE_TASK_REMINDER_OFFSETS,
+  supportsSyncFeature,
   totalBusinessCount
 } from "./cloudMode";
 import type { CloudStatus } from "./types";
@@ -127,5 +130,24 @@ describe("business counts and password generator", () => {
 
   it("generates password of requested length", () => {
     expect(generateStrongPassword(16)).toHaveLength(16);
+  });
+});
+
+describe("supportsSyncFeature", () => {
+  const features = [SYNC_FEATURE_TASK_REMINDER_OFFSETS, SYNC_FEATURE_RECURRING_REPEAT_OPTIONS];
+
+  it("本地模式不受服务端限制", () => {
+    expect(supportsSyncFeature("local", null, SYNC_FEATURE_TASK_REMINDER_OFFSETS)).toBe(true);
+  });
+
+  it("云端模式按服务端声明判断", () => {
+    expect(supportsSyncFeature("cloud", features, SYNC_FEATURE_TASK_REMINDER_OFFSETS)).toBe(true);
+    expect(supportsSyncFeature("cloud", [SYNC_FEATURE_TASK_REMINDER_OFFSETS], SYNC_FEATURE_RECURRING_REPEAT_OPTIONS)).toBe(false);
+  });
+
+  it("旧服务端或尚未取到声明时按不支持处理", () => {
+    expect(supportsSyncFeature("cloud", undefined, SYNC_FEATURE_TASK_REMINDER_OFFSETS)).toBe(false);
+    expect(supportsSyncFeature("cloud", null, SYNC_FEATURE_TASK_REMINDER_OFFSETS)).toBe(false);
+    expect(supportsSyncFeature("cloud", [], SYNC_FEATURE_TASK_REMINDER_OFFSETS)).toBe(false);
   });
 });

@@ -7,11 +7,27 @@ use serde::{Deserialize, Serialize};
 
 use crate::kinds::{ReminderAction, ReminderKind, RepeatMode, TaskStatus, TaskType, UserRole};
 use crate::lww::effective_compare_time;
+use crate::presence::Presence;
 
 /// 当前协议与库结构版本。
 pub const SCHEMA_VERSION: &str = "3.0.0";
 
 pub const WINDOWS_X86_64: &str = "windows-x86_64";
+
+/// v3.2.0：待办多次提醒（`tasks.reminder_offsets`）。
+pub const SYNC_FEATURE_TASK_REMINDER_OFFSETS: &str = "task.reminderOffsets";
+/// v3.2.0：循环提醒附加参数（`recurring_tasks.repeat_options`）。
+pub const SYNC_FEATURE_RECURRING_REPEAT_OPTIONS: &str = "recurring.repeatOptions";
+/// 本版本服务端支持的同步字段，经健康接口 `syncFeatures` 声明；客户端据此决定云端模式下能否使用对应功能。
+pub const SYNC_FEATURES: &[&str] = &[
+    SYNC_FEATURE_TASK_REMINDER_OFFSETS,
+    SYNC_FEATURE_RECURRING_REPEAT_OPTIONS,
+];
+
+/// `tasks.reminder_offsets` 的最大字节数（JSON 整数数组）。
+pub const MAX_REMINDER_OFFSETS_BYTES: usize = 256;
+/// `recurring_tasks.repeat_options` 的最大字节数（JSON 对象）。
+pub const MAX_REPEAT_OPTIONS_BYTES: usize = 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -61,6 +77,9 @@ pub struct HealthResponse {
     /// v3.1.1：服务端是否开启在线聊天；旧服务端不返回该字段。
     #[serde(default)]
     pub chat_enabled: bool,
+    /// v3.2.0：服务端支持的同步字段（[`SYNC_FEATURES`]）；旧服务端不返回该字段，视为空。
+    #[serde(default)]
+    pub sync_features: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -206,7 +225,9 @@ fn default_true() -> bool {
     true
 }
 
-/// 参与同步的 `tasks` 完整行（22 个同步列，不含本机专用的 `sticky_is_pinned`）。
+/// 参与同步的 `tasks` 完整行（23 个同步列，不含本机专用的 `sticky_is_pinned`）。
+///
+/// v3.2.0 起新增的列用 [`Presence`] 承载：缺省表示发送方不认识该列，接收方保留现值。
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SyncTaskRow {
@@ -246,6 +267,9 @@ pub struct SyncTaskRow {
     pub project: String,
     #[serde(default)]
     pub urgent: bool,
+    /// 多次提醒的提前量（v3.2.0，JSON 整数数组，单位分钟）；数据库原样存取，同步层不解析。
+    #[serde(default, skip_serializing_if = "Presence::is_absent")]
+    pub reminder_offsets: Presence<String>,
 }
 
 fn default_sticky_pos_x() -> f64 {
@@ -281,10 +305,27 @@ impl SyncTaskRow {
             + self.tags.len()
             + self.sticky_color.len()
             + self.project.len()
+            + self.reminder_offsets.as_option().map_or(0, String::len)
+    }
+
+    /// 缺省的新增列继承库里现有行的值（见 [`Presence`]）。
+    pub fn inherit_absent_from(&mut self, existing: &SyncTaskRow) {
+        self.reminder_offsets.inherit(&existing.reminder_offsets);
+    }
+
+    /// 校验新增列的格式与长度，返回不合格的原因。
+    pub fn validate_extensions(&self) -> Result<(), String> {
+        validate_json_column(
+            "reminderOffsets",
+            self.reminder_offsets.as_option(),
+            MAX_REMINDER_OFFSETS_BYTES,
+            serde_json::Value::is_array,
+            "整数数组",
+        )
     }
 }
 
-/// 参与同步的 `recurring_tasks` 完整行（25 个同步列）。
+/// 参与同步的 `recurring_tasks` 完整行（26 个同步列）。
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SyncRecurringTaskRow {
@@ -322,6 +363,9 @@ pub struct SyncRecurringTaskRow {
     pub temp_trigger: Option<String>,
     #[serde(default)]
     pub temp_replaces: Option<String>,
+    /// 新重复规则的附加参数（v3.2.0，JSON 对象）；数据库原样存取，同步层不解析。
+    #[serde(default, skip_serializing_if = "Presence::is_absent")]
+    pub repeat_options: Presence<String>,
 }
 
 fn default_repeat_mode() -> RepeatMode {
@@ -342,6 +386,43 @@ impl SyncRecurringTaskRow {
             + self.description.len()
             + self.tags.len()
             + self.cron_expression.as_deref().map_or(0, str::len)
+            + self.repeat_options.as_option().map_or(0, String::len)
+    }
+
+    /// 缺省的新增列继承库里现有行的值（见 [`Presence`]）。
+    pub fn inherit_absent_from(&mut self, existing: &SyncRecurringTaskRow) {
+        self.repeat_options.inherit(&existing.repeat_options);
+    }
+
+    /// 校验新增列的格式与长度，返回不合格的原因。
+    pub fn validate_extensions(&self) -> Result<(), String> {
+        validate_json_column(
+            "repeatOptions",
+            self.repeat_options.as_option(),
+            MAX_REPEAT_OPTIONS_BYTES,
+            serde_json::Value::is_object,
+            "对象",
+        )
+    }
+}
+
+/// 以 JSON 文本存放的同步列：为空时合格；否则须不超过长度上限，并能解析为期望的 JSON 类型。
+fn validate_json_column(
+    name: &str,
+    value: Option<&String>,
+    max_bytes: usize,
+    expected: fn(&serde_json::Value) -> bool,
+    expected_label: &str,
+) -> Result<(), String> {
+    let Some(text) = value else {
+        return Ok(());
+    };
+    if text.len() > max_bytes {
+        return Err(format!("{} 超过 {} 字节", name, max_bytes));
+    }
+    match serde_json::from_str::<serde_json::Value>(text) {
+        Ok(parsed) if expected(&parsed) => Ok(()),
+        _ => Err(format!("{} 必须是 JSON {}", name, expected_label)),
     }
 }
 
@@ -563,6 +644,7 @@ mod tests {
             sort_order: None,
             project: String::new(),
             urgent: false,
+            reminder_offsets: Presence::Null,
         }
     }
 
@@ -578,6 +660,83 @@ mod tests {
             updated_at: Some("2026-11-30T09:01:00".to_string()),
             deleted_at: None,
         }
+    }
+
+    /// v3.1.x 客户端推送的待办行（没有 v3.2.0 新增的列）。
+    const LEGACY_TASK_JSON: &str = r#"{
+        "id": "t-1", "description": "旧版本", "type": "ONE_TIME", "status": "PENDING",
+        "createdAt": "2026-12-01T09:00:00", "completedAt": null, "reminderTime": null,
+        "updatedAt": "2026-12-02T09:00:00", "deletedAt": null, "urgent": true
+    }"#;
+
+    #[test]
+    fn legacy_rows_leave_new_columns_absent_and_inherit_existing_values() {
+        let mut incoming: SyncTaskRow = serde_json::from_str(LEGACY_TASK_JSON).unwrap();
+        assert!(incoming.reminder_offsets.is_absent());
+        let mut existing = make_task("t-1", 0);
+        existing.reminder_offsets = Presence::Value("[1440,60]".to_string());
+        incoming.inherit_absent_from(&existing);
+        assert_eq!(
+            incoming.reminder_offsets,
+            Presence::Value("[1440,60]".to_string())
+        );
+
+        let mut cleared: SyncTaskRow = serde_json::from_str(&LEGACY_TASK_JSON.replace(
+            r#""urgent": true"#,
+            r#""urgent": true, "reminderOffsets": null"#,
+        ))
+        .unwrap();
+        cleared.inherit_absent_from(&existing);
+        assert_eq!(cleared.reminder_offsets, Presence::Null);
+    }
+
+    #[test]
+    fn rows_read_from_a_database_always_carry_new_columns() {
+        let json = serde_json::to_value(make_task("t-1", 0)).unwrap();
+        assert!(json.get("reminderOffsets").unwrap().is_null());
+
+        let recurring: SyncRecurringTaskRow = serde_json::from_value(serde_json::json!({
+            "id": "r-1", "description": "生日", "type": "RECURRING", "status": "PENDING",
+            "createdAt": "2026-12-01T09:00:00", "completedAt": null, "intervalMinutes": 1,
+            "lastTriggered": null, "nextTrigger": "2027-03-15T09:00:00", "startTime": null,
+            "endTime": null, "updatedAt": null, "deletedAt": null, "repeatMode": "YEARLY",
+            "scheduleTime": "09:00", "scheduleWeekday": null, "scheduleDay": 15,
+            "cronExpression": null, "repeatOptions": "{\"month\":3}"
+        }))
+        .unwrap();
+        let round_trip: SyncRecurringTaskRow =
+            serde_json::from_str(&serde_json::to_string(&recurring).unwrap()).unwrap();
+        assert_eq!(round_trip, recurring);
+        assert_eq!(
+            round_trip.repeat_options,
+            Presence::Value(r#"{"month":3}"#.to_string())
+        );
+    }
+
+    #[test]
+    fn extension_columns_must_be_small_well_formed_json() {
+        let mut task = make_task("t-1", 0);
+        assert!(task.validate_extensions().is_ok());
+        task.reminder_offsets = Presence::Value("[1440,60,0]".to_string());
+        assert!(task.validate_extensions().is_ok());
+        task.reminder_offsets = Presence::Value(r#"{"a":1}"#.to_string());
+        assert!(task.validate_extensions().is_err());
+        task.reminder_offsets = Presence::Value("[1,".to_string());
+        assert!(task.validate_extensions().is_err());
+        task.reminder_offsets = Presence::Value(format!("[{}]", vec!["1"; 200].join(",")));
+        assert!(task
+            .validate_extensions()
+            .unwrap_err()
+            .contains(&MAX_REMINDER_OFFSETS_BYTES.to_string()));
+    }
+
+    #[test]
+    fn health_from_an_older_server_has_no_sync_features() {
+        let health: HealthResponse = serde_json::from_str(
+            r#"{"status":"ok","version":"3.1.2","schemaVersion":"3.0.0","chatEnabled":true}"#,
+        )
+        .unwrap();
+        assert!(health.sync_features.is_empty());
     }
 
     #[test]

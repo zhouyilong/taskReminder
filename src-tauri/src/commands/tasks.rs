@@ -7,10 +7,10 @@ use crate::commands::{into_api, ApiResult};
 use crate::db::{TaskBatchOp, TaskMeta};
 use crate::errors::AppError;
 use crate::kinds::{ReminderAction, TaskStatus};
-use crate::models::Task;
-use crate::scheduler;
+use crate::models::{normalize_reminder_offsets, Task};
 use crate::state::AppState;
 use crate::windows::sticky::{emit_sticky_note_reminder, hide_sticky_note_window};
+use crate::{reminder_points, scheduler, time};
 
 pub fn normalize_reminder_time(value: Option<String>) -> Option<String> {
     value.and_then(|raw| {
@@ -41,6 +41,9 @@ pub struct TaskUpdatePayload {
     /// 项目（v2.2）：省略时保留原值，空字符串移出项目。
     #[serde(default)]
     project: Option<String>,
+    /// 多次提醒的提醒点（v3.2.0）：省略时保留原值，`null` 或少于两个时改回单次提醒。
+    #[serde(default, deserialize_with = "present")]
+    reminder_offsets: Option<Option<Vec<i64>>>,
 }
 
 /// 区分“字段省略”（外层 `None`，由 `default` 提供）与“显式为 null”（`Some(None)`）。
@@ -94,6 +97,9 @@ pub struct CreateTaskPayload {
     /// 项目（v2.2）。
     #[serde(default)]
     project: String,
+    /// 多次提醒的提醒点（v3.2.0），需有截止时间。
+    #[serde(default)]
+    reminder_offsets: Vec<i64>,
 }
 
 #[derive(Deserialize)]
@@ -109,6 +115,8 @@ pub struct QuickAddPayload {
     due_at: Option<String>,
     #[serde(default)]
     project: String,
+    #[serde(default)]
+    reminder_offsets: Vec<i64>,
 }
 
 #[tauri::command]
@@ -134,6 +142,7 @@ pub fn create_task(state: State<AppState>, payload: CreateTaskPayload) -> ApiRes
         payload.sticky_content.as_deref(),
         payload.reminder_time,
         payload.due_at,
+        &payload.reminder_offsets,
         &meta,
     )
 }
@@ -156,6 +165,7 @@ pub fn quick_add_task(
         None,
         payload.reminder_time,
         payload.due_at,
+        &payload.reminder_offsets,
         &meta,
     )?;
     let _ = app.emit("data-updated", ());
@@ -168,13 +178,27 @@ fn create_task_with_reminder(
     sticky_content: Option<&str>,
     reminder_time: Option<String>,
     due_at: Option<String>,
+    reminder_offsets: &[i64],
     meta: &TaskMeta,
 ) -> ApiResult<Task> {
     if description.is_empty() {
         return Err("待办内容不能为空".to_string());
     }
     let due_at = normalize_due(due_at)?;
-    let reminder_time = normalize_reminder_time(reminder_time);
+    // 多次提醒（v3.2.0）：提醒时间取第一个还没到的提醒点，不用界面算的值。
+    let offsets = due_at
+        .as_ref()
+        .and_then(|_| normalize_reminder_offsets(reminder_offsets));
+    let reminder_time = match &offsets {
+        Some(offsets) => {
+            let first = reminder_points::points_of(due_at.as_deref(), Some(offsets))
+                .into_iter()
+                .find(|point| *point > time::now())
+                .ok_or_else(|| "提醒时间都已过去".to_string())?;
+            Some(time::format_datetime(&first))
+        }
+        None => normalize_reminder_time(reminder_time),
+    };
     if let Some(value) = reminder_time.as_deref() {
         if !into_api(scheduler::is_future(value))? {
             return Err("提醒时间需晚于当前时间".to_string());
@@ -198,8 +222,56 @@ fn create_task_with_reminder(
         into_api(state.db.set_task_due(&task.id, Some(due.as_str())))?;
         task.due_at = Some(due);
     }
+    if let Some(offsets) = offsets {
+        into_api(state.db.set_task_reminder_offsets(&task.id, Some(&offsets)))?;
+        task.reminder_offsets = Some(offsets);
+    }
     into_api(state.sync.notify_local_change())?;
     Ok(task)
+}
+
+/// 编辑后多次提醒（v3.2.0）的提醒时间：
+/// - 只改时间的调用（稍后提醒等，没带截止时间与提醒点）：按推迟处理，不越过下一个提醒点；清除提醒时改回单次提醒；
+/// - 截止时间或提醒点有变化：取第一个还没到的提醒点；
+/// - 都没变：保留原来的游标（界面提交的是打开时的值，可能已被推进）。
+///
+/// 返回最终的提醒时间；不是多次提醒时返回 `requested`。
+fn settle_multi_reminder(
+    state: &AppState,
+    before: Option<&Task>,
+    after: &Task,
+    requested: Option<String>,
+    schedule_fields_sent: bool,
+) -> Result<Option<String>, AppError> {
+    if !reminder_points::is_multi(after) {
+        return Ok(requested);
+    }
+    let now = time::now();
+    let desired = if !schedule_fields_sent {
+        match requested.as_deref().and_then(time::parse_datetime_any) {
+            Some(target) => Some(reminder_points::cap_postpone(after, target, now)),
+            None => {
+                state.db.set_task_reminder_offsets(&after.id, None)?;
+                None
+            }
+        }
+        .map(|value| time::format_datetime(&value))
+    } else {
+        let changed = before.is_none_or(|before| {
+            before.due_at != after.due_at || before.reminder_offsets != after.reminder_offsets
+        });
+        if changed {
+            reminder_points::cursor_for(after, now).map(|value| time::format_datetime(&value))
+        } else {
+            before.and_then(|before| before.reminder_time.clone())
+        }
+    };
+    if desired != after.reminder_time {
+        state
+            .db
+            .set_task_reminder_time(&after.id, desired.as_deref())?;
+    }
+    Ok(desired)
 }
 
 #[tauri::command]
@@ -208,12 +280,13 @@ pub fn update_task(
     state: State<AppState>,
     task: TaskUpdatePayload,
 ) -> ApiResult<()> {
-    let reminder_time = task.reminder_time.clone();
+    let reminder_time = normalize_reminder_time(task.reminder_time.clone());
     let meta = task.meta();
     let due_at = match task.due_at.clone() {
         Some(value) => Some(normalize_due(value)?),
         None => None,
     };
+    let before = into_api(state.db.get_task(&task.id))?;
     into_api(state.db.update_task(
         &task.id,
         task.description.trim(),
@@ -226,6 +299,29 @@ pub fn update_task(
     }
     if let Some(project) = task.project.as_deref() {
         into_api(state.db.set_task_project(&task.id, project))?;
+    }
+    if let Some(offsets) = &task.reminder_offsets {
+        into_api(
+            state
+                .db
+                .set_task_reminder_offsets(&task.id, offsets.as_deref()),
+        )?;
+    }
+    let mut reminder_time = reminder_time;
+    if let Some(mut after) = into_api(state.db.get_task(&task.id))? {
+        // 没有截止时间就没有提醒点。
+        if after.due_at.is_none() && after.reminder_offsets.is_some() {
+            into_api(state.db.set_task_reminder_offsets(&task.id, None))?;
+            after.reminder_offsets = None;
+        }
+        let schedule_fields_sent = task.due_at.is_some() || task.reminder_offsets.is_some();
+        reminder_time = into_api(settle_multi_reminder(
+            &state,
+            before.as_ref(),
+            &after,
+            reminder_time,
+            schedule_fields_sent,
+        ))?;
     }
     state.scheduler.cancel_task(&task.id);
     if let Some(reminder_time) = reminder_time.clone() {
@@ -261,12 +357,15 @@ pub(crate) fn complete_task_by_id(
 }
 
 /// 把待办的提醒改到 `until`，只改时间、保留标签与优先级。托盘菜单“推迟”使用。
+/// 多次提醒时不越过下一个提醒点。
 pub(crate) fn reschedule_task_reminder(
     app: &tauri::AppHandle,
     state: &AppState,
     id: &str,
     until: &str,
 ) -> Result<(), AppError> {
+    let until = postpone_target(state, id, until)?;
+    let until = until.as_str();
     state.db.set_task_reminder_time(id, Some(until))?;
     state.scheduler.cancel_task(id);
     if let Some(task) = state.db.get_task(id)? {
@@ -274,6 +373,18 @@ pub(crate) fn reschedule_task_reminder(
     }
     emit_sticky_note_reminder(app, id, Some(until.to_string()));
     state.sync.notify_local_change()
+}
+
+/// 推迟提醒的实际目标时间（v3.2.0）：多次提醒时不越过下一个提醒点；时间无法解析时原样返回。
+pub(crate) fn postpone_target(state: &AppState, id: &str, until: &str) -> Result<String, AppError> {
+    let Some(target) = time::parse_datetime_any(until) else {
+        return Ok(until.to_string());
+    };
+    let Some(task) = state.db.get_task(id)? else {
+        return Ok(until.to_string());
+    };
+    let capped = reminder_points::cap_postpone(&task, target, time::now());
+    Ok(time::format_datetime(&capped))
 }
 
 #[tauri::command]

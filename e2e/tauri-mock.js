@@ -121,7 +121,7 @@
   const seed = window.__TAURI_MOCK_SEED__ ?? defaultSeed();
   const state = {
     updater: {
-      revision: 0, phase: "idle", release: null, currentVersion: "3.1.2",
+      revision: 0, phase: "idle", release: null, currentVersion: "3.2.0",
       serverUrl: "https://updates.example.test", secureTransport: true, platformSupported: true,
       lastCheckAt: null, downloadedBytes: 0, error: null, ...(seed.updater ?? {})
     },
@@ -163,6 +163,7 @@
       attentionIntensity: 2,
       attentionColor: "",
       attentionRepeatMinutes: 0,
+      attentionRepeatLimit: 0,
       notificationScreen: "cursor",
       secretStorage: "db",
       appMode: "local",
@@ -373,7 +374,8 @@
         priority: payload.priority ?? 0,
         reminderTime: payload.reminderTime ?? null,
         dueAt: payload.dueAt ?? null,
-        project: normalizeProject(payload.project)
+        project: normalizeProject(payload.project),
+        reminderOffsets: payload.reminderOffsets?.length >= 2 ? payload.reminderOffsets : null
       });
       state.tasks.push(item);
       return item;
@@ -389,6 +391,10 @@
       if (patch.priority !== undefined) item.priority = patch.priority;
       if (patch.dueAt !== undefined) item.dueAt = patch.dueAt;
       if (patch.project !== undefined) item.project = normalizeProject(patch.project);
+      // v3.2.0：多次提醒的提醒点（省略保留、null 清除）。
+      if (patch.reminderOffsets !== undefined) {
+        item.reminderOffsets = patch.reminderOffsets?.length >= 2 ? patch.reminderOffsets : null;
+      }
       touch(item);
     },
     complete_task: ({ id }) => {
@@ -519,6 +525,9 @@
       retentionDays: 7
     }),
     preview_recurring_triggers: () => [],
+    // v3.2.0：按草稿预览接下来几次（农历八月十五 20:00 的真实日期）。
+    preview_recurring_rule: ({ count }) =>
+      ["2027-09-15T20:00:00", "2028-10-03T20:00:00", "2029-09-22T20:00:00"].slice(0, count ?? 3),
     get_settings: () => ({ ...state.settings }),
     save_settings: ({ settings }) => {
       state.settings = { ...state.settings, ...settings };
@@ -584,7 +593,12 @@
       error: state.cloud.error,
       merge: state.cloud.merge ?? null
     }),
-    cloud_test_connection: () => ({ status: "ok", version: "3.1.2", schemaVersion: "3.0.0" }),
+    cloud_test_connection: () => ({
+      status: "ok",
+      version: "3.2.0",
+      schemaVersion: "3.0.0",
+      syncFeatures: ["task.reminderOffsets", "recurring.repeatOptions"]
+    }),
     cloud_set_server_url: ({ serverUrl }) => {
       state.settings.cloudServerUrl = serverUrl || "";
       state.cloud.serverUrl = (serverUrl || "").trim() || state.cloud.defaultServerUrl;
@@ -779,7 +793,7 @@
     list_backups: () => ({ backups: [], dir: "" }),
     create_backup_now: () => null,
     open_backup_dir: () => null,
-    "plugin:app|version": () => "3.1.2",
+    "plugin:app|version": () => "3.2.0",
     "plugin:app|name": () => "任务提醒",
     "plugin:event|listen": ({ event, handler }) => {
       const list = listeners.get(event) ?? [];
@@ -807,8 +821,8 @@
     acknowledge_updater_quit: () => null,
     admin_list_releases: () => state.releases,
     admin_pick_release_file: () => ({
-      path: "/mock/任务提醒_3.1.2_x64_zh-CN.msi",
-      fileName: "任务提醒_3.1.2_x64_zh-CN.msi", fileSize: 2048, guessedVersion: "3.1.2"
+      path: "/mock/任务提醒_3.2.0_x64_zh-CN.msi",
+      fileName: "任务提醒_3.2.0_x64_zh-CN.msi", fileSize: 2048, guessedVersion: "3.2.0"
     }),
     admin_upload_release: ({ upload }) => {
       const release = {
@@ -926,6 +940,7 @@
     "set_sticky_note_color",
     "create_recurring_task",
     "update_recurring_task",
+    "preview_recurring_rule",
     "pause_recurring_task",
     "resume_recurring_task",
     "delete_recurring_task",

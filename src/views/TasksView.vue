@@ -182,7 +182,17 @@
                     </svg>
                     截止 {{ formatDateTime(task.dueAt).slice(5, 16) }}
                   </span>
-                  <span v-if="separateReminder(task)" class="due-reminder-note">
+                  <span
+                    v-if="dueCountdown(task, now)"
+                    class="time-chip due-countdown"
+                    :class="countdownChipClass(dueCountdown(task, now))"
+                  >
+                    {{ dueCountdown(task, now)?.label }}
+                  </span>
+                  <span v-if="formatReminderOffsets(task) && task.reminderTime" class="due-reminder-note">
+                    下次提醒 {{ formatDateTime(task.reminderTime).slice(5, 16) }} · 共 {{ task.reminderOffsets?.length }} 次
+                  </span>
+                  <span v-else-if="separateReminder(task)" class="due-reminder-note">
                     {{ task.reminderTime ? `提醒 ${formatDateTime(task.reminderTime).slice(5, 16)}` : "" }}
                   </span>
                 </div>
@@ -228,7 +238,9 @@ import SmartParseHint from "../components/SmartParseHint.vue";
 import TaskBatchBar from "../components/TaskBatchBar.vue";
 import TaskBadges from "../components/TaskBadges.vue";
 import { errorMessage, formatDateTime, reminderTone, taskStickyPreview } from "../format";
-import { separateReminder } from "../due";
+import { formatReminderOffsets, separateReminder } from "../due";
+import { countdownChipClass, dueCountdown } from "../countdown";
+import { useNow } from "../composables/useNow";
 import type { Task } from "../types";
 import { VIEW_SHORTCUT_EVENT, type ShortcutAction } from "../keyboard";
 import { safeStorage } from "../safeStorage";
@@ -254,6 +266,8 @@ import { useSmartAdd } from "../composables/useSmartAdd";
 import { useUiPrefs } from "../composables/useUiPrefs";
 
 const { tasks, refreshAll } = useAppData();
+// 倒数天数（v3.2.0）按日历日计算，跨过零点时随之刷新。
+const now = useNow(60_000);
 const { toggleTask, openTaskMenu, openTaskEditor } = useItemActions();
 const { isLightTheme } = useUiPrefs();
 const { confirmAction } = useDialogs();
@@ -308,7 +322,8 @@ watch(allTags, list => {
 const timeTitle = (task: Task) =>
   [
     task.dueAt ? `截止 ${formatDateTime(task.dueAt)}` : "",
-    task.reminderTime ? `提醒 ${formatDateTime(task.reminderTime)}` : task.dueAt ? "不提醒" : ""
+    task.reminderTime ? `提醒 ${formatDateTime(task.reminderTime)}` : task.dueAt ? "不提醒" : "",
+    formatReminderOffsets(task) ? `多次提醒：${formatReminderOffsets(task)}` : ""
   ]
     .filter(Boolean)
     .join("，") || "未设置";

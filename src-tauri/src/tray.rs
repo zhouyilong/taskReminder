@@ -502,6 +502,7 @@ mod tests {
             sort_order: None,
             project: String::new(),
             urgent: false,
+            reminder_offsets: None,
         }
     }
 
@@ -533,6 +534,7 @@ mod tests {
             remaining_count: None,
             temp_trigger: None,
             temp_replaces: None,
+            repeat_options: None,
         }
     }
 

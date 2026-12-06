@@ -4,6 +4,7 @@ import type {
   Task,
   RecurringTask,
   RecurringMode,
+  RepeatOptions,
   ReminderRecord,
   StickyNote,
   StickyNoteSummary,
@@ -39,6 +40,25 @@ import type {
   ChatPreferences,
   ChatReadState
 } from "./types";
+
+/** 新建循环提醒、按草稿预览时提交的字段（见 `recurring.ts` 的 `buildRecurringPayload`）。 */
+export interface RecurringPayload {
+  description: string;
+  intervalMinutes: number;
+  startTime?: string | null;
+  endTime?: string | null;
+  repeatMode?: RecurringMode;
+  scheduleTime?: string | null;
+  scheduleWeekday?: number | null;
+  scheduleWeekdays?: number | null;
+  scheduleDay?: number | null;
+  cronExpression?: string | null;
+  tags?: string[];
+  endsOn?: string | null;
+  remainingCount?: number | null;
+  /** 新重复规则的附加参数（v3.2.0）。 */
+  repeatOptions?: RepeatOptions | null;
+}
 
 export const api = {
   async getUpdaterStatus(): Promise<UpdaterSnapshot> {
@@ -94,6 +114,8 @@ export const api = {
     reminderTime?: string | null;
     dueAt?: string | null;
     project?: string;
+    /** 多次提醒的提醒点（v3.2.0），需有截止时间；少于两个时按单次提醒。 */
+    reminderOffsets?: number[];
   }): Promise<Task> {
     return invoke("create_task", { payload });
   },
@@ -106,6 +128,8 @@ export const api = {
     priority?: number;
     dueAt?: string | null;
     project?: string;
+    /** 多次提醒的提醒点（v3.2.0）：省略时保留，null 或少于两个时改回单次提醒。只改时间的调用不要传。 */
+    reminderOffsets?: number[] | null;
   }): Promise<void> {
     return invoke("update_task", { task });
   },
@@ -139,22 +163,12 @@ export const api = {
   async deleteTask(id: string): Promise<void> {
     return invoke("delete_task", { id });
   },
-  async createRecurringTask(payload: {
-    description: string;
-    intervalMinutes: number;
-    startTime?: string | null;
-    endTime?: string | null;
-    repeatMode?: RecurringMode;
-    scheduleTime?: string | null;
-    scheduleWeekday?: number | null;
-    scheduleWeekdays?: number | null;
-    scheduleDay?: number | null;
-    cronExpression?: string | null;
-    tags?: string[];
-    endsOn?: string | null;
-    remainingCount?: number | null;
-  }): Promise<RecurringTask> {
+  async createRecurringTask(payload: RecurringPayload): Promise<RecurringTask> {
     return invoke("create_recurring_task", { payload });
+  },
+  /** 按表单草稿预估接下来几次触发时间（v3.2.0）；规则无效时抛出原因。 */
+  async previewRecurringRule(payload: RecurringPayload, count = 3): Promise<string[]> {
+    return invoke("preview_recurring_rule", { payload, count });
   },
   async updateRecurringTask(task: RecurringTask): Promise<void> {
     return invoke("update_recurring_task", { task });
@@ -350,6 +364,8 @@ export const api = {
     priority?: number;
     dueAt?: string | null;
     project?: string;
+    /** 多次提醒的提醒点（v3.2.0）。 */
+    reminderOffsets?: number[];
   }): Promise<Task> {
     return invoke("quick_add_task", { payload });
   },

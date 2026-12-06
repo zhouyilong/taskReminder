@@ -10,12 +10,14 @@
         <input data-shortcut="new" class="input" v-model="newRecurring.description" placeholder="输入提醒描述" style="flex: 1" />
         <label class="field-label">模式</label>
         <select class="select" v-model="newRecurring.mode" style="width: 140px">
-          <option v-for="mode in recurringModeOptions" :key="mode.value" :value="mode.value">{{ mode.label }}</option>
+          <option v-for="mode in modeChoices" :key="mode.value" :value="mode.value" :disabled="mode.disabled">
+            {{ mode.label }}
+          </option>
         </select>
         <button class="button" @click="handleAddRecurring">添加提醒</button>
       </div>
       <div class="form-row compact">
-        <RecurringFields :draft="newRecurring" />
+        <RecurringFields :draft="newRecurring" :repeat-options-supported="repeatOptionsSupported" />
       </div>
       <div class="form-row compact">
         <label class="field-label">标签</label>
@@ -84,6 +86,9 @@
               </td>
               <td class="col-datetime col-next-trigger cell-time" :title="nextTriggerTitle(task)">
                 <span :class="{ 'is-replaced': isReplacedNext(task) }">{{ formatDateTime(task.nextTrigger) }}</span>
+                <span v-if="recurringCountdown(task, now) || anniversaryOf(task)" class="recurring-countdown">
+                  {{ [recurringCountdown(task, now), anniversaryOf(task) ? `第 ${anniversaryOf(task)} 周年` : ""].filter(Boolean).join(" · ") }}
+                </span>
                 <span v-if="describeTempReminder(task)" class="temp-reminder-chip">{{ describeTempReminder(task)?.text }}</span>
               </td>
               <td class="col-status" :title="statusTitle(task)">
@@ -108,6 +113,8 @@
 
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from "vue";
+import { recurringCountdown } from "../countdown";
+import { useNow } from "../composables/useNow";
 import Pagination from "../components/Pagination.vue";
 import RecurringEndFields from "../components/RecurringEndFields.vue";
 import RecurringFields from "../components/RecurringFields.vue";
@@ -118,20 +125,23 @@ import { api } from "../api";
 import { errorMessage, formatDateTime } from "../format";
 import {
   RECURRING_STATUS_LABELS,
+  anniversaryOf,
   buildRecurringPayload,
   createRecurringDraft,
   describeTempReminder,
   formatRecurringEnd,
   formatRecurringMode,
   formatRecurringRule,
-  recurringModeOptions,
+  recurringModeChoices,
   recurringStatus,
-  validateRecurringDraft,
+  validateRecurringForSave,
   workdayHolidayWarning
 } from "../recurring";
 import type { RecurringTask } from "../types";
 import { matchesKeyword, parseQuery } from "../search";
+import { SYNC_FEATURE_RECURRING_REPEAT_OPTIONS } from "../cloudMode";
 import { useAppData } from "../composables/useAppData";
+import { useCloud } from "../composables/useCloud";
 import { useItemActions } from "../composables/useItemActions";
 import { usePagination } from "../composables/usePagination";
 
@@ -196,12 +206,17 @@ const {
 } = usePagination(visibleRecurring, paginationKey);
 
 const newRecurring = reactive(createRecurringDraft());
+const now = useNow(60_000);
+
+const { canUseSyncFeature } = useCloud();
+const repeatOptionsSupported = computed(() => canUseSyncFeature(SYNC_FEATURE_RECURRING_REPEAT_OPTIONS));
+const modeChoices = computed(() => recurringModeChoices(repeatOptionsSupported.value));
 
 const handleAddRecurring = async () => {
   if (!newRecurring.description.trim()) {
     return;
   }
-  const error = validateRecurringDraft(newRecurring);
+  const error = validateRecurringForSave(newRecurring, repeatOptionsSupported.value);
   if (error) {
     alert(error);
     return;

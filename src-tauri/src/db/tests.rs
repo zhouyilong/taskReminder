@@ -51,6 +51,7 @@ fn sample_recurring() -> RecurringTask {
         remaining_count: None,
         temp_trigger: None,
         temp_replaces: None,
+        repeat_options: None,
     }
 }
 
@@ -959,6 +960,7 @@ fn attention_settings_roundtrip_with_defaults_and_light_read() {
     settings.attention_color = "#FF3B30".to_string();
     settings.attention_until_handled = true;
     settings.attention_repeat_minutes = 5;
+    settings.attention_repeat_limit = 3;
     settings.notification_screen = "primary".to_string();
     settings.sound_enabled = false;
     settings.quiet_hours_enabled = true;
@@ -967,6 +969,7 @@ fn attention_settings_roundtrip_with_defaults_and_light_read() {
     assert_eq!(loaded.attention_effect, "edge");
     assert!(loaded.attention_until_handled);
     assert_eq!(loaded.attention_repeat_minutes, 5);
+    assert_eq!(loaded.attention_repeat_limit, 3);
     assert_eq!(loaded.notification_screen, "primary");
     assert_eq!(loaded.attention_intensity, 5);
     assert_eq!(loaded.attention_color, "#ff3b30");
@@ -976,6 +979,7 @@ fn attention_settings_roundtrip_with_defaults_and_light_read() {
     assert_eq!(prefs.attention_effect, "edge");
     assert!(prefs.attention_until_handled);
     assert_eq!(prefs.attention_repeat_minutes, 5);
+    assert_eq!(prefs.attention_repeat_limit, 3);
     assert_eq!(prefs.notification_screen, "primary");
     assert_eq!(prefs.attention_intensity, 5);
     assert_eq!(prefs.attention_color, "#ff3b30");
@@ -985,6 +989,7 @@ fn attention_settings_roundtrip_with_defaults_and_light_read() {
 
     // 不认识的值（如更新版本写入的选项）按默认处理。
     settings.attention_repeat_minutes = 7;
+    settings.attention_repeat_limit = 4;
     settings.attention_effect = "fireworks".to_string();
     db.save_settings(&settings).unwrap();
     db.get_conn()
@@ -1000,6 +1005,7 @@ fn attention_settings_roundtrip_with_defaults_and_light_read() {
     assert_eq!(db.notification_prefs().unwrap().attention_intensity, 2);
     assert_eq!(loaded.attention_color, "");
     assert_eq!(loaded.attention_repeat_minutes, 0);
+    assert_eq!(loaded.attention_repeat_limit, 0, "不认识的次数按不限处理");
     assert_eq!(loaded.attention_effect, "banner");
     assert_eq!(loaded.notification_screen, "cursor");
     assert_eq!(
@@ -1363,4 +1369,44 @@ fn v302_migration_defaults_auto_update_on_and_persists_opt_out() {
             .unwrap()
             .auto_update_enabled
     );
+}
+
+#[test]
+fn reminder_offsets_round_trip_and_batch_reminder_clears_them() {
+    let (db, dir) = temp_db();
+    let task = db.create_task("开会", None).unwrap();
+    db.set_task_due(&task.id, Some("2026-12-10T15:00:00"))
+        .unwrap();
+    assert!(db
+        .set_task_reminder_offsets(&task.id, Some(&[0, 1440, 60]))
+        .unwrap());
+    let stored = db.get_task(&task.id).unwrap().unwrap();
+    assert_eq!(stored.reminder_offsets, Some(vec![1440, 60, 0]));
+    // 相同的提醒点不重复写库。
+    assert!(!db
+        .set_task_reminder_offsets(&task.id, Some(&[60, 0, 1440]))
+        .unwrap());
+    // 只剩一个提醒点即改回单次提醒。
+    assert!(db.set_task_reminder_offsets(&task.id, Some(&[60])).unwrap());
+    assert_eq!(
+        db.get_task(&task.id).unwrap().unwrap().reminder_offsets,
+        None
+    );
+
+    db.set_task_reminder_offsets(&task.id, Some(&[1440, 60]))
+        .unwrap();
+    let changed = db
+        .batch_update_tasks(
+            std::slice::from_ref(&task.id),
+            &TaskBatchOp::SetReminder(Some("2026-12-09T09:00:00".into())),
+        )
+        .unwrap();
+    assert_eq!(changed, vec![task.id.clone()]);
+    let stored = db.get_task(&task.id).unwrap().unwrap();
+    assert_eq!(stored.reminder_time.as_deref(), Some("2026-12-09T09:00:00"));
+    assert_eq!(
+        stored.reminder_offsets, None,
+        "批量指定提醒时间即改回单次提醒"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
 }

@@ -3,8 +3,9 @@
 use serde::{Deserialize, Serialize};
 
 pub use task_reminder_core::models::{
-    is_legacy_sticky_size, normalize_priority, normalize_project, normalize_sticky_color,
-    normalize_tags, tags_from_db, tags_to_db, RecurringTask, ReminderRecord, StickyNote, Task,
+    is_legacy_sticky_size, normalize_priority, normalize_project, normalize_reminder_offsets,
+    normalize_sticky_color, normalize_tags, reminder_offsets_from_db, reminder_offsets_to_db,
+    tags_from_db, tags_to_db, RecurringTask, ReminderRecord, RepeatOptions, StickyNote, Task,
     TodoStickyState, PRIORITY_MAX, STICKY_NOTE_HEIGHT, STICKY_NOTE_MIN_HEIGHT,
     STICKY_NOTE_MIN_WIDTH, STICKY_NOTE_WIDTH, TODO_STICKY_HEIGHT, TODO_STICKY_MIN_HEIGHT,
     TODO_STICKY_MIN_WIDTH, TODO_STICKY_WIDTH,
@@ -76,6 +77,9 @@ pub struct AppSettings {
     /// 提醒未处理时每隔几分钟再次提醒（`ATTENTION_REPEAT_OPTIONS`），0 为不重复。
     #[serde(default)]
     pub attention_repeat_minutes: i64,
+    /// 最多再次提醒几次（v3.2.0，`ATTENTION_REPEAT_LIMIT_OPTIONS`），0 为不限。
+    #[serde(default)]
+    pub attention_repeat_limit: i64,
     /// 提醒弹窗出现的屏幕（`attention::SCREEN_*`）。
     #[serde(default = "default_notification_screen")]
     pub notification_screen: String,
@@ -165,6 +169,7 @@ pub struct NotificationPrefs {
     pub attention_intensity: i64,
     pub attention_color: String,
     pub attention_repeat_minutes: i64,
+    pub attention_repeat_limit: i64,
     pub notification_screen: String,
 }
 
@@ -181,6 +186,7 @@ impl From<&AppSettings> for NotificationPrefs {
             attention_intensity: settings.attention_intensity,
             attention_color: settings.attention_color.clone(),
             attention_repeat_minutes: settings.attention_repeat_minutes,
+            attention_repeat_limit: settings.attention_repeat_limit,
             notification_screen: settings.notification_screen.clone(),
         }
     }
@@ -219,7 +225,19 @@ fn default_notification_screen() -> String {
 }
 
 /// 未处理时再次提醒的间隔（分钟）可选值，0 为不重复。
-pub const ATTENTION_REPEAT_OPTIONS: &[i64] = &[0, 2, 5, 10];
+pub const ATTENTION_REPEAT_OPTIONS: &[i64] = &[0, 1, 2, 5, 10, 15, 30];
+
+/// 最多再次提醒几次（v3.2.0）可选值，0 为不限。
+pub const ATTENTION_REPEAT_LIMIT_OPTIONS: &[i64] = &[0, 3, 5, 10];
+
+/// 不认识的次数按“不限”处理（与之前的行为一致）。
+pub fn normalize_attention_repeat_limit(value: i64) -> i64 {
+    if ATTENTION_REPEAT_LIMIT_OPTIONS.contains(&value) {
+        value
+    } else {
+        0
+    }
+}
 
 /// 不认识的间隔按“不重复”处理。
 pub fn normalize_attention_repeat_minutes(value: i64) -> i64 {
@@ -248,6 +266,17 @@ pub struct NotificationPayload {
     /// 弹出时是否播放提示音：入队时按“提示音”设置决定，勿扰期间入队的为 false。
     #[serde(default)]
     pub sound: bool,
+    /// 循环提醒的提前提醒（v3.2.0）：被提前的那一次的原定时间；普通提醒为空。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub advance_of: Option<String>,
+    /// 每年类循环提醒这一次是第几周年（v3.2.0）；没有设置起始年份时为空。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anniversary: Option<u32>,
+    /// 待办多次提醒（v3.2.0）：这是第几个提醒点、共几个；不是多次提醒或推迟后的提醒为空。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub point_index: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub point_count: Option<u32>,
 }
 
 /// 运行模式与云端同步状态（供标题栏、设置页、登录遮罩展示）。

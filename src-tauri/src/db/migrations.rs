@@ -232,6 +232,11 @@ pub(super) fn migration_scripts() -> Vec<MigrationScript> {
             description: "add chat preferences".to_string(),
             sql: include_str!("../../migrations/V3.1.1__add_chat_preferences.sql"),
         },
+        MigrationScript {
+            version: "3.2.0".to_string(),
+            description: "add reminder offsets and repeat options".to_string(),
+            sql: include_str!("../../migrations/V3.2.0__add_reminder_options.sql"),
+        },
     ]
 }
 

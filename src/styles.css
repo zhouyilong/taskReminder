@@ -1484,6 +1484,21 @@ label:has(> input[type="checkbox"]) {
   vertical-align: middle;
 }
 
+/* 倒数天数（v3.2.0） */
+.time-chip.due-countdown {
+  height: 19px;
+  padding: 0 6px;
+  font-size: 11px;
+}
+
+.recurring-countdown {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
 .due-reminder-note {
   font-size: 11px;
   line-height: 1.25;
@@ -2540,6 +2555,18 @@ label:has(> input[type="checkbox"]) {
   opacity: 0.82;
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.02em;
+}
+
+.notification-advance {
+  margin-left: 6px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--primary-border);
+  background: var(--primary-soft);
+  color: var(--primary-text);
+  font-size: 11px;
+  font-weight: 600;
+  vertical-align: 1px;
 }
 
 .notification-missed {
@@ -5387,6 +5414,33 @@ button.task-tag:disabled {
   font-size: var(--font-meta);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
+}
+
+/* 农历与传统节日（v3.2.0） */
+.calendar-date-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.calendar-lunar {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-faint);
+  font-size: 10.5px;
+  line-height: 1;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.calendar-lunar.is-festival {
+  color: var(--danger-text);
+  font-weight: 600;
+}
+
+.calendar-cell.is-outside .calendar-lunar {
+  opacity: 0.42;
 }
 
 .calendar-cell.is-weekend .calendar-date {

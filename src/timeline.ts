@@ -159,6 +159,20 @@ export const buildTodayData = (input: TodayInput): TodayData => {
         collapsedCount: 0,
       }));
     entries.push(...collapse(upcoming, "first"));
+    // 提前提醒（v3.2.0）：今天要提醒的另起一条。暂停时没有提前提醒。
+    const advance = preview.advanceTime;
+    if (advance && !recurring.isPaused && advance >= dayStart && advance <= dayEnd) {
+      entries.push({
+        key: `advance-${recurring.id}-${advance}`,
+        time: advance,
+        kind: "recurring",
+        title: `${recurring.description}（提前提醒）`,
+        state: "upcoming",
+        isPast: advance <= now,
+        recurring,
+        collapsedCount: 0,
+      });
+    }
   }
 
   entries.sort((a, b) => byTime(a, b) || (a.kind === b.kind ? 0 : a.kind === "task" ? -1 : 1));

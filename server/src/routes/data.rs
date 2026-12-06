@@ -26,6 +26,7 @@ use task_reminder_core::kinds::TaskStatus;
 use task_reminder_core::lww::parse_business_datetime;
 use task_reminder_core::models::{normalize_priority, normalize_project, tags_to_db};
 use task_reminder_core::permissions;
+use task_reminder_core::presence::Presence;
 use task_reminder_core::protocol::{
     SyncChangeSet, SyncEventPayload, SyncRecurringTaskRow, SyncReminderRecordRow, SyncTaskRow,
     SCHEMA_VERSION,
@@ -564,6 +565,12 @@ pub async fn update_task(
     }
     if let Some(value) = &patch.due_at {
         next.due_at = normalize_business_time("截止时间", value)?;
+    }
+    // 后台改了提醒时间或截止时间：多次提醒（v3.2.0）的提醒点不再对应，改回单次提醒。
+    if (next.reminder_time != existing.reminder_time || next.due_at != existing.due_at)
+        && next.reminder_offsets.as_option().is_some()
+    {
+        next.reminder_offsets = Presence::Null;
     }
     if let Some(tags) = &patch.tags {
         next.tags = tags_to_db(tags);

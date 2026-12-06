@@ -9,6 +9,10 @@ use crate::kinds::RepeatMode;
 use crate::models::RecurringTask;
 use crate::time;
 
+mod extended;
+
+pub use extended::{advance_alert_time, anniversary};
+
 /// 重复次数的上限（“共 N 次”）。
 pub const MAX_REPEAT_COUNT: i64 = 9999;
 
@@ -159,7 +163,21 @@ pub fn sanitize_recurring_task(task: &mut RecurringTask) -> Result<(), AppError>
             task.schedule_weekdays = None;
             task.schedule_day = None;
         }
+        RepeatMode::Yearly => extended::sanitize_yearly(task)?,
+        RepeatMode::LunarYearly => extended::sanitize_lunar_yearly(task)?,
+        RepeatMode::EveryNWeeks => extended::sanitize_every_n_weeks(task)?,
+        RepeatMode::EveryNMonths => extended::sanitize_every_n_months(task)?,
         RepeatMode::Unknown(mode) => return Err(unsupported_mode(mode)),
+    }
+    // v3.2.0 之前的模式：清掉用不到的规则键，每月类保留提前提醒（其他键原样保留）。
+    if !matches!(
+        task.repeat_mode,
+        RepeatMode::Yearly
+            | RepeatMode::LunarYearly
+            | RepeatMode::EveryNWeeks
+            | RepeatMode::EveryNMonths
+    ) {
+        extended::sanitize_legacy_options(task)?;
     }
     Ok(())
 }
@@ -181,6 +199,10 @@ pub fn compute_next_trigger(
         RepeatMode::Workday => compute_workday_next(&normalized, base)?,
         RepeatMode::MonthlyLastDay => compute_month_end_next(&normalized, base, false)?,
         RepeatMode::MonthlyLastWorkday => compute_month_end_next(&normalized, base, true)?,
+        RepeatMode::Yearly => extended::compute_yearly_next(&normalized, base)?,
+        RepeatMode::LunarYearly => extended::compute_lunar_yearly_next(&normalized, base)?,
+        RepeatMode::EveryNWeeks => extended::compute_every_n_weeks_next(&normalized, base)?,
+        RepeatMode::EveryNMonths => extended::compute_every_n_months_next(&normalized, base)?,
         RepeatMode::Unknown(mode) => return Err(unsupported_mode(mode)),
     };
     Ok(time::format_datetime(&next))
@@ -375,10 +397,13 @@ pub fn next_alert_time(task: &RecurringTask) -> Option<NaiveDateTime> {
     } else {
         time::parse_datetime_any(&task.next_trigger)
     };
-    match (temp, regular) {
-        (Some(a), Some(b)) => Some(a.min(b)),
-        (a, b) => a.or(b),
-    }
+    // 提前提醒（v3.2.0）还没到时也算一次即将到来的提醒。
+    let advance = if next_is_replaced(task) {
+        None
+    } else {
+        advance_alert_time(task).filter(|at| *at > time::now())
+    };
+    [temp, regular, advance].into_iter().flatten().min()
 }
 
 /// 节假日数据更新后，“法定工作日”提醒的下次触发可能变化（例如新公布的调休上班日）。
@@ -869,6 +894,7 @@ mod tests {
             remaining_count: None,
             temp_trigger: None,
             temp_replaces: None,
+            repeat_options: None,
         }
     }
 
