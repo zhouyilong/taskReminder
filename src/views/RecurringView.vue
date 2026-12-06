@@ -86,6 +86,9 @@
               </td>
               <td class="col-datetime col-next-trigger cell-time" :title="nextTriggerTitle(task)">
                 <span :class="{ 'is-replaced': isReplacedNext(task) }">{{ formatDateTime(task.nextTrigger) }}</span>
+                <span v-if="recurringCountdown(task, now) || anniversaryOf(task)" class="recurring-countdown">
+                  {{ [recurringCountdown(task, now), anniversaryOf(task) ? `第 ${anniversaryOf(task)} 周年` : ""].filter(Boolean).join(" · ") }}
+                </span>
                 <span v-if="describeTempReminder(task)" class="temp-reminder-chip">{{ describeTempReminder(task)?.text }}</span>
               </td>
               <td class="col-status" :title="statusTitle(task)">
@@ -110,6 +113,8 @@
 
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from "vue";
+import { recurringCountdown } from "../countdown";
+import { useNow } from "../composables/useNow";
 import Pagination from "../components/Pagination.vue";
 import RecurringEndFields from "../components/RecurringEndFields.vue";
 import RecurringFields from "../components/RecurringFields.vue";
@@ -120,6 +125,7 @@ import { api } from "../api";
 import { errorMessage, formatDateTime } from "../format";
 import {
   RECURRING_STATUS_LABELS,
+  anniversaryOf,
   buildRecurringPayload,
   createRecurringDraft,
   describeTempReminder,
@@ -200,6 +206,7 @@ const {
 } = usePagination(visibleRecurring, paginationKey);
 
 const newRecurring = reactive(createRecurringDraft());
+const now = useNow(60_000);
 
 const { canUseSyncFeature } = useCloud();
 const repeatOptionsSupported = computed(() => canUseSyncFeature(SYNC_FEATURE_RECURRING_REPEAT_OPTIONS));

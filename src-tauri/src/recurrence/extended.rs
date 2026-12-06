@@ -140,10 +140,15 @@ pub(super) fn sanitize_yearly(task: &mut RecurringTask) -> Result<(), AppError> 
     if !(1..=i64::from(max_solar_day(month))).contains(&day) {
         return Err(invalid(format!("{} 月没有 {} 日", month, day)));
     }
+    validate_since_year(&options)?;
     clear_unused_fields(task);
     task.schedule_weekday = None;
     task.schedule_weekdays = None;
-    store_options(task, options, &[RepeatOptions::MONTH])?;
+    store_options(
+        task,
+        options,
+        &[RepeatOptions::MONTH, RepeatOptions::SINCE_YEAR],
+    )?;
     Ok(())
 }
 
@@ -164,6 +169,7 @@ pub(super) fn sanitize_lunar_yearly(task: &mut RecurringTask) -> Result<(), AppE
     if options.get_bool(RepeatOptions::LEAP) {
         options.set_bool(RepeatOptions::INCLUDE_LEAP, false);
     }
+    validate_since_year(&options)?;
     clear_unused_fields(task);
     task.schedule_weekday = None;
     task.schedule_weekdays = None;
@@ -174,9 +180,40 @@ pub(super) fn sanitize_lunar_yearly(task: &mut RecurringTask) -> Result<(), AppE
             RepeatOptions::MONTH,
             RepeatOptions::LEAP,
             RepeatOptions::INCLUDE_LEAP,
+            RepeatOptions::SINCE_YEAR,
         ],
     )?;
     Ok(())
+}
+
+/// 起始年份（可选）须为 1 到 9999 的整数。
+fn validate_since_year(options: &RepeatOptions) -> Result<(), AppError> {
+    if options.0.contains_key(RepeatOptions::SINCE_YEAR)
+        && !options
+            .get_u32(RepeatOptions::SINCE_YEAR)
+            .is_some_and(|year| (1..=9999).contains(&year))
+    {
+        return Err(invalid("起始年份无效"));
+    }
+    Ok(())
+}
+
+/// 每年类提醒在某次触发时是第几周年（v3.2.0）：公历按年份、农历按农历年，减去起始年份。
+/// 没有起始年份、不是每年类模式或不足一年时为 None。
+pub fn anniversary(task: &RecurringTask, occurrence: NaiveDateTime) -> Option<u32> {
+    let since = task
+        .repeat_options
+        .as_ref()?
+        .get_u32(RepeatOptions::SINCE_YEAR)?;
+    let year = match task.repeat_mode {
+        RepeatMode::Yearly => occurrence.year(),
+        RepeatMode::LunarYearly => lunar::solar_to_lunar(occurrence.date())?.year,
+        _ => return None,
+    };
+    u32::try_from(year)
+        .ok()
+        .and_then(|year| year.checked_sub(since))
+        .filter(|years| *years > 0)
 }
 
 /// 某天所在周的周一。
@@ -758,6 +795,41 @@ mod tests {
             serde_json::json!({ "month": 1 }),
         );
         assert_eq!(advance_alert_time(&plain), None);
+    }
+
+    #[test]
+    fn anniversaries_follow_solar_or_lunar_years() {
+        let mut yearly = task(
+            RepeatMode::Yearly,
+            Some(8),
+            serde_json::json!({ "month": 12, "sinceYear": 2016 }),
+        );
+        sanitize_recurring_task(&mut yearly).unwrap();
+        assert_eq!(anniversary(&yearly, dt("2026-12-08T09:00:00")), Some(10));
+        assert_eq!(
+            anniversary(&yearly, dt("2016-12-08T09:00:00")),
+            None,
+            "当年不算周年"
+        );
+        // 农历正月初一落在公历 2 月：按农历年算。腊月的日子落在次年公历 1 月时仍属上一农历年。
+        let lunar = task(
+            RepeatMode::LunarYearly,
+            Some(23),
+            serde_json::json!({ "month": 12, "sinceYear": 2000 }),
+        );
+        assert_eq!(anniversary(&lunar, dt("2027-01-30T09:00:00")), Some(26));
+        let mut bad = task(
+            RepeatMode::Yearly,
+            Some(8),
+            serde_json::json!({ "month": 12, "sinceYear": 0 }),
+        );
+        assert!(sanitize_recurring_task(&mut bad).is_err());
+        let daily = task(
+            RepeatMode::Daily,
+            None,
+            serde_json::json!({ "sinceYear": 2000 }),
+        );
+        assert_eq!(anniversary(&daily, dt("2026-12-08T09:00:00")), None);
     }
 
     #[test]

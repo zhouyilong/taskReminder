@@ -109,3 +109,24 @@ export const nextReminderPoint = (dueLocal: string, offsets: number[], now = new
   const next = points.find(point => point.getTime() > now.getTime()) ?? points[points.length - 1];
   return toLocalDateTimeString(next).slice(0, 16);
 };
+
+/**
+ * 新建待办时的提醒安排（自然语言识别出多个提前量时，v3.2.0）：多次提醒取第一个还没到的提醒点；
+ * 提醒点都已过去而截止时间未到时只记截止时间、不提醒。不是多次提醒时原样返回。
+ */
+export const resolveTaskReminder = (
+  due: Date | null,
+  reminder: Date | null,
+  offsets: number[] | null,
+  now = new Date()
+): { reminder: Date | null; offsets: number[] | null } => {
+  const normalized = normalizeOffsets(offsets ?? []);
+  if (!due || normalized.length < 2) {
+    return { reminder, offsets: null };
+  }
+  const points = normalized.map(minutes => new Date(due.getTime() - minutes * 60_000));
+  const next = points.find(point => point.getTime() > now.getTime());
+  if (next) return { reminder: next, offsets: normalized };
+  // 截止时间也过了：交给调用方按“提醒时间需晚于当前时间”报错。
+  return { reminder: due.getTime() > now.getTime() ? null : points[points.length - 1], offsets: null };
+};

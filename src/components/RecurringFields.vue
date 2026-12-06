@@ -45,6 +45,8 @@
     </select>
     <label class="field-label">时间</label>
     <DateTimeInput type="time" v-model="draft.scheduleTime" label="循环提醒时间" style="width: 140px" />
+    <label class="field-label">起始年份</label>
+    <input class="input" type="number" min="1" max="9999" v-model.number="draft.sinceYear" placeholder="可选" aria-label="起始年份" style="width: 90px" />
     <span v-if="draft.scheduleMonth === 2 && draft.scheduleDay === 29" class="field-hint">平年在 2 月 28 日提醒</span>
   </template>
   <template v-else-if="draft.mode === 'LUNAR_YEARLY'">
@@ -59,6 +61,8 @@
     <label v-if="!draft.lunarLeap"><input type="checkbox" v-model="draft.lunarIncludeLeap" /> 闰月也提醒</label>
     <label class="field-label">时间</label>
     <DateTimeInput type="time" v-model="draft.scheduleTime" label="循环提醒时间" style="width: 140px" />
+    <label class="field-label">起始年份</label>
+    <input class="input" type="number" min="1" max="9999" v-model.number="draft.sinceYear" placeholder="可选" aria-label="起始年份" style="width: 90px" />
     <span class="field-hint">{{ lunarHint }}</span>
   </template>
   <template v-else-if="draft.mode === 'EVERY_N_WEEKS'">

@@ -82,6 +82,9 @@ pub struct RecurringPreview {
     /// 其中的临时提醒（v2.2.4）；被它替代的那一次已从 `times` 中去掉。
     #[serde(skip_serializing_if = "Option::is_none")]
     temp_time: Option<String>,
+    /// 还没到的提前提醒（v3.2.0）；已弹出的会以提醒记录出现，这里不再返回。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    advance_time: Option<String>,
 }
 
 #[tauri::command]
@@ -285,11 +288,16 @@ pub fn preview_recurring_triggers(
         // 单个任务规则异常不影响其他任务的预览。
         let times = recurrence::upcoming_triggers(&task, until, limit).unwrap_or_default();
         let (times, temp_time) = recurrence::with_temp_reminder(&task, times, until);
-        if !times.is_empty() {
+        let now = time::now();
+        let advance_time = recurrence::advance_alert_time(&task)
+            .filter(|at| *at > now && *at <= until && !recurrence::next_is_replaced(&task))
+            .map(|at| time::format_datetime(&at));
+        if !times.is_empty() || advance_time.is_some() {
             result.push(RecurringPreview {
                 task_id: task.id,
                 times,
                 temp_time,
+                advance_time,
             });
         }
     }

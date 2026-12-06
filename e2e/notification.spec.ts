@@ -71,3 +71,13 @@ test("提前提醒（v3.2.0）：标题与说明，只能“知道了”", async
   await expect(page.getByRole("button", { name: "稍后提醒" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "知道了" })).toBeVisible();
 });
+
+test("多次提醒与周年（v3.2.0）：弹窗标出第几次与第几周年", async ({ page }) => {
+  const items = [
+    { ...reminder, recordId: "rec-point", pointIndex: 2, pointCount: 3 },
+    { ...reminder, recordId: "rec-anniversary", reminderType: "RECURRING", description: "结婚纪念日", anniversary: 10 }
+  ];
+  await page.addInitScript({ content: `window.__TAURI_MOCK_SEED__ = ${JSON.stringify({ notificationQueue: items })};\n${MOCK_SOURCE}` });
+  await page.goto("/notification.html");
+  await expect(page.locator(".notification-title")).toContainText("第 2/3 次");
+});

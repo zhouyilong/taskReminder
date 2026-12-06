@@ -30,6 +30,28 @@ test("自然语言新建待办", async ({ app }) => {
   });
 });
 
+test("自然语言多次提醒与倒数天数（v3.2.0）", async ({ app }) => {
+  // 截止时间在 2 天后：列表显示倒数。
+  await expect(taskRow(app, "写季度报告")).toContainText("还剩 2 天");
+
+  const input = app.locator(".composer-input");
+  await input.fill("后天15点开会 提前1小时和10分钟提醒");
+  await expect(app.locator(".composer-parse")).toContainText("提前 1 小时、10 分钟提醒");
+  await input.press("Enter");
+  await expect(taskRow(app, "开会")).toBeVisible();
+  const [call] = await invokeCalls(app, "create_task");
+  expect(call.args.payload).toMatchObject({ description: "开会", reminderOffsets: [60, 10] });
+});
+
+test("日历月视图显示农历，可以关闭（v3.2.0）", async ({ app }) => {
+  await app.locator(".sidebar").getByText("日历").click();
+  await expect(app.locator(".calendar-lunar").first()).toBeVisible();
+  await app.getByRole("button", { name: "隐藏农历" }).click();
+  await expect(app.locator(".calendar-lunar")).toHaveCount(0);
+  await app.getByRole("button", { name: "显示农历" }).click();
+  await expect(app.locator(".calendar-lunar").first()).toBeVisible();
+});
+
 test("多选后批量完成", async ({ app }) => {
   await app.getByRole("button", { name: "多选" }).click();
   await taskRow(app, "买菜").click();
@@ -301,8 +323,10 @@ test("全屏提醒效果设置与预览", async ({ app }) => {
     theme: "app"
   });
 
-  await modal.locator(".form-row", { hasText: "未处理时再次提醒" }).locator("select").selectOption({ label: "每 5 分钟" });
+  await modal.getByLabel("未处理时再次提醒").selectOption({ label: "每 5 分钟" });
   await expect(modal).toContainText("每 5 分钟把弹窗移到鼠标所在屏幕");
+  await modal.getByLabel("最多再提醒").selectOption({ label: "最多 3 次" });
+  await expect(modal).toContainText("最多再提醒 3 次，之后弹窗留在原处");
   await modal.locator(".form-row", { hasText: "提醒弹窗位置" }).locator("select").selectOption({ label: "主屏幕" });
   // 关闭效果时预览与光晕设置不可用，“持续到处理”仍可单独控制提醒弹窗。
   await effectRow.locator("select").selectOption({ label: "关闭" });
@@ -321,6 +345,7 @@ test("全屏提醒效果设置与预览", async ({ app }) => {
   expect(saved.attentionIntensity).toBe(5);
   expect(saved.attentionColor).toBe("#12ab34");
   expect(saved.attentionRepeatMinutes).toBe(5);
+  expect(saved.attentionRepeatLimit).toBe(3);
   expect(saved.notificationScreen).toBe("primary");
 });
 
@@ -423,6 +448,20 @@ test("新建每年农历提醒：预览下次日期并提交附加参数", async
     scheduleDay: 15,
     repeatOptions: { month: 8 }
   });
+});
+
+test("每年提醒填写起始年份，列表显示第几周年", async ({ app }) => {
+  await app.locator(".sidebar").getByText("循环提醒").click();
+  const form = app.locator(".form-card");
+  await form.locator("input[data-shortcut='new']").fill("结婚纪念日");
+  await form.locator("select").first().selectOption({ label: "每年（公历）" });
+  await form.getByLabel("起始年份").fill("2016");
+  await form.getByRole("button", { name: "添加提醒" }).click();
+  const [create] = await invokeCalls(app, "create_recurring_task");
+  expect(create.args.payload).toMatchObject({ repeatMode: "YEARLY", repeatOptions: { sinceYear: 2016 } });
+  // 模拟后端把下次触发放在明天，周年按明天的年份计算。
+  const year = new Date(Date.now() + 86_400_000).getFullYear();
+  await expect(app.locator(".table-row", { hasText: "结婚纪念日" })).toContainText(`第 ${year - 2016} 周年`);
 });
 
 test("新建每隔几周提醒：选择间隔、周几与起始周", async ({ app }) => {

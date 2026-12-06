@@ -1,7 +1,19 @@
 // 自然语言输入解析：从“明天下午3点 交周报 #工作 @季度 !高”这类文本中识别提醒时间、
 // 循环规则（含结束条件“共 10 次”“到 12月31日”）、标签、项目与优先级，剩余文本作为标题。
 // 纯函数，规则 + 正则覆盖常见中文表达。
-import { MAX_REPEAT_COUNT, createRecurringDraft, formatRecurringEnd, type RecurringDraft } from "./recurring";
+import { normalizeOffsets } from "./due";
+import { lunarDayName, lunarMonthName } from "./lunar";
+import {
+  MAX_MONTH_INTERVAL,
+  MAX_REPEAT_COUNT,
+  MAX_WEEK_INTERVAL,
+  MIN_REPEAT_INTERVAL,
+  createRecurringDraft,
+  formatRecurringEnd,
+  maxAdvanceDays,
+  maxSolarDay,
+  type RecurringDraft
+} from "./recurring";
 import { WEEKDAY_MASK_ALL, WEEKDAY_MASK_WEEKEND, formatWeekdayMask, weekdayBit } from "./weekdays";
 
 export type Priority = 0 | 1 | 2 | 3;
@@ -13,8 +25,10 @@ export interface ParsedInput {
   reminderTime: Date | null;
   /** 截止时间（“周五下午3点前”“截止明天”“提前1小时”）；没有时为 null。 */
   dueTime: Date | null;
-  /** “提前 N 分钟 / 小时 / 天”的分钟数；没有说时为 null。 */
+  /** “提前 N 分钟 / 小时 / 天”的分钟数（说了多个时取最早的那个）；没有说时为 null。 */
   leadMinutes: number | null;
+  /** 多次提醒（v3.2.0，“提前1小时和10分钟提醒”）：两个及以上的提前量，从大到小；否则为 null。 */
+  reminderOffsets: number[] | null;
   /** 循环规则（描述取 title）；为 null 表示一次性待办。 */
   recurring: RecurringDraft | null;
   tags: string[];
@@ -72,6 +86,25 @@ export const parseNumber = (raw: string): number | null => {
 const NUM = "(?:\\d{1,2}|[零〇一二两三四五六七八九十]{1,3})";
 const WEEKDAY_CHAR = "[一二三四五六日天七1-7]";
 const WEEK_WORD = "(?:周|星期|礼拜)";
+
+/** 星期列表（“一三五”“一和周四”“一到五”）。 */
+const WEEKDAY_LIST = `${WEEKDAY_CHAR}(?:(?:[、,，和及至到~\\-]|${WEEK_WORD})+${WEEKDAY_CHAR}|[一二三四五六日天七])*`;
+
+/** 农历月（正月、冬月、腊月或数字）与农历日（初一、十五、廿三、三十或数字）。 */
+const LUNAR_MONTH = "(?:正|冬|腊|十[一二]?|[一二三四五六七八九]|\\d{1,2})";
+const LUNAR_DAY = "(?:初[一二三四五六七八九十]|廿[一二三四五六七八九]|二十|三十|十[一二三四五六七八九]?|[一二三四五六七八九]|\\d{1,2})";
+
+const parseLunarMonth = (raw: string) =>
+  raw === "正" ? 1 : raw === "冬" ? 11 : raw === "腊" ? 12 : parseNumber(raw);
+
+const parseLunarDay = (raw: string) => {
+  if (raw.startsWith("初")) return parseNumber(raw.slice(1));
+  if (raw.startsWith("廿")) {
+    const ones = parseNumber(raw.slice(1));
+    return ones === null ? null : 20 + ones;
+  }
+  return parseNumber(raw);
+};
 
 const weekdayFromChar = (value: string): number | null => {
   if (value === "日" || value === "天" || value === "七" || value === "7") {
@@ -289,9 +322,124 @@ const parseClock = (scanner: Scanner): { time: ClockTime | null; period: Period 
   return { time: null, period: null };
 };
 
+/** 星期列表转位掩码（支持“一到五”这样的范围）。 */
+const maskFromWeekdayText = (text: string) => {
+  let mask = 0;
+  const body = text.replace(new RegExp(WEEK_WORD, "g"), "");
+  const rangePattern = new RegExp(`(${WEEKDAY_CHAR})\\s*[至到~\\-]\\s*(${WEEKDAY_CHAR})`, "g");
+  const withoutRanges = body.replace(rangePattern, (_, from: string, to: string) => {
+    const start = weekdayFromChar(from);
+    const end = weekdayFromChar(to);
+    if (start && end) {
+      for (let day = start; day <= end; day += 1) {
+        mask |= weekdayBit(day);
+      }
+    }
+    return " ";
+  });
+  for (const char of withoutRanges.match(new RegExp(WEEKDAY_CHAR, "g")) ?? []) {
+    const day = weekdayFromChar(char);
+    if (day) {
+      mask |= weekdayBit(day);
+    }
+  }
+  return mask;
+};
+
+/** 先看匹配是否可用，可用时才从文本中抹掉（`take` 一旦匹配就会抹掉）。 */
+const takeIf = (scanner: Scanner, pattern: RegExp, accept: (match: RegExpExecArray) => boolean) => {
+  const match = pattern.exec(scanner.text);
+  return match && accept(match) ? take(scanner, pattern) : null;
+};
+
+/**
+ * v3.2.0 新规则：农历每年、公历每年、每隔几周、每隔几个月。“每隔 N 周 / 个月”按“跳过 N 个”理解，
+ * 即每 N + 1 周 / 个月（“每隔一周”= 每 2 周）；“隔周”= 每 2 周。
+ */
+const parseExtendedRecurring = (scanner: Scanner, draft: RecurringDraft): RecurringDraft | null => {
+  // 农历：带“农历 / 阴历”时都认；不带时只认一眼能看出是农历的写法（正月、冬月、腊月、闰月、初几、廿几），
+  // 避免把公历的“6月20日”当成农历。
+  const lunarPrefixed = new RegExp(`(?:每年)?\\s*(?:农历|阴历)\\s*(闰)?\\s*(${LUNAR_MONTH})\\s*月\\s*(${LUNAR_DAY})\\s*[日号]?`);
+  const lunarPlain = new RegExp(`(?:每年)?\\s*(闰)?\\s*(${LUNAR_MONTH})\\s*月\\s*(${LUNAR_DAY})`);
+  const lunarValid = (match: RegExpExecArray) => {
+    const month = parseLunarMonth(match[2]);
+    const day = parseLunarDay(match[3]);
+    return month !== null && month >= 1 && month <= 12 && day !== null && day >= 1 && day <= 30;
+  };
+  const lunar =
+    takeIf(scanner, lunarPrefixed, lunarValid) ??
+    takeIf(
+      scanner,
+      lunarPlain,
+      match => lunarValid(match) && Boolean(match[1] || /^[正冬腊]$/.test(match[2]) || /^[初廿]/.test(match[3]))
+    );
+  if (lunar) {
+    draft.mode = "LUNAR_YEARLY";
+    draft.scheduleMonth = parseLunarMonth(lunar[2]) as number;
+    draft.scheduleDay = parseLunarDay(lunar[3]) as number;
+    draft.lunarLeap = Boolean(lunar[1]);
+    return draft;
+  }
+
+  const yearly = takeIf(
+    scanner,
+    new RegExp(`每年\\s*(?:的)?\\s*(${NUM})\\s*(?:月|[-/.])\\s*(${NUM})\\s*[日号]?`),
+    match => {
+      const month = parseNumber(match[1]);
+      const day = parseNumber(match[2]);
+      return month !== null && month >= 1 && month <= 12 && day !== null && day >= 1 && day <= maxSolarDay(month);
+    }
+  );
+  if (yearly) {
+    draft.mode = "YEARLY";
+    draft.scheduleMonth = parseNumber(yearly[1]) as number;
+    draft.scheduleDay = parseNumber(yearly[2]) as number;
+    return draft;
+  }
+
+  const weeksPattern = new RegExp(
+    `(?:(每隔)\\s*(${NUM})\\s*个?|每\\s*(${NUM})\\s*个?|(隔))\\s*${WEEK_WORD}\\s*(?:的)?\\s*(?:${WEEK_WORD})?\\s*(${WEEKDAY_LIST})`
+  );
+  const weeksOf = (match: RegExpExecArray) =>
+    match[4] ? 2 : match[1] ? (parseNumber(match[2]) ?? 0) + 1 : (parseNumber(match[3]) ?? 0);
+  const everyWeeks = takeIf(scanner, weeksPattern, match => {
+    const weeks = weeksOf(match);
+    return weeks >= MIN_REPEAT_INTERVAL && weeks <= MAX_WEEK_INTERVAL && Boolean(maskFromWeekdayText(match[5]) & WEEKDAY_MASK_ALL);
+  });
+  if (everyWeeks) {
+    draft.mode = "EVERY_N_WEEKS";
+    draft.weekInterval = weeksOf(everyWeeks);
+    draft.scheduleWeekdays = maskFromWeekdayText(everyWeeks[5]) & WEEKDAY_MASK_ALL;
+    return draft;
+  }
+
+  const monthsPattern = new RegExp(
+    `(?:(每隔)\\s*(${NUM})\\s*个\\s*月|每\\s*(${NUM})\\s*个\\s*月|每个?(季度)|每(半年))\\s*(?:的)?\\s*(${NUM})\\s*[日号]`
+  );
+  const monthsOf = (match: RegExpExecArray) =>
+    match[4] ? 3 : match[5] ? 6 : match[1] ? (parseNumber(match[2]) ?? 0) + 1 : (parseNumber(match[3]) ?? 0);
+  const everyMonths = takeIf(scanner, monthsPattern, match => {
+    const months = monthsOf(match);
+    const day = parseNumber(match[6]);
+    return months >= MIN_REPEAT_INTERVAL && months <= MAX_MONTH_INTERVAL && day !== null && day >= 1 && day <= 31;
+  });
+  if (everyMonths) {
+    draft.mode = "EVERY_N_MONTHS";
+    draft.monthInterval = monthsOf(everyMonths);
+    draft.scheduleDay = parseNumber(everyMonths[6]) as number;
+    return draft;
+  }
+  return null;
+};
+
 /** 识别循环规则；返回草稿（时间稍后补上）。 */
 const parseRecurring = (scanner: Scanner): RecurringDraft | null => {
   const draft = createRecurringDraft();
+
+  const extended = parseExtendedRecurring(scanner, draft);
+  if (extended) {
+    return extended;
+  }
 
   const interval = take(scanner, new RegExp(`每(?:隔)?\\s*(${NUM}|半)?\\s*(?:个)?\\s*(分钟|小时|钟头)`));
   if (interval) {
@@ -334,25 +482,7 @@ const parseRecurring = (scanner: Scanner): RecurringDraft | null => {
     )
   );
   if (weekly) {
-    let mask = 0;
-    const body = weekly[1].replace(new RegExp(WEEK_WORD, "g"), "");
-    const rangePattern = new RegExp(`(${WEEKDAY_CHAR})\\s*[至到~\\-]\\s*(${WEEKDAY_CHAR})`, "g");
-    const withoutRanges = body.replace(rangePattern, (_, from: string, to: string) => {
-      const start = weekdayFromChar(from);
-      const end = weekdayFromChar(to);
-      if (start && end) {
-        for (let day = start; day <= end; day += 1) {
-          mask |= weekdayBit(day);
-        }
-      }
-      return " ";
-    });
-    for (const char of withoutRanges.match(new RegExp(WEEKDAY_CHAR, "g")) ?? []) {
-      const day = weekdayFromChar(char);
-      if (day) {
-        mask |= weekdayBit(day);
-      }
-    }
+    const mask = maskFromWeekdayText(weekly[1]);
     if (mask & WEEKDAY_MASK_ALL) {
       draft.mode = "WEEKLY";
       draft.scheduleWeekdays = mask & WEEKDAY_MASK_ALL;
@@ -500,6 +630,21 @@ const parseRelativeTime = (scanner: Scanner, now: Date): Date | null => {
   return target;
 };
 
+/** 一个提前量，如“1小时”“半小时”“10分钟”“1天”。 */
+const LEAD_ITEM = `(?:${NUM}|半)?\\s*(?:个)?\\s*(?:分钟|小时|钟头|天)`;
+
+/** 解析“1小时和10分钟”中的每个提前量（分钟），按出现顺序。 */
+const parseLeadList = (text: string): number[] => {
+  const result: number[] = [];
+  for (const item of text.matchAll(new RegExp(`(${NUM}|半)?\\s*(?:个)?\\s*(分钟|小时|钟头|天)`, "g"))) {
+    const amount = item[1] === "半" ? 0.5 : item[1] ? parseNumber(item[1]) : 1;
+    if (amount !== null && amount >= 0) {
+      result.push(Math.round(amount * (item[2] === "分钟" ? 1 : item[2] === "天" ? 1440 : 60)));
+    }
+  }
+  return result;
+};
+
 const cleanTitle = (text: string) =>
   text
     .replace(/\s+/g, " ")
@@ -522,13 +667,25 @@ export const parseQuickInput = (input: string, now: Date = new Date()): ParsedIn
   let leadMinutes: number | null = null;
   // 截止时间：显式的“截止 / DDL”，或时间后紧跟“前 / 之前”；“提前 N 分钟”同样表示前面的时间是截止时间。
   const dueKeyword = recurring ? null : take(scanner, /(?:截止(?:时间|日期)?(?:到|于|是)?|[Dd][Dd][Ll])[:：]?/);
-  const lead = recurring
-    ? null
-    : take(scanner, new RegExp(`提前\\s*(${NUM}|半)?\\s*(?:个)?\\s*(分钟|小时|钟头|天)(?:提醒(?:我)?)?`));
+  // 一次性待办：“提前1小时”“提前1小时和10分钟提醒”（多个即多次提醒，v3.2.0）。
+  const lead = recurring ? null : take(scanner, new RegExp(`提前\\s*(${LEAD_ITEM}(?:\\s*[、,，和及与跟]\\s*${LEAD_ITEM})*)(?:提醒(?:我)?)?`));
+  let reminderOffsets: number[] | null = null;
   if (lead) {
-    const amount = lead[1] === "半" ? 0.5 : lead[1] ? parseNumber(lead[1]) : 1;
-    if (amount !== null && amount >= 0) {
-      leadMinutes = Math.round(amount * (lead[2] === "分钟" ? 1 : lead[2] === "天" ? 1440 : 60));
+    const leads = parseLeadList(lead[1]);
+    if (leads.length) {
+      leadMinutes = Math.max(...leads);
+      const offsets = normalizeOffsets(leads);
+      reminderOffsets = offsets.length >= 2 ? offsets : null;
+    }
+  }
+  // 循环提醒：“提前3天”（v3.2.0），本模式不支持或超出上限时不识别、留在标题里。
+  if (recurring) {
+    const advance = takeIf(scanner, new RegExp(`提前\\s*(${NUM})\\s*天(?:提醒(?:我)?)?`), match => {
+      const days = parseNumber(match[1]);
+      return days !== null && days >= 1 && days <= maxAdvanceDays(recurring.mode, recurring.weekInterval);
+    });
+    if (advance) {
+      recurring.advanceDays = parseNumber(advance[1]) as number;
     }
   }
   const timeMatchStart = scanner.matches.length;
@@ -585,6 +742,7 @@ export const parseQuickInput = (input: string, now: Date = new Date()): ParsedIn
     reminderTime,
     dueTime,
     leadMinutes,
+    reminderOffsets: dueTime ? reminderOffsets : null,
     recurring,
     tags,
     project,
@@ -600,6 +758,9 @@ export const describeParsedSchedule = (parsed: ParsedInput, now: Date = new Date
   if (parsed.recurring) {
     const draft = parsed.recurring;
     const parts = [describeRecurringRule(draft)];
+    if (draft.advanceDays > 0 && parts[0]) {
+      parts.push(`提前 ${draft.advanceDays} 天`);
+    }
     if (draft.endsOn) {
       parts.push(formatRecurringEnd({ endsOn: draft.endsOn }, now));
     }
@@ -610,6 +771,10 @@ export const describeParsedSchedule = (parsed: ParsedInput, now: Date = new Date
   }
   if (parsed.dueTime) {
     const due = `截止 ${describeMoment(parsed.dueTime, now)}`;
+    if (parsed.reminderOffsets) {
+      const leads = parsed.reminderOffsets.map(minutes => (minutes > 0 ? describeLead(minutes) : "准时"));
+      return `${due} · 提前 ${leads.join("、")}提醒`;
+    }
     const lead = parsed.leadMinutes ?? 0;
     return lead > 0 ? `${due} · 提前 ${describeLead(lead)}提醒` : due;
   }
@@ -633,6 +798,14 @@ const describeRecurringRule = (draft: RecurringDraft): string => {
       return `每月最后一天 ${draft.scheduleTime}`;
     case "MONTHLY_LAST_WORKDAY":
       return `每月最后一个工作日 ${draft.scheduleTime}`;
+    case "YEARLY":
+      return `每年 ${draft.scheduleMonth} 月 ${draft.scheduleDay} 日 ${draft.scheduleTime}`;
+    case "LUNAR_YEARLY":
+      return `每年农历${lunarMonthName(draft.scheduleMonth, draft.lunarLeap)}${lunarDayName(draft.scheduleDay)} ${draft.scheduleTime}`;
+    case "EVERY_N_WEEKS":
+      return `每 ${draft.weekInterval} 周的${formatWeekdayMask(draft.scheduleWeekdays)} ${draft.scheduleTime}`;
+    case "EVERY_N_MONTHS":
+      return `${draft.monthInterval === 3 ? "每季度" : `每 ${draft.monthInterval} 个月`} ${draft.scheduleDay} 日 ${draft.scheduleTime}`;
     default:
       return "";
   }

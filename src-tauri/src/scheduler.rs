@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 use chrono::{Duration, NaiveDateTime};
@@ -15,9 +15,9 @@ use crate::models::{AppSettings, NotificationPayload, NotificationPrefs, Recurri
 use crate::notification_queue::NotificationQueue;
 use crate::quiet_hours;
 use crate::recurrence::{
-    advance_after_trigger, advance_alert_time, apply_end_condition, compute_next_trigger,
-    consume_replaced_occurrence, has_ended, next_is_replaced, refreshed_workday_trigger,
-    sanitize_recurring_task, should_trigger_now,
+    advance_after_trigger, advance_alert_time, anniversary, apply_end_condition,
+    compute_next_trigger, consume_replaced_occurrence, has_ended, next_is_replaced,
+    refreshed_workday_trigger, sanitize_recurring_task, should_trigger_now,
 };
 use crate::reminder_points;
 use crate::time::{self, parse_datetime_any};
@@ -61,6 +61,8 @@ pub struct ReminderScheduler {
     quiet_held: Arc<AtomicBool>,
     /// 上一次提醒（弹出、勿扰结束弹出、再次提醒）的时间，用于“未处理时再次提醒”。
     last_alert: Arc<Mutex<Option<NaiveDateTime>>>,
+    /// 当前这批提醒已再次提醒的次数（v3.2.0）：有新提醒入队或队列清空时归零。
+    nudge_count: Arc<AtomicU32>,
 }
 
 impl ReminderScheduler {
@@ -82,6 +84,7 @@ impl ReminderScheduler {
             fire_lock: Arc::new(Mutex::new(())),
             quiet_held: Arc::new(AtomicBool::new(false)),
             last_alert: Arc::new(Mutex::new(None)),
+            nudge_count: Arc::new(AtomicU32::new(0)),
         }
     }
 
@@ -247,6 +250,7 @@ impl ReminderScheduler {
         let quiet = quiet_hours::is_quiet_now(settings);
         payload.sound = settings.sound_enabled && !quiet;
         let queue = self.queue.push(payload);
+        self.nudge_count.store(0, Ordering::SeqCst);
         if quiet {
             self.quiet_held.store(true, Ordering::SeqCst);
             publish_queue(&self.app, &queue);
@@ -280,11 +284,22 @@ impl ReminderScheduler {
     /// 把弹窗移到当前所在屏幕并置前、重播全屏效果，弹窗轻摇并按设置再响一次。
     pub fn nudge_pending(&self) -> Result<(), AppError> {
         let queue = self.queue.snapshot();
-        if queue.is_empty() || self.quiet_held.load(Ordering::SeqCst) {
+        if queue.is_empty() {
+            self.nudge_count.store(0, Ordering::SeqCst);
+            return Ok(());
+        }
+        if self.quiet_held.load(Ordering::SeqCst) {
             return Ok(());
         }
         let prefs = self.db.notification_prefs()?;
         if prefs.is_quiet_now() {
+            return Ok(());
+        }
+        // 达到“最多再提醒”的次数后不再打扰，弹窗留在原处。
+        if !attention::nudge_within_limit(
+            self.nudge_count.load(Ordering::SeqCst),
+            prefs.attention_repeat_limit,
+        ) {
             return Ok(());
         }
         let last = *self.last_alert.lock().unwrap_or_else(|e| e.into_inner());
@@ -292,6 +307,7 @@ impl ReminderScheduler {
             return Ok(());
         }
         self.alert(&queue, &prefs, true)?;
+        self.nudge_count.fetch_add(1, Ordering::SeqCst);
         if let Some(window) = self.app.get_webview_window("notification") {
             window
                 .emit(
@@ -532,9 +548,13 @@ impl ReminderScheduler {
             reminder_type: ReminderKind::Recurring,
             description: task.description.clone(),
             snooze_minutes: settings.snooze_minutes,
+            anniversary: parse_datetime_any(&scheduled_time)
+                .and_then(|occurrence| anniversary(&task, occurrence)),
             scheduled_time: Some(scheduled_time),
             sound: false,
             advance_of: None,
+            point_index: None,
+            point_count: None,
         };
         self.present(payload, &settings)?;
 
@@ -585,6 +605,9 @@ impl ReminderScheduler {
             scheduled_time: Some(time::format_datetime(&at)),
             sound: false,
             advance_of: Some(task.next_trigger.clone()),
+            anniversary: anniversary(&task, next),
+            point_index: None,
+            point_count: None,
         };
         self.present(payload, &settings)
     }
@@ -636,6 +659,9 @@ impl ReminderScheduler {
             scheduled_time: Some(temp_text),
             sound: false,
             advance_of: None,
+            anniversary: None,
+            point_index: None,
+            point_count: None,
         };
         self.present(payload, &settings)?;
         self.schedule_recurring(task)?;
@@ -672,6 +698,12 @@ impl ReminderScheduler {
                 .create_reminder_record(&task.id, &task.description, ReminderKind::Task)?;
         self.sync.notify_local_change()?;
         let settings = self.db.load_settings()?;
+        // 多次提醒（v3.2.0）：标出这是第几个提醒点（推迟后的提醒不在提醒点上，不标）。
+        let points = reminder_points::points(&task);
+        let point_index = points
+            .iter()
+            .position(|point| *point == scheduled)
+            .map(|index| index as u32 + 1);
         let payload = NotificationPayload {
             record_id: record.id.clone(),
             reminder_id: task.id.clone(),
@@ -681,6 +713,9 @@ impl ReminderScheduler {
             scheduled_time: Some(reminder_time),
             sound: false,
             advance_of: None,
+            anniversary: None,
+            point_index,
+            point_count: point_index.map(|_| points.len() as u32),
         };
         self.present(payload, &settings)?;
         self.advance_task_cursor(&task)?;
@@ -904,6 +939,9 @@ mod tests {
             scheduled_time: scheduled.map(str::to_string),
             sound: false,
             advance_of: None,
+            anniversary: None,
+            point_index: None,
+            point_count: None,
         }
     }
 

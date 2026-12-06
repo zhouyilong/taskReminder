@@ -11,7 +11,7 @@ use crate::time;
 
 mod extended;
 
-pub use extended::advance_alert_time;
+pub use extended::{advance_alert_time, anniversary};
 
 /// 重复次数的上限（“共 N 次”）。
 pub const MAX_REPEAT_COUNT: i64 = 9999;

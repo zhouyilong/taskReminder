@@ -21,6 +21,7 @@ import {
   describeTempReminder,
   formatTempTime,
   advanceDayChoices,
+  anniversaryOf,
   formatAdvanceLabel,
   maxAdvanceDays,
   validateRecurringForSave,
@@ -410,6 +411,19 @@ describe("v3.2.0 新重复规则", () => {
 
     expect(formatRecurringRule({ ...yearly, repeatOptions: { month: 3, advanceDays: 3 } })).toBe("每年 3 月 15 日 09:30（提前 3 天）");
     expect(draftFromRecurringTask({ ...yearly, repeatOptions: { month: 3, advanceDays: 7 } }, now).advanceDays).toBe(7);
+  });
+
+  it("起始年份与周年", () => {
+    const draft = { ...createRecurringDraft(now), mode: "LUNAR_YEARLY" as const, scheduleMonth: 12, scheduleDay: 23 };
+    expect(buildRecurringPayload({ ...draft, sinceYear: 2000 }).repeatOptions).toEqual({ month: 12, sinceYear: 2000 });
+    expect(buildRecurringPayload({ ...draft, sinceYear: null }).repeatOptions).toEqual({ month: 12 });
+    expect(buildRecurringPayload({ ...draft, mode: "MONTHLY", sinceYear: 2000 }).repeatOptions).toBeNull();
+    expect(validateRecurringDraft({ ...draft, sinceYear: 0 })).toBe("起始年份无效");
+    // 腊月廿三落在 2027 年 1 月，仍属农历 2026 年。
+    expect(anniversaryOf({ repeatMode: "LUNAR_YEARLY", nextTrigger: "2027-01-30T09:00:00", repeatOptions: { sinceYear: 2000 } })).toBe(26);
+    expect(anniversaryOf({ repeatMode: "YEARLY", nextTrigger: "2026-12-08T09:00:00", repeatOptions: { sinceYear: 2016 } })).toBe(10);
+    expect(anniversaryOf({ repeatMode: "YEARLY", nextTrigger: "2026-12-08T09:00:00", repeatOptions: { sinceYear: 2026 } })).toBeNull();
+    expect(anniversaryOf({ repeatMode: "MONTHLY", nextTrigger: "2026-12-08T09:00:00", repeatOptions: { sinceYear: 2000 } })).toBeNull();
   });
 
   it("提前提醒的弹窗说明", () => {

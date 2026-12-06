@@ -109,7 +109,7 @@ impl DbManager {
                 "SELECT sound_enabled, quiet_hours_enabled, quiet_hours_start, quiet_hours_end,
                         notification_theme, attention_effect, attention_until_handled,
                         attention_repeat_minutes, notification_screen, attention_intensity,
-                        attention_color
+                        attention_color, attention_repeat_limit
                  FROM settings WHERE id = 1",
                 [],
                 |row| {
@@ -143,6 +143,9 @@ impl DbManager {
                         ),
                         attention_color: attention::normalize_color(
                             &row.get::<_, Option<String>>(10)?.unwrap_or_default(),
+                        ),
+                        attention_repeat_limit: normalize_attention_repeat_limit(
+                            row.get::<_, Option<i64>>(11)?.unwrap_or(0),
                         ),
                     })
                 },
@@ -191,7 +194,8 @@ impl DbManager {
                    notification_screen, attention_intensity, attention_color,
                    auto_backup_keep, app_mode, cloud_server_url, cloud_user_id,
                    cloud_username, cloud_nickname, cloud_user_role, cloud_must_change_password,
-                   last_merged_account_id, last_merged_username, auto_update_enabled
+                   last_merged_account_id, last_merged_username, auto_update_enabled,
+                   attention_repeat_limit
                    FROM settings WHERE id = 1";
         let mut stmt = conn.prepare(sql)?;
         let settings = stmt.query_row([], |row| {
@@ -282,6 +286,9 @@ impl DbManager {
                 last_merged_account_id: row.get::<_, Option<String>>(38)?.unwrap_or_default(),
                 last_merged_username: row.get::<_, Option<String>>(39)?.unwrap_or_default(),
                 auto_update_enabled: row.get(40)?,
+                attention_repeat_limit: normalize_attention_repeat_limit(
+                    row.get::<_, Option<i64>>(41)?.unwrap_or(0),
+                ),
             })
         })?;
         Ok(settings)
@@ -302,7 +309,7 @@ impl DbManager {
                  sticky_snap_enabled = ?, holiday_auto_update = ?, completed_retention_days = ?,
                  attention_effect = ?, attention_until_handled = ?, attention_repeat_minutes = ?,
                  notification_screen = ?, attention_intensity = ?, attention_color = ?,
-                 auto_backup_keep = ?, auto_update_enabled = ?
+                 auto_backup_keep = ?, auto_update_enabled = ?, attention_repeat_limit = ?
              WHERE id = 1",
             params![
                 if settings.auto_start_enabled { 1 } else { 0 },
@@ -335,6 +342,7 @@ impl DbManager {
                 attention::normalize_color(&settings.attention_color),
                 normalize_auto_backup_keep(settings.auto_backup_keep),
                 settings.auto_update_enabled,
+                normalize_attention_repeat_limit(settings.attention_repeat_limit),
             ],
         )?;
         Ok(())

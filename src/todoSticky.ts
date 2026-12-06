@@ -1,6 +1,7 @@
 // 待办清单便签（v2.2.4）：列表顺序、时间文案与输入框新建待办的解析（纯函数，测试在 todoSticky.spec.ts）。
 // v2.2.5：拖拽调整顺序（与待办页“手动顺序”共用 sortOrder）、加急标识。
-import { taskAnchorTime } from "./due";
+import { dueCountdown } from "./countdown";
+import { resolveTaskReminder, taskAnchorTime } from "./due";
 import { toLocalDateTimeString } from "./format";
 import { parseQuickInput } from "./nlp";
 import { buildRecurringPayload, formatTempTime, validateRecurringDraft } from "./recurring";
@@ -15,6 +16,8 @@ export interface TodoStickyItem {
   title: string;
   /** 截止时间或提醒时间的简短文案（今天 / 明天 / 月日 + 钟点）；没有时为空字符串。 */
   when: string;
+  /** 截止时间的倒数（v3.2.0），如“还剩 5 天”“已逾期 2 天”；今天、明天到期的已在 when 中体现，为空。 */
+  countdown: string;
   tone: TodoTone;
   /** 加急（v2.2.5）。 */
   urgent: boolean;
@@ -60,9 +63,15 @@ export const todoStickyItems = (tasks: ReadonlyArray<Task>, now = new Date()): T
       task,
       title: firstLine(task.description) || "（无标题）",
       when: anchor ? formatTempTime(anchor, now) : "",
+      countdown: stickyCountdown(task, now),
       tone: toneOf(anchor, now),
       urgent: Boolean(task.urgent),
     }));
+
+const stickyCountdown = (task: Task, now: Date) => {
+  const countdown = dueCountdown(task, now);
+  return countdown && Math.abs(countdown.days) >= 2 ? countdown.label : "";
+};
 
 /** 清单头部的计数文案：“3 项 · 1 项加急 · 1 项已过期”。 */
 export const todoStickySummary = (items: ReadonlyArray<TodoStickyItem>) => {
@@ -85,7 +94,20 @@ export const dropIndexAt = (rows: ReadonlyArray<{ top: number; height: number }>
 };
 
 export type TodoInputResult =
-  | { kind: "task"; payload: { description: string; reminderTime: string | null; dueAt: string | null; tags: string[]; project: string; priority: number }; hint: string }
+  | {
+      kind: "task";
+      payload: {
+        description: string;
+        reminderTime: string | null;
+        dueAt: string | null;
+        tags: string[];
+        project: string;
+        priority: number;
+        /** 多次提醒（v3.2.0）的提前量，空数组为单次提醒。 */
+        reminderOffsets: number[];
+      };
+      hint: string;
+    }
   | { kind: "recurring"; payload: ReturnType<typeof buildRecurringPayload>; hint: string }
   | { kind: "error"; message: string };
 
@@ -104,8 +126,9 @@ export const parseTodoInput = (input: string, now = new Date()): TodoInputResult
     if (invalid) return { kind: "error", message: invalid };
     return { kind: "recurring", payload: buildRecurringPayload(draft), hint: "已添加为循环提醒" };
   }
-  let reminder = parsed.reminderTime;
   const due = parsed.dueTime;
+  const resolved = resolveTaskReminder(due, parsed.reminderTime, parsed.reminderOffsets, now);
+  let reminder = resolved.reminder;
   if (due && reminder && reminder.getTime() <= now.getTime() && due.getTime() > now.getTime()) {
     reminder = null;
   }
@@ -124,6 +147,7 @@ export const parseTodoInput = (input: string, now = new Date()): TodoInputResult
       tags: parsed.tags,
       project: parsed.project,
       priority: parsed.priority,
+      reminderOffsets: resolved.offsets ?? [],
     },
     hint: shown ? `已添加，${formatTempTime(shown, now)}${dueAt ? " 截止" : " 提醒"}` : "已添加",
   };

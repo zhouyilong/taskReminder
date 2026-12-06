@@ -35,6 +35,8 @@ describe("attention effect texts", () => {
       "提醒没有处理时，每 5 分钟把弹窗移到鼠标所在屏幕、重播全屏效果，开启提示音时再响一次"
     );
     expect(attentionRepeatHint(2, "off")).not.toContain("全屏效果");
+    expect(attentionRepeatHint(5, "banner", 3)).toContain("最多再提醒 3 次，之后弹窗留在原处");
+    expect(attentionRepeatHint(5, "banner", 0)).not.toContain("最多");
   });
 
   it("marks missed reminders with the scheduled time", () => {

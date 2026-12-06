@@ -163,6 +163,7 @@
       attentionIntensity: 2,
       attentionColor: "",
       attentionRepeatMinutes: 0,
+      attentionRepeatLimit: 0,
       notificationScreen: "cursor",
       secretStorage: "db",
       appMode: "local",

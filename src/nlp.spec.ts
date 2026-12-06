@@ -282,3 +282,102 @@ describe("parseQuickInput projects and end conditions (v2.2)", () => {
     expect(parsed.title).toBe("到财务处交报销单 共3张");
   });
 });
+
+describe("v3.2.0 新重复规则与提前量", () => {
+  it("农历：带前缀或一眼能看出是农历的写法", () => {
+    expect(parseQuickInput("农历八月十五 20点 赏月", NOW).recurring).toMatchObject({
+      mode: "LUNAR_YEARLY",
+      scheduleMonth: 8,
+      scheduleDay: 15,
+      lunarLeap: false,
+      scheduleTime: "20:00",
+      description: "赏月"
+    });
+    expect(parseQuickInput("每年农历正月初一 拜年", NOW).recurring).toMatchObject({ scheduleMonth: 1, scheduleDay: 1 });
+    expect(parseQuickInput("腊月廿三小年 祭灶", NOW).recurring).toMatchObject({
+      mode: "LUNAR_YEARLY",
+      scheduleMonth: 12,
+      scheduleDay: 23,
+      description: "小年 祭灶"
+    });
+    expect(parseQuickInput("闰六月初一 外婆生日", NOW).recurring).toMatchObject({ scheduleMonth: 6, scheduleDay: 1, lunarLeap: true });
+    expect(parseQuickInput("阴历十月初十 爷爷生日", NOW).recurring).toMatchObject({ scheduleMonth: 10, scheduleDay: 10 });
+    expect(parseQuickInput("农历8月15 团圆饭", NOW).recurring).toMatchObject({ scheduleMonth: 8, scheduleDay: 15 });
+    // 公历日期不当作农历。
+    expect(parseQuickInput("10月20日 体检", NOW).recurring).toBeNull();
+    expect(parseQuickInput("八月十五 赏月", NOW).recurring).toBeNull();
+  });
+
+  it("公历每年", () => {
+    expect(parseQuickInput("每年3月15日 9点交车险", NOW).recurring).toMatchObject({
+      mode: "YEARLY",
+      scheduleMonth: 3,
+      scheduleDay: 15,
+      scheduleTime: "09:00",
+      description: "交车险"
+    });
+    expect(parseQuickInput("每年 12-8 结婚纪念日", NOW).recurring).toMatchObject({ mode: "YEARLY", scheduleMonth: 12, scheduleDay: 8 });
+    expect(parseQuickInput("每年2月30日 x", NOW).recurring).toBeNull();
+  });
+
+  it("每隔几周", () => {
+    expect(parseQuickInput("隔周三 交周报", NOW).recurring).toMatchObject({
+      mode: "EVERY_N_WEEKS",
+      weekInterval: 2,
+      scheduleWeekdays: 0b0000100,
+      description: "交周报"
+    });
+    expect(parseQuickInput("每两周周一 10点 例会", NOW).recurring).toMatchObject({
+      weekInterval: 2,
+      scheduleWeekdays: 0b0000001,
+      scheduleTime: "10:00"
+    });
+    expect(parseQuickInput("每2周的周一和周四 复盘", NOW).recurring).toMatchObject({ weekInterval: 2, scheduleWeekdays: 0b0001001 });
+    expect(parseQuickInput("每隔一周的周五 打扫", NOW).recurring).toMatchObject({ weekInterval: 2, scheduleWeekdays: 0b0010000 });
+    // 每周仍是普通每周。
+    expect(parseQuickInput("每周三 交周报", NOW).recurring).toMatchObject({ mode: "WEEKLY" });
+  });
+
+  it("每隔几个月", () => {
+    expect(parseQuickInput("每3个月15号 换滤芯", NOW).recurring).toMatchObject({
+      mode: "EVERY_N_MONTHS",
+      monthInterval: 3,
+      scheduleDay: 15,
+      description: "换滤芯"
+    });
+    expect(parseQuickInput("每季度15号 报税", NOW).recurring).toMatchObject({ monthInterval: 3, scheduleDay: 15 });
+    expect(parseQuickInput("每半年1号 体检", NOW).recurring).toMatchObject({ monthInterval: 6, scheduleDay: 1 });
+    expect(parseQuickInput("每隔两个月1号 理发", NOW).recurring).toMatchObject({ monthInterval: 3 });
+    expect(parseQuickInput("每月15号 交房租", NOW).recurring).toMatchObject({ mode: "MONTHLY" });
+  });
+
+  it("循环提醒的提前天数", () => {
+    const birthday = parseQuickInput("农历八月十五 妈妈生日 提前3天", NOW);
+    expect(birthday.recurring).toMatchObject({ mode: "LUNAR_YEARLY", advanceDays: 3, description: "妈妈生日" });
+    expect(describeParsedSchedule(birthday, NOW)).toBe("每年农历八月十五 09:00 · 提前 3 天");
+    // 每天不支持提前提醒：保留在标题里。
+    const daily = parseQuickInput("每天8点 吃药 提前3天", NOW);
+    expect(daily.recurring?.advanceDays).toBe(0);
+    expect(daily.title).toContain("提前3天");
+  });
+
+  it("待办的多次提醒", () => {
+    const now = new Date(2026, 9, 2, 10, 0);
+    const parsed = parseQuickInput("明天15点开会 提前1小时和10分钟提醒", now);
+    expect(parsed.dueTime).toEqual(new Date(2026, 9, 3, 15, 0));
+    expect(parsed.reminderOffsets).toEqual([60, 10]);
+    expect(parsed.leadMinutes).toBe(60);
+    expect(parsed.reminderTime).toEqual(new Date(2026, 9, 3, 14, 0));
+    expect(parsed.title).toBe("开会");
+    expect(describeParsedSchedule(parsed, now)).toBe("截止 明天 15:00 · 提前 1 小时、10 分钟提醒");
+    // 单个提前量仍是单次提醒。
+    expect(parseQuickInput("明天15点开会 提前1小时", now).reminderOffsets).toBeNull();
+  });
+
+  it("描述新规则", () => {
+    expect(describeParsedSchedule(parseQuickInput("每年3月15日 a", NOW), NOW)).toBe("每年 3 月 15 日 09:00");
+    expect(describeParsedSchedule(parseQuickInput("隔周三 a", NOW), NOW)).toBe("每 2 周的周三 09:00");
+    expect(describeParsedSchedule(parseQuickInput("每季度15号 a", NOW), NOW)).toBe("每季度 15 日 09:00");
+    expect(describeParsedSchedule(parseQuickInput("闰六月初一 a", NOW), NOW)).toBe("每年农历闰六月初一 09:00");
+  });
+});

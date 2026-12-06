@@ -186,6 +186,8 @@ export interface AppSettings {
   attentionColor: string;
   /** 提醒未处理时每隔几分钟再次提醒：0（不重复）/ 2 / 5 / 10。 */
   attentionRepeatMinutes: number;
+  /** 最多再次提醒几次（v3.2.0），0 为不限。 */
+  attentionRepeatLimit: number;
   /** 提醒弹窗出现的屏幕：鼠标所在屏幕 / 主屏幕。 */
   notificationScreen: NotificationScreen;
   /** 凭据存放位置（只读）：keyring 为 Windows 凭据管理器，db 为本机数据库。 */
@@ -329,6 +331,11 @@ export interface NotificationPayload {
   sound?: boolean;
   /** 循环提醒的提前提醒（v3.2.0）：被提前的那一次的原定时间；普通提醒没有。 */
   advanceOf?: string | null;
+  /** 每年类循环提醒这一次是第几周年（v3.2.0）。 */
+  anniversary?: number | null;
+  /** 待办多次提醒（v3.2.0）：第几个提醒点、共几个。 */
+  pointIndex?: number | null;
+  pointCount?: number | null;
 }
 
 export interface TrashPayload {
@@ -344,6 +351,8 @@ export interface RecurringPreview {
   times: string[];
   /** 其中的临时提醒（v2.2.4）。 */
   tempTime?: string | null;
+  /** 还没到的提前提醒（v3.2.0），不在 times 中。 */
+  advanceTime?: string | null;
 }
 
 /** 待办清单便签（v2.2.4）的窗口状态，本机设置。 */

@@ -960,6 +960,7 @@ fn attention_settings_roundtrip_with_defaults_and_light_read() {
     settings.attention_color = "#FF3B30".to_string();
     settings.attention_until_handled = true;
     settings.attention_repeat_minutes = 5;
+    settings.attention_repeat_limit = 3;
     settings.notification_screen = "primary".to_string();
     settings.sound_enabled = false;
     settings.quiet_hours_enabled = true;
@@ -968,6 +969,7 @@ fn attention_settings_roundtrip_with_defaults_and_light_read() {
     assert_eq!(loaded.attention_effect, "edge");
     assert!(loaded.attention_until_handled);
     assert_eq!(loaded.attention_repeat_minutes, 5);
+    assert_eq!(loaded.attention_repeat_limit, 3);
     assert_eq!(loaded.notification_screen, "primary");
     assert_eq!(loaded.attention_intensity, 5);
     assert_eq!(loaded.attention_color, "#ff3b30");
@@ -977,6 +979,7 @@ fn attention_settings_roundtrip_with_defaults_and_light_read() {
     assert_eq!(prefs.attention_effect, "edge");
     assert!(prefs.attention_until_handled);
     assert_eq!(prefs.attention_repeat_minutes, 5);
+    assert_eq!(prefs.attention_repeat_limit, 3);
     assert_eq!(prefs.notification_screen, "primary");
     assert_eq!(prefs.attention_intensity, 5);
     assert_eq!(prefs.attention_color, "#ff3b30");
@@ -986,6 +989,7 @@ fn attention_settings_roundtrip_with_defaults_and_light_read() {
 
     // 不认识的值（如更新版本写入的选项）按默认处理。
     settings.attention_repeat_minutes = 7;
+    settings.attention_repeat_limit = 4;
     settings.attention_effect = "fireworks".to_string();
     db.save_settings(&settings).unwrap();
     db.get_conn()
@@ -1001,6 +1005,7 @@ fn attention_settings_roundtrip_with_defaults_and_light_read() {
     assert_eq!(db.notification_prefs().unwrap().attention_intensity, 2);
     assert_eq!(loaded.attention_color, "");
     assert_eq!(loaded.attention_repeat_minutes, 0);
+    assert_eq!(loaded.attention_repeat_limit, 0, "不认识的次数按不限处理");
     assert_eq!(loaded.attention_effect, "banner");
     assert_eq!(loaded.notification_screen, "cursor");
     assert_eq!(

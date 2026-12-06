@@ -196,6 +196,11 @@ pub fn nudge_due(
     }
 }
 
+/// 再次提醒的次数是否还没到上限（v3.2.0）：`limit` 为 0 时不限。
+pub fn nudge_within_limit(count: u32, limit: i64) -> bool {
+    limit <= 0 || i64::from(count) < limit
+}
+
 /// 一次效果中各屏幕共用的内容；`popup_direction` 按屏幕分别填写。
 #[derive(Clone, Debug, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -426,6 +431,13 @@ fn open_windows(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn nudge_limit() {
+        assert!(super::nudge_within_limit(100, 0), "0 为不限");
+        assert!(super::nudge_within_limit(2, 3));
+        assert!(!super::nudge_within_limit(3, 3));
+    }
+
     use super::*;
     use crate::kinds::ReminderKind;
     use crate::time::parse_datetime_any;
@@ -535,6 +547,9 @@ mod tests {
             scheduled_time: Some("2026-10-13T08:30:00".to_string()),
             sound: true,
             advance_of: None,
+            anniversary: None,
+            point_index: None,
+            point_count: None,
         }
     }
 

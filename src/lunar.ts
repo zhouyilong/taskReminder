@@ -40,3 +40,86 @@ export const LUNAR_DAY_OPTIONS = Array.from({ length: 30 }, (_, index) => ({
   value: index + 1,
   label: lunarDayName(index + 1)
 }));
+
+let lunarYearFormat: Intl.DateTimeFormat | null | undefined;
+
+/**
+ * 公历日期（YYYY-MM-DD…）所在的农历年（以正月初一所在的公历年计），用于农历周年。
+ * 用浏览器内置的中国历法；不支持时返回 null。只在春节前后几天可能与后端差一天，不影响周年数。
+ */
+export const lunarYearOf = (value: string): number | null => {
+  const [year, month, day] = value.slice(0, 10).split("-").map(Number);
+  if (!year || !month || !day) return null;
+  if (lunarYearFormat === undefined) {
+    try {
+      lunarYearFormat = new Intl.DateTimeFormat("en-u-ca-chinese", { timeZone: "UTC", year: "numeric" });
+    } catch {
+      lunarYearFormat = null;
+    }
+  }
+  const related = lunarYearFormat
+    ?.formatToParts(new Date(Date.UTC(year, month - 1, day)))
+    // relatedYear 是中国历法特有的部分，TypeScript 的类型定义里没有。
+    .find(part => (part.type as string) === "relatedYear")?.value;
+  return related ? Number(related) : null;
+};
+
+let lunarDayFormat: Intl.DateTimeFormat | null | undefined;
+
+interface LunarParts {
+  month: number;
+  day: number;
+  leap: boolean;
+}
+
+/** 公历日期对应的农历月日（浏览器内置的中国历法）；不支持时为 null。 */
+const lunarPartsOf = (date: Date): LunarParts | null => {
+  if (lunarDayFormat === undefined) {
+    try {
+      lunarDayFormat = new Intl.DateTimeFormat("en-u-ca-chinese", { timeZone: "UTC", month: "numeric", day: "numeric" });
+    } catch {
+      lunarDayFormat = null;
+    }
+  }
+  if (!lunarDayFormat) return null;
+  const parts = lunarDayFormat.formatToParts(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
+  const month = parts.find(part => part.type === "month")?.value ?? "";
+  const day = Number(parts.find(part => part.type === "day")?.value);
+  const monthNumber = Number.parseInt(month, 10);
+  if (!monthNumber || !day) return null;
+  return { month: monthNumber, day, leap: month.endsWith("bis") };
+};
+
+/** 农历传统节日（月-日）。除夕另算（腊月最后一天）。 */
+const LUNAR_FESTIVALS: Record<string, string> = {
+  "1-1": "春节",
+  "1-15": "元宵",
+  "5-5": "端午",
+  "7-7": "七夕",
+  "8-15": "中秋",
+  "9-9": "重阳",
+  "12-8": "腊八",
+  "12-23": "小年"
+};
+
+export interface LunarDayLabel {
+  /** 节日名、月初的月名（如“冬月”“闰六月”），其余为日名（如“十五”）。 */
+  text: string;
+  festival: boolean;
+}
+
+/** 日历格子里的农历小字（v3.2.0）；运行环境不支持中国历法时为 null。 */
+export const lunarDayLabel = (date: Date): LunarDayLabel | null => {
+  const parts = lunarPartsOf(date);
+  if (!parts) return null;
+  if (!parts.leap) {
+    const festival = LUNAR_FESTIVALS[`${parts.month}-${parts.day}`];
+    if (festival) return { text: festival, festival: true };
+    if (parts.month === 12) {
+      const next = lunarPartsOf(new Date(date.getFullYear(), date.getMonth(), date.getDate() + 1));
+      if (next && next.month === 1 && next.day === 1) return { text: "除夕", festival: true };
+    }
+  }
+  if (parts.day === 1) return { text: lunarMonthName(parts.month, parts.leap), festival: false };
+  return { text: lunarDayName(parts.day), festival: false };
+};

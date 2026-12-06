@@ -1,5 +1,5 @@
 // 循环提醒的规则展示、表单草稿、校验与提交载荷，新建与编辑共用。
-import { lunarDayName, lunarMonthName } from "./lunar";
+import { lunarDayName, lunarMonthName, lunarYearOf } from "./lunar";
 import { normalizeTags } from "./tasks";
 import type { RecurringMode, RecurringTask, RepeatOptions } from "./types";
 import {
@@ -53,7 +53,7 @@ export const MAX_WEEK_INTERVAL = 52;
 export const MAX_MONTH_INTERVAL = 12;
 
 /** 本版本按模式管理的附加参数键；其他键（更新版本加入的参数）原样带回。 */
-const RULE_OPTION_KEYS = ["month", "leap", "includeLeap", "interval", "anchor", "advanceDays"];
+const RULE_OPTION_KEYS = ["month", "leap", "includeLeap", "interval", "anchor", "advanceDays", "sinceYear"];
 
 /** 提前提醒（v3.2.0）可选的天数。 */
 export const ADVANCE_DAY_OPTIONS = [1, 2, 3, 7, 14, 30];
@@ -392,6 +392,8 @@ export interface RecurringDraft {
   monthAnchor: string;
   /** 提前几天再提醒一次（v3.2.0），0 为不提前。 */
   advanceDays: number;
+  /** 每年类的起始年份（v3.2.0），用于“第 N 周年”；null 为不填。 */
+  sinceYear: number | null;
   /** 编辑时原有的附加参数：提交时保留其中本版本不管理的键。 */
   baseOptions: RepeatOptions | null;
 }
@@ -472,6 +474,7 @@ export const createRecurringDraft = (now = new Date()): RecurringDraft => ({
   monthInterval: 3,
   monthAnchor: monthOf(now),
   advanceDays: 0,
+  sinceYear: null,
   baseOptions: null,
 });
 
@@ -507,6 +510,7 @@ export const draftFromRecurringTask = (task: RecurringTask, now = new Date()): R
   monthInterval: task.repeatMode === "EVERY_N_MONTHS" && interval ? interval : fresh.monthInterval,
   monthAnchor: task.repeatMode === "EVERY_N_MONTHS" && anchor ? anchor : fresh.monthAnchor,
   advanceDays: optionNumber(options, "advanceDays") ?? 0,
+  sinceYear: optionNumber(options, "sinceYear"),
   baseOptions: task.repeatOptions ? { ...task.repeatOptions } : null,
   };
 };
@@ -531,7 +535,16 @@ const validateRecurringEnd = (draft: RecurringDraft): string | null => {
 export const validateRecurringDraft = (draft: RecurringDraft): string | null =>
   validateRecurringRule(draft) ?? validateRecurringEnd(draft) ?? validateAdvance(draft);
 
+const validSinceYear = (value: unknown): value is number => isIntegerIn(value, 1, 9999);
+
 const validateAdvance = (draft: RecurringDraft): string | null => {
+  if (
+    (draft.mode === "YEARLY" || draft.mode === "LUNAR_YEARLY") &&
+    typeof draft.sinceYear === "number" &&
+    !validSinceYear(draft.sinceYear)
+  ) {
+    return "起始年份无效";
+  }
   const max = maxAdvanceDays(draft.mode, draft.weekInterval);
   return draft.advanceDays > 0 && max > 0 && draft.advanceDays > max ? `提前天数最多 ${max} 天` : null;
 };
@@ -622,11 +635,13 @@ const buildRepeatOptions = (draft: RecurringDraft): RepeatOptions | null => {
   switch (draft.mode) {
     case "YEARLY":
       options.month = draft.scheduleMonth;
+      if (validSinceYear(draft.sinceYear)) options.sinceYear = draft.sinceYear;
       break;
     case "LUNAR_YEARLY":
       options.month = draft.scheduleMonth;
       if (draft.lunarLeap) options.leap = true;
       else if (draft.lunarIncludeLeap) options.includeLeap = true;
+      if (validSinceYear(draft.sinceYear)) options.sinceYear = draft.sinceYear;
       break;
     case "EVERY_N_WEEKS":
       options.interval = draft.weekInterval;
@@ -724,4 +739,22 @@ export const formatAdvanceLabel = (advanceOf: string, now = new Date()) => {
   if (days <= 0) return `今天 ${clock}`;
   const date = `${year === now.getFullYear() ? "" : `${year}年`}${month}月${day}日 周${WEEKDAY_SHORT[target.getDay()]}`;
   return `还有 ${days} 天 · ${date} ${clock}`;
+};
+
+/**
+ * 每年类提醒下一次是第几周年（v3.2.0），与后端 `recurrence::anniversary` 一致：公历按年份、
+ * 农历按农历年，减去起始年份；没有起始年份或不足一年时为 null。
+ */
+export const anniversaryOf = (task: Pick<RecurringTask, "repeatMode" | "nextTrigger" | "repeatOptions">) => {
+  const since = task.repeatOptions?.sinceYear;
+  if (typeof since !== "number" || !task.nextTrigger) return null;
+  const year =
+    task.repeatMode === "YEARLY"
+      ? Number(task.nextTrigger.slice(0, 4))
+      : task.repeatMode === "LUNAR_YEARLY"
+        ? lunarYearOf(task.nextTrigger)
+        : null;
+  if (!year) return null;
+  const years = year - since;
+  return years > 0 ? years : null;
 };

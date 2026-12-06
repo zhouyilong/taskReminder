@@ -8,6 +8,7 @@ import {
   nextReminderPoint,
   normalizeOffsets,
   reminderForDue,
+  resolveTaskReminder,
   separateReminder,
   taskAnchorTime
 } from "./due";
@@ -83,5 +84,33 @@ describe("多次提醒（v3.2.0）", () => {
     expect(nextReminderPoint(due, [1440, 60, 0], new Date(2026, 11, 11))).toBe("2026-12-10T15:00");
     expect(nextReminderPoint(due, [60], new Date(2026, 11, 1))).toBe("");
     expect(nextReminderPoint("", [60, 0])).toBe("");
+  });
+});
+
+describe("新建时的多次提醒安排", () => {
+  const due = new Date(2026, 11, 10, 15, 0);
+  it("取第一个还没到的提醒点", () => {
+    expect(resolveTaskReminder(due, null, [60, 10], new Date(2026, 11, 10, 9))).toEqual({
+      reminder: new Date(2026, 11, 10, 14, 0),
+      offsets: [60, 10]
+    });
+    expect(resolveTaskReminder(due, null, [60, 10], new Date(2026, 11, 10, 14, 20))).toEqual({
+      reminder: new Date(2026, 11, 10, 14, 50),
+      offsets: [60, 10]
+    });
+  });
+
+  it("提醒点都过去时只记截止时间；截止也过去时交给调用方报错", () => {
+    expect(resolveTaskReminder(due, null, [60, 10], new Date(2026, 11, 10, 14, 55))).toEqual({ reminder: null, offsets: null });
+    expect(resolveTaskReminder(due, null, [60, 10], new Date(2026, 11, 11))).toEqual({
+      reminder: new Date(2026, 11, 10, 14, 50),
+      offsets: null
+    });
+  });
+
+  it("不是多次提醒时原样返回", () => {
+    const reminder = new Date(2026, 11, 10, 14, 0);
+    expect(resolveTaskReminder(due, reminder, null)).toEqual({ reminder, offsets: null });
+    expect(resolveTaskReminder(null, reminder, [60, 10])).toEqual({ reminder, offsets: null });
   });
 });

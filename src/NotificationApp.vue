@@ -10,6 +10,10 @@
           </div>
           <div class="notification-title">
             {{ reminderTitle }}
+            <span v-if="payload?.anniversary" class="notification-advance">第 {{ payload.anniversary }} 周年</span>
+            <span v-if="payload?.pointIndex && payload?.pointCount" class="notification-advance">
+              第 {{ payload.pointIndex }}/{{ payload.pointCount }} 次
+            </span>
             <span v-if="advanceLabel" class="notification-advance">{{ advanceLabel }}</span>
             <span v-else-if="missedLabel" class="notification-missed">{{ missedLabel }}</span>
           </div>

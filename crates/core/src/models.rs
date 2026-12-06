@@ -222,14 +222,17 @@ impl RepeatOptions {
     pub const ANCHOR: &'static str = "anchor";
     /// 提前几天再提醒一次（v3.2.0 阶段 2）：每月类、每隔几周 / 几个月、每年类模式。
     pub const ADVANCE_DAYS: &'static str = "advanceDays";
+    /// 起始年份（v3.2.0 阶段 3）：每年类模式据此显示“第 N 周年”。农历按农历年计算。
+    pub const SINCE_YEAR: &'static str = "sinceYear";
     /// 本版本按模式管理的键；其他键（含后续版本新增的）原样保留。
-    pub const RULE_KEYS: [&'static str; 6] = [
+    pub const RULE_KEYS: [&'static str; 7] = [
         Self::MONTH,
         Self::LEAP,
         Self::INCLUDE_LEAP,
         Self::INTERVAL,
         Self::ANCHOR,
         Self::ADVANCE_DAYS,
+        Self::SINCE_YEAR,
     ];
 
     /// 解析数据库中的 JSON 文本；不是 JSON 对象时为 None（调用方应保留原文本，见 `db` 层）。

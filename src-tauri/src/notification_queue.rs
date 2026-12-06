@@ -88,6 +88,9 @@ mod tests {
             scheduled_time: None,
             sound: false,
             advance_of: None,
+            anniversary: None,
+            point_index: None,
+            point_count: None,
         }
     }
 

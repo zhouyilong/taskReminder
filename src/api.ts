@@ -364,6 +364,8 @@ export const api = {
     priority?: number;
     dueAt?: string | null;
     project?: string;
+    /** 多次提醒的提醒点（v3.2.0）。 */
+    reminderOffsets?: number[];
   }): Promise<Task> {
     return invoke("quick_add_task", { payload });
   },

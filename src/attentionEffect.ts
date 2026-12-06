@@ -139,9 +139,20 @@ export const attentionColorVars = (color: string, theme: "light" | "dark"): Reco
 
 export const ATTENTION_REPEAT_OPTIONS: Array<{ value: number; label: string }> = [
   { value: 0, label: "不重复" },
+  { value: 1, label: "每 1 分钟" },
   { value: 2, label: "每 2 分钟" },
   { value: 5, label: "每 5 分钟" },
-  { value: 10, label: "每 10 分钟" }
+  { value: 10, label: "每 10 分钟" },
+  { value: 15, label: "每 15 分钟" },
+  { value: 30, label: "每 30 分钟" }
+];
+
+/** 最多再次提醒几次（v3.2.0），与后端 ATTENTION_REPEAT_LIMIT_OPTIONS 一致。 */
+export const ATTENTION_REPEAT_LIMIT_OPTIONS: Array<{ value: number; label: string }> = [
+  { value: 0, label: "不限次数" },
+  { value: 3, label: "最多 3 次" },
+  { value: 5, label: "最多 5 次" },
+  { value: 10, label: "最多 10 次" }
 ];
 
 export const NOTIFICATION_SCREEN_OPTIONS: Array<{ value: NotificationScreen; label: string }> = [
@@ -159,13 +170,14 @@ export const attentionEffectHint = (effect: AttentionEffect, untilHandled: boole
   return `${what}，${until}；不挡操作、不抢焦点，勿扰时段内不播放`;
 };
 
-/** 设置中“未处理时再次提醒”的说明。 */
-export const attentionRepeatHint = (minutes: number, effect: AttentionEffect): string => {
+/** 设置中“未处理时再次提醒”的说明；`limit` 为最多再提醒几次（0 为不限）。 */
+export const attentionRepeatHint = (minutes: number, effect: AttentionEffect, limit = 0): string => {
   if (minutes <= 0) {
     return "提醒弹出后不再重复";
   }
   const replay = effect === "off" ? "" : "、重播全屏效果";
-  return `提醒没有处理时，每 ${minutes} 分钟把弹窗移到鼠标所在屏幕${replay}，开启提示音时再响一次`;
+  const until = limit > 0 ? `；最多再提醒 ${limit} 次，之后弹窗留在原处` : "";
+  return `提醒没有处理时，每 ${minutes} 分钟把弹窗移到鼠标所在屏幕${replay}，开启提示音时再响一次${until}`;
 };
 
 const pad = (value: number) => value.toString().padStart(2, "0");
