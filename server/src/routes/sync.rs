@@ -15,6 +15,7 @@ use serde::Deserialize;
 use sqlx::{MySql, QueryBuilder, Row, Transaction};
 use task_reminder_core::kinds::{ReminderAction, ReminderKind, RepeatMode, TaskStatus, TaskType};
 use task_reminder_core::lww::is_incoming_newer;
+use task_reminder_core::presence::Presence;
 use task_reminder_core::protocol::{
     SyncChangeSet, SyncEventPayload, SyncMergeRequest, SyncMergeResponse, SyncMergeSummary,
     SyncPullResponse, SyncPushRequest, SyncPushResponse, SyncRecurringTaskRow,
@@ -77,6 +78,7 @@ pub(crate) fn task_from_row(
             sort_order: row.try_get("sort_order")?,
             project: row.try_get("project")?,
             urgent: urgent != 0,
+            reminder_offsets: Presence::from_option(row.try_get("reminder_offsets")?),
         },
         server_seq,
     ))
@@ -122,6 +124,7 @@ pub(crate) fn recurring_from_row(
             remaining_count: remaining_count.map(i64::from),
             temp_trigger: row.try_get("temp_trigger")?,
             temp_replaces: row.try_get("temp_replaces")?,
+            repeat_options: Presence::from_option(row.try_get("repeat_options")?),
         },
         server_seq,
     ))
@@ -153,14 +156,14 @@ pub(crate) const SELECT_TASK_COLS: &str =
     "id, description, type, status, created_at, completed_at, reminder_time,
     updated_at, deleted_at, sticky_content, sticky_pos_x, sticky_pos_y, sticky_is_open,
     sticky_width, sticky_height, tags, priority, due_at, sticky_color, sort_order,
-    project, urgent, server_seq";
+    project, urgent, reminder_offsets, server_seq";
 
 pub(crate) const SELECT_RECURRING_COLS: &str =
     "id, description, type, status, created_at, completed_at,
     interval_minutes, last_triggered, next_trigger, is_paused, start_time, end_time,
     updated_at, deleted_at, repeat_mode, schedule_time, schedule_weekday, schedule_day,
     cron_expression, schedule_weekdays, tags, ends_on, remaining_count, temp_trigger,
-    temp_replaces, server_seq";
+    temp_replaces, repeat_options, server_seq";
 
 pub(crate) const SELECT_RECORD_COLS: &str =
     "id, reminder_id, description, type, trigger_time, close_time,
@@ -226,6 +229,40 @@ where
         batches.push(&rows[start..]);
     }
     batches
+}
+
+/// 推送与合并前校验 v3.2.0 新增列（JSON 格式与长度），不合格时拒绝整个请求。
+fn validate_extensions(changes: &SyncChangeSet) -> ServerResult<()> {
+    for row in &changes.tasks {
+        row.validate_extensions()
+            .map_err(|err| ServerError::BadRequest(format!("待办 {}：{}", row.id, err)))?;
+    }
+    for row in &changes.recurring_tasks {
+        row.validate_extensions()
+            .map_err(|err| ServerError::BadRequest(format!("循环提醒 {}：{}", row.id, err)))?;
+    }
+    Ok(())
+}
+
+/// 旧版本客户端不认识的新增列在推送中缺省：继承库中现值，避免整行覆盖时被抹成 NULL。
+/// 须在 LWW 比较之前调用，这样“内容相同”的判断也不受缺省影响。
+fn inherit_absent_tasks(rows: &mut [SyncTaskRow], existing: &HashMap<String, SyncTaskRow>) {
+    for row in rows {
+        if let Some(current) = existing.get(&row.id) {
+            row.inherit_absent_from(current);
+        }
+    }
+}
+
+fn inherit_absent_recurring(
+    rows: &mut [SyncRecurringTaskRow],
+    existing: &HashMap<String, SyncRecurringTaskRow>,
+) {
+    for row in rows {
+        if let Some(current) = existing.get(&row.id) {
+            row.inherit_absent_from(current);
+        }
+    }
 }
 
 pub(crate) async fn fetch_existing_tasks(
@@ -334,7 +371,7 @@ pub(crate) async fn upsert_tasks_batch(
                 user_id, id, description, type, status, created_at, completed_at, reminder_time,
                 updated_at, deleted_at, sticky_content, sticky_pos_x, sticky_pos_y, sticky_is_open,
                 sticky_width, sticky_height, tags, priority, due_at, sticky_color, sort_order,
-                project, urgent, server_seq
+                project, urgent, reminder_offsets, server_seq
             ) ",
         );
         qb.push_values(batch, |mut b, (row, seq)| {
@@ -361,6 +398,7 @@ pub(crate) async fn upsert_tasks_batch(
                 .push_bind(row.sort_order)
                 .push_bind(&row.project)
                 .push_bind(if row.urgent { 1i8 } else { 0i8 })
+                .push_bind(row.reminder_offsets.to_option())
                 .push_bind(*seq);
         });
         qb.push(
@@ -386,6 +424,7 @@ pub(crate) async fn upsert_tasks_batch(
                 sort_order = VALUES(sort_order),
                 project = VALUES(project),
                 urgent = VALUES(urgent),
+                reminder_offsets = VALUES(reminder_offsets),
                 server_seq = VALUES(server_seq)",
         );
         qb.build().execute(&mut **tx).await?;
@@ -410,7 +449,7 @@ pub(crate) async fn upsert_recurring_batch(
                 interval_minutes, last_triggered, next_trigger, is_paused, start_time, end_time,
                 updated_at, deleted_at, repeat_mode, schedule_time, schedule_weekday, schedule_day,
                 cron_expression, schedule_weekdays, tags, ends_on, remaining_count, temp_trigger,
-                temp_replaces, server_seq
+                temp_replaces, repeat_options, server_seq
             ) ",
         );
         qb.push_values(batch, |mut b, (row, seq)| {
@@ -440,6 +479,7 @@ pub(crate) async fn upsert_recurring_batch(
                 .push_bind(row.remaining_count.map(|v| v as i32))
                 .push_bind(&row.temp_trigger)
                 .push_bind(&row.temp_replaces)
+                .push_bind(row.repeat_options.to_option())
                 .push_bind(*seq);
         });
         qb.push(
@@ -468,6 +508,7 @@ pub(crate) async fn upsert_recurring_batch(
                 remaining_count = VALUES(remaining_count),
                 temp_trigger = VALUES(temp_trigger),
                 temp_replaces = VALUES(temp_replaces),
+                repeat_options = VALUES(repeat_options),
                 server_seq = VALUES(server_seq)",
         );
         qb.build().execute(&mut **tx).await?;
@@ -627,8 +668,9 @@ pub async fn pull(
 pub async fn push(
     State(state): State<AppState>,
     auth: AuthUser,
-    Json(payload): Json<SyncPushRequest>,
+    Json(mut payload): Json<SyncPushRequest>,
 ) -> ServerResult<Json<SyncPushResponse>> {
+    validate_extensions(&payload.changes)?;
     let mut tx = state.pool.begin().await?;
     let initial_seq: i64 = sqlx::query("SELECT sync_seq FROM users WHERE id = ? FOR UPDATE")
         .bind(&auth.user_id)
@@ -659,6 +701,7 @@ pub async fn push(
             .collect()
     };
     let mut existing_tasks = fetch_existing_tasks(&mut tx, &auth.user_id, &task_ids).await?;
+    inherit_absent_tasks(&mut payload.changes.tasks, &existing_tasks);
     let mut task_upserts = PendingUpserts::default();
     for incoming in &payload.changes.tasks {
         if incoming.id.trim().is_empty() {
@@ -705,6 +748,7 @@ pub async fn push(
             .collect()
     };
     let mut existing_recs = fetch_existing_recurring(&mut tx, &auth.user_id, &rec_ids).await?;
+    inherit_absent_recurring(&mut payload.changes.recurring_tasks, &existing_recs);
     let mut rec_upserts = PendingUpserts::default();
     for incoming in &payload.changes.recurring_tasks {
         if incoming.id.trim().is_empty() {
@@ -811,8 +855,9 @@ pub async fn push(
 pub async fn merge(
     State(state): State<AppState>,
     auth: AuthUser,
-    Json(payload): Json<SyncMergeRequest>,
+    Json(mut payload): Json<SyncMergeRequest>,
 ) -> ServerResult<Json<SyncMergeResponse>> {
+    validate_extensions(&payload.changes)?;
     let mut tx = state.pool.begin().await?;
     let initial_seq: i64 = sqlx::query("SELECT sync_seq FROM users WHERE id = ? FOR UPDATE")
         .bind(&auth.user_id)
@@ -838,6 +883,7 @@ pub async fn merge(
         let (item, _) = task_from_row(r)?;
         existing_tasks.insert(item.id.clone(), item);
     }
+    inherit_absent_tasks(&mut payload.changes.tasks, &existing_tasks);
     let mut seen_tasks = HashSet::new();
     let mut tasks_to_upsert = Vec::new();
     for incoming in &payload.changes.tasks {
@@ -885,6 +931,7 @@ pub async fn merge(
         let (item, _) = recurring_from_row(r)?;
         existing_recs.insert(item.id.clone(), item);
     }
+    inherit_absent_recurring(&mut payload.changes.recurring_tasks, &existing_recs);
     let mut seen_recs = HashSet::new();
     let mut recs_to_upsert = Vec::new();
     for incoming in &payload.changes.recurring_tasks {

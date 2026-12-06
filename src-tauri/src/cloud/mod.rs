@@ -1543,6 +1543,7 @@ mod tests {
                 sort_order: None,
                 project: String::new(),
                 urgent: false,
+                reminder_offsets: Default::default(),
             }],
             recurring_tasks: vec![SyncRecurringTaskRow {
                 id: "r1".into(),
@@ -1570,6 +1571,7 @@ mod tests {
                 remaining_count: None,
                 temp_trigger: None,
                 temp_replaces: None,
+                repeat_options: Default::default(),
             }],
             reminder_records: vec![SyncReminderRecordRow {
                 id: "rec1".into(),

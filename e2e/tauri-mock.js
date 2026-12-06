@@ -584,7 +584,12 @@
       error: state.cloud.error,
       merge: state.cloud.merge ?? null
     }),
-    cloud_test_connection: () => ({ status: "ok", version: "3.1.2", schemaVersion: "3.0.0" }),
+    cloud_test_connection: () => ({
+      status: "ok",
+      version: "3.1.2",
+      schemaVersion: "3.0.0",
+      syncFeatures: ["task.reminderOffsets", "recurring.repeatOptions"]
+    }),
     cloud_set_server_url: ({ serverUrl }) => {
       state.settings.cloudServerUrl = serverUrl || "";
       state.cloud.serverUrl = (serverUrl || "").trim() || state.cloud.defaultServerUrl;

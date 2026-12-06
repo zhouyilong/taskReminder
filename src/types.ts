@@ -217,6 +217,10 @@ export interface CloudHealthResponse {
   status: string;
   version: string;
   schemaVersion: string;
+  /** v3.1.1：服务端是否开启在线聊天；旧服务端不返回。 */
+  chatEnabled?: boolean;
+  /** v3.2.0：服务端支持的同步字段（见 `cloudMode.ts` 的 `SYNC_FEATURE_*`）；旧服务端不返回。 */
+  syncFeatures?: string[];
 }
 
 export interface CloudUserInfo {

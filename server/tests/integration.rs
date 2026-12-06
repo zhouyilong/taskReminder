@@ -5,6 +5,7 @@
 
 mod chat;
 mod console;
+mod sync_compat;
 mod updates;
 
 use axum::{
@@ -187,6 +188,7 @@ fn sample_task(id: &str, desc: &str, updated_at: &str, deleted_at: Option<&str>)
         sort_order: None,
         project: "v3".to_string(),
         urgent: false,
+        reminder_offsets: task_reminder_core::presence::Presence::Null,
     }
 }
 
