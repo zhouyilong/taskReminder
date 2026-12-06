@@ -15,12 +15,14 @@ use crate::models::{AppSettings, NotificationPayload, NotificationPrefs, Recurri
 use crate::notification_queue::NotificationQueue;
 use crate::quiet_hours;
 use crate::recurrence::{
-    advance_after_trigger, apply_end_condition, compute_next_trigger, consume_replaced_occurrence,
-    has_ended, next_is_replaced, refreshed_workday_trigger, sanitize_recurring_task,
-    should_trigger_now,
+    advance_after_trigger, advance_alert_time, apply_end_condition, compute_next_trigger,
+    consume_replaced_occurrence, has_ended, next_is_replaced, refreshed_workday_trigger,
+    sanitize_recurring_task, should_trigger_now,
 };
+use crate::reminder_points;
 use crate::time::{self, parse_datetime_any};
 use crate::tray;
+use crate::windows::sticky::emit_sticky_note_reminder;
 
 /// 校准巡检间隔：兜底系统休眠/唤醒、修改系统时间、云同步带来的新提醒等
 /// 单次 sleep 计时器覆盖不到的情况。
@@ -49,6 +51,8 @@ pub struct ReminderScheduler {
     task_jobs: Arc<Mutex<HashMap<String, tauri::async_runtime::JoinHandle<()>>>>,
     /// 循环提醒的临时提醒（v2.2.4）计时器，与常规触发分开，暂停时照常提醒。
     temp_jobs: Arc<Mutex<HashMap<String, tauri::async_runtime::JoinHandle<()>>>>,
+    /// 循环提醒的提前提醒（v3.2.0）计时器。
+    advance_jobs: Arc<Mutex<HashMap<String, tauri::async_runtime::JoinHandle<()>>>>,
     queue: NotificationQueue,
     /// 串行化“判断是否到点 + 写记录 + 推进下次时间”，
     /// 防止计时器与巡检同时命中同一条提醒而重复触发。
@@ -73,6 +77,7 @@ impl ReminderScheduler {
             recurring_jobs: Arc::new(Mutex::new(HashMap::new())),
             task_jobs: Arc::new(Mutex::new(HashMap::new())),
             temp_jobs: Arc::new(Mutex::new(HashMap::new())),
+            advance_jobs: Arc::new(Mutex::new(HashMap::new())),
             queue,
             fire_lock: Arc::new(Mutex::new(())),
             quiet_held: Arc::new(AtomicBool::new(false)),
@@ -133,6 +138,11 @@ impl ReminderScheduler {
             if task.is_paused {
                 continue;
             }
+            if advance_alert_time(&task).is_some_and(|at| at <= now) {
+                if let Err(err) = self.handle_recurring_advance(task.id.clone()) {
+                    eprintln!("[scheduler] 补发提前提醒失败: {}", err);
+                }
+            }
             let due = parse_datetime_any(&task.next_trigger).is_some_and(|next| next <= now);
             if due {
                 if let Err(err) = self.handle_recurring(task.id) {
@@ -189,6 +199,12 @@ impl ReminderScheduler {
         }
         {
             let mut jobs = self.temp_jobs.lock().unwrap_or_else(|e| e.into_inner());
+            for (_, handle) in jobs.drain() {
+                handle.abort();
+            }
+        }
+        {
+            let mut jobs = self.advance_jobs.lock().unwrap_or_else(|e| e.into_inner());
             for (_, handle) in jobs.drain() {
                 handle.abort();
             }
@@ -359,6 +375,7 @@ impl ReminderScheduler {
     pub fn schedule_recurring(&self, task: RecurringTask) -> Result<(), AppError> {
         self.schedule_temp(&task)?;
         self.cancel_recurring(&task.id);
+        self.schedule_advance(&task)?;
         // 不认识的循环模式（来自更新版本的设备）本机不触发，交给认识它的设备。
         if task.is_paused || !task.repeat_mode.is_known() {
             return Ok(());
@@ -397,6 +414,32 @@ impl ReminderScheduler {
         Ok(())
     }
 
+    /// 按任务当前的提前提醒（v3.2.0）重新计时；没有提前提醒时只取消。
+    fn schedule_advance(&self, task: &RecurringTask) -> Result<(), AppError> {
+        self.cancel_advance(&task.id);
+        let Some(at) = advance_alert_time(task) else {
+            return Ok(());
+        };
+        let delay = seconds_until(&time::format_datetime(&at))?;
+        let scheduler = self.clone();
+        let task_id = task.id.clone();
+        let handle = tauri::async_runtime::spawn(async move {
+            sleep(std::time::Duration::from_secs(delay)).await;
+            let _ = scheduler.handle_recurring_advance(task_id);
+        });
+        self.advance_jobs
+            .lock()
+            .unwrap()
+            .insert(task.id.clone(), handle);
+        Ok(())
+    }
+
+    fn cancel_advance(&self, task_id: &str) {
+        if let Some(handle) = self.advance_jobs.lock().unwrap().remove(task_id) {
+            handle.abort();
+        }
+    }
+
     pub fn cancel_temp(&self, task_id: &str) {
         if let Some(handle) = self.temp_jobs.lock().unwrap().remove(task_id) {
             handle.abort();
@@ -423,6 +466,7 @@ impl ReminderScheduler {
         if let Some(handle) = self.recurring_jobs.lock().unwrap().remove(task_id) {
             handle.abort();
         }
+        self.cancel_advance(task_id);
     }
 
     pub fn cancel_task(&self, task_id: &str) {
@@ -490,11 +534,59 @@ impl ReminderScheduler {
             snooze_minutes: settings.snooze_minutes,
             scheduled_time: Some(scheduled_time),
             sound: false,
+            advance_of: None,
         };
         self.present(payload, &settings)?;
 
         self.schedule_recurring(task)?;
         Ok(())
+    }
+
+    /// 提前提醒（v3.2.0）到点：在下次触发之前提醒一次，不改下次触发。以下情况不弹出：
+    /// 还没到或已过下次触发、下次已被临时提醒替代、在设置或修改提醒之前就已过去（不补发）、
+    /// 提前时间点之后已有这条循环提醒的记录（其他设备已提醒，或期间有临时提醒）。
+    fn handle_recurring_advance(&self, task_id: String) -> Result<(), AppError> {
+        let _guard = self.fire_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(task) = self.db.get_recurring_task(&task_id)? else {
+            return Ok(());
+        };
+        let Some(at) = advance_alert_time(&task) else {
+            return Ok(());
+        };
+        let now = time::now();
+        if now < at {
+            self.schedule_advance(&task)?;
+            return Ok(());
+        }
+        let next = parse_datetime(&task.next_trigger)?;
+        if now >= next || next_is_replaced(&task) {
+            return Ok(());
+        }
+        let changed_after = task
+            .updated_at
+            .as_deref()
+            .and_then(parse_datetime_any)
+            .is_some_and(|updated| updated > at);
+        if changed_after || self.db.has_reminder_record_since(&task.id, &at)? {
+            return Ok(());
+        }
+
+        let record =
+            self.db
+                .create_reminder_record(&task.id, &task.description, ReminderKind::Recurring)?;
+        self.sync.notify_local_change()?;
+        let settings = self.db.load_settings()?;
+        let payload = NotificationPayload {
+            record_id: record.id.clone(),
+            reminder_id: task.id.clone(),
+            reminder_type: ReminderKind::Recurring,
+            description: task.description.clone(),
+            snooze_minutes: settings.snooze_minutes,
+            scheduled_time: Some(time::format_datetime(&at)),
+            sound: false,
+            advance_of: Some(task.next_trigger.clone()),
+        };
+        self.present(payload, &settings)
     }
 
     /// 临时提醒到点：提醒一次并清掉临时提醒；替代的那一次若还没到，推进到之后的一次。
@@ -543,6 +635,7 @@ impl ReminderScheduler {
             snooze_minutes: settings.snooze_minutes,
             scheduled_time: Some(temp_text),
             sound: false,
+            advance_of: None,
         };
         self.present(payload, &settings)?;
         self.schedule_recurring(task)?;
@@ -567,9 +660,10 @@ impl ReminderScheduler {
             return Ok(());
         }
         // 本次提醒时间之后已有提醒记录，说明已经触发过（计时器与巡检重复命中、
-        // 或其他设备已触发并同步过来），不再重复弹出。
+        // 或其他设备已触发并同步过来），不再重复弹出；多次提醒时推进到下一个提醒点。
         let scheduled = parse_datetime(&reminder_time)?;
         if self.db.has_reminder_record_since(&task.id, &scheduled)? {
+            self.advance_task_cursor(&task)?;
             return Ok(());
         }
 
@@ -586,8 +680,30 @@ impl ReminderScheduler {
             snooze_minutes: settings.snooze_minutes,
             scheduled_time: Some(reminder_time),
             sound: false,
+            advance_of: None,
         };
         self.present(payload, &settings)?;
+        self.advance_task_cursor(&task)?;
+        Ok(())
+    }
+
+    /// 多次提醒（v3.2.0）：当前提醒点已处理后，把提醒时间推进到下一个还没到的提醒点并重新计时。
+    /// 离线错过的提醒点不逐个补发。不是多次提醒或已是最后一个提醒点时不变。
+    fn advance_task_cursor(&self, task: &Task) -> Result<(), AppError> {
+        let Some(next) = reminder_points::next_point_after(task, time::now()) else {
+            return Ok(());
+        };
+        let next = time::format_datetime(&next);
+        if task.reminder_time.as_deref() == Some(next.as_str()) {
+            return Ok(());
+        }
+        self.db.set_task_reminder_time(&task.id, Some(&next))?;
+        if let Some(updated) = self.db.get_task(&task.id)? {
+            self.schedule_task(updated)?;
+        }
+        emit_sticky_note_reminder(&self.app, &task.id, Some(next));
+        self.sync.notify_local_change()?;
+        let _ = self.app.emit("data-updated", ());
         Ok(())
     }
 }
@@ -787,6 +903,7 @@ mod tests {
             snooze_minutes: 5,
             scheduled_time: scheduled.map(str::to_string),
             sound: false,
+            advance_of: None,
         }
     }
 

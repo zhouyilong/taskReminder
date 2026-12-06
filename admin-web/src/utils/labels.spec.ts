@@ -57,6 +57,9 @@ describe("v3.2.0 新重复规则", () => {
       "每年农历八月十五 20:00"
     );
     expect(
+      describeRepeatRule({ ...rule, repeatMode: "LUNAR_YEARLY", repeatOptions: '{"month":8,"advanceDays":3}' })
+    ).toBe("每年农历八月十五 20:00（提前 3 天）");
+    expect(
       describeRepeatRule({ ...rule, repeatMode: "LUNAR_YEARLY", scheduleDay: 1, repeatOptions: '{"month":6,"leap":true}' })
     ).toBe("每年农历闰六月初一 20:00");
     expect(

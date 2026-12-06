@@ -3,9 +3,10 @@
 use serde::{Deserialize, Serialize};
 
 pub use task_reminder_core::models::{
-    is_legacy_sticky_size, normalize_priority, normalize_project, normalize_sticky_color,
-    normalize_tags, tags_from_db, tags_to_db, RecurringTask, ReminderRecord, RepeatOptions,
-    StickyNote, Task, TodoStickyState, PRIORITY_MAX, STICKY_NOTE_HEIGHT, STICKY_NOTE_MIN_HEIGHT,
+    is_legacy_sticky_size, normalize_priority, normalize_project, normalize_reminder_offsets,
+    normalize_sticky_color, normalize_tags, reminder_offsets_from_db, reminder_offsets_to_db,
+    tags_from_db, tags_to_db, RecurringTask, ReminderRecord, RepeatOptions, StickyNote, Task,
+    TodoStickyState, PRIORITY_MAX, STICKY_NOTE_HEIGHT, STICKY_NOTE_MIN_HEIGHT,
     STICKY_NOTE_MIN_WIDTH, STICKY_NOTE_WIDTH, TODO_STICKY_HEIGHT, TODO_STICKY_MIN_HEIGHT,
     TODO_STICKY_MIN_WIDTH, TODO_STICKY_WIDTH,
 };
@@ -248,6 +249,9 @@ pub struct NotificationPayload {
     /// 弹出时是否播放提示音：入队时按“提示音”设置决定，勿扰期间入队的为 false。
     #[serde(default)]
     pub sound: bool,
+    /// 循环提醒的提前提醒（v3.2.0）：被提前的那一次的原定时间；普通提醒为空。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub advance_of: Option<String>,
 }
 
 /// 运行模式与云端同步状态（供标题栏、设置页、登录遮罩展示）。

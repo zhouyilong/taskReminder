@@ -354,6 +354,8 @@ pub fn update_sticky_note_reminder(
     if let Some(value) = reminder_time.as_deref() {
         into_api(scheduler::is_future(value))?;
     }
+    // 在便签上指定提醒时间即改回单次提醒（v3.2.0）。
+    into_api(state.db.set_task_reminder_offsets(&payload.task_id, None))?;
     into_api(
         state
             .db

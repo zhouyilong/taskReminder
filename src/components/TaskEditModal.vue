@@ -27,10 +27,27 @@
         label="截止时间"
       />
       <select class="select" v-model="lead" :disabled="!due" title="提醒时间 = 截止时间 - 提前量">
-        <option v-for="option in LEAD_OPTIONS" :key="option.value" :value="option.value">{{ option.label }}</option>
+        <option v-for="option in leadOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
         <option v-if="lead === 'custom'" value="custom">自定义提醒时间</option>
       </select>
       <button v-if="due" class="button secondary" @click="clearDue">清除截止</button>
+    </div>
+    <div v-if="showExtraLeads" class="form-row compact">
+      <span class="form-row-label">再提醒</span>
+      <div class="lead-chips" role="group" aria-label="再提醒">
+        <button
+          v-for="option in extraLeadChoices"
+          :key="option.value"
+          type="button"
+          class="lead-chip"
+          :class="{ 'is-active': extraLeads.includes(option.value) }"
+          :aria-pressed="extraLeads.includes(option.value)"
+          :disabled="!extraLeads.includes(option.value) && extraLeads.length >= MAX_REMINDER_POINTS - 1"
+          @click="toggleExtraLead(option.value)"
+        >
+          {{ option.label }}
+        </button>
+      </div>
     </div>
     <div class="form-row compact">
       <span class="form-row-label">提醒时间</span>
@@ -38,9 +55,11 @@
         type="datetime-local"
         v-model="reminder"
         label="提醒时间"
+        :disabled="isMulti"
         @input="syncLeadFromReminder"
       />
       <button class="button secondary" @click="clearReminder">清除提醒</button>
+      <span v-if="isMulti" class="field-hint">共 {{ offsets.length }} 次提醒，这里显示下一次</span>
     </div>
     <div class="form-row compact">
       <span class="form-row-label">优先级</span>
@@ -75,7 +94,20 @@ import MarkdownNoteEditor from "./MarkdownNoteEditor.vue";
 import PriorityPicker from "./PriorityPicker.vue";
 import TagInput from "./TagInput.vue";
 import { MAX_PROJECT_CHARS, collectProjects, collectTags, normalizeProject, priorityOf } from "../tasks";
-import { LEAD_OPTIONS, NO_REMINDER, leadOf, reminderForDue, type LeadChoice } from "../due";
+import {
+  LEAD_OPTIONS,
+  MAX_REMINDER_POINTS,
+  MULTI_LEAD_OPTIONS,
+  NO_REMINDER,
+  formatLead,
+  leadOf,
+  nextReminderPoint,
+  normalizeOffsets,
+  reminderForDue,
+  type LeadChoice
+} from "../due";
+import { SYNC_FEATURE_TASK_REMINDER_OFFSETS } from "../cloudMode";
+import { useCloud } from "../composables/useCloud";
 import { api } from "../api";
 import { errorMessage, fromDatetimeLocal, toDatetimeLocal } from "../format";
 import DateTimeInput from "./DateTimeInput.vue";
@@ -95,6 +127,32 @@ const reminder = ref("");
 // 截止时间与提前提醒（v2.1）：选择提前量时按截止时间算出提醒时间；手动改提醒时间时反推提前量。
 const due = ref("");
 const lead = ref<LeadChoice>(NO_REMINDER);
+// 多次提醒（v3.2.0）：除下拉选的提前量外再提醒的提前量。只有一个提醒点时仍是普通的单次提醒。
+const extraLeads = ref<number[]>([]);
+const { canUseSyncFeature } = useCloud();
+const multiAvailable = computed(() => canUseSyncFeature(SYNC_FEATURE_TASK_REMINDER_OFFSETS));
+const showExtraLeads = computed(
+  () => Boolean(due.value) && typeof lead.value === "number" && lead.value >= 0 && multiAvailable.value
+);
+const offsets = computed(() =>
+  showExtraLeads.value ? normalizeOffsets([lead.value as number, ...extraLeads.value]) : []
+);
+const isMulti = computed(() => offsets.value.length >= 2);
+// 下拉框与“再提醒”的选项：标准提前量加上已有的自定义提前量（例如自然语言识别出的 2 小时）。
+const withCustom = (values: number[]) =>
+  [...new Set([...MULTI_LEAD_OPTIONS.map(option => option.value), ...values])]
+    .sort((a, b) => a - b)
+    .map(value => ({ value, label: formatLead(value) }));
+const leadOptions = computed(() => {
+  const custom = typeof lead.value === "number" && lead.value >= 0 ? [lead.value] : [];
+  return [...withCustom(custom), LEAD_OPTIONS[LEAD_OPTIONS.length - 1]];
+});
+const extraLeadChoices = computed(() => withCustom(extraLeads.value).filter(option => option.value !== lead.value));
+const toggleExtraLead = (value: number) => {
+  extraLeads.value = extraLeads.value.includes(value)
+    ? extraLeads.value.filter(item => item !== value)
+    : [...extraLeads.value, value];
+};
 // 打开弹窗时载入已有的值，不触发“按提前量重算提醒时间”。
 let loading = false;
 const priority = ref(0);
@@ -126,7 +184,15 @@ watch(
     const saved = taskEditor.task;
     reminder.value = toDatetimeLocal(saved?.reminderTime ?? null);
     due.value = toDatetimeLocal(saved?.dueAt ?? null);
-    lead.value = due.value ? leadOf(due.value, reminder.value) : reminder.value ? "custom" : NO_REMINDER;
+    // 多次提醒：下拉选离截止时间最近的提醒点，其余放到“再提醒”。
+    const savedOffsets = due.value ? normalizeOffsets(saved?.reminderOffsets ?? []) : [];
+    if (savedOffsets.length >= 2) {
+      lead.value = savedOffsets[savedOffsets.length - 1];
+      extraLeads.value = savedOffsets.slice(0, -1);
+    } else {
+      lead.value = due.value ? leadOf(due.value, reminder.value) : reminder.value ? "custom" : NO_REMINDER;
+      extraLeads.value = [];
+    }
     priority.value = saved ? priorityOf(saved) : 0;
     tags.value = [...(saved?.tags ?? [])];
     project.value = saved?.project ?? "";
@@ -149,6 +215,12 @@ watch([due, lead], ([dueValue, leadValue], [previousDue]) => {
   reminder.value = reminderForDue(dueValue, leadValue);
 });
 
+// 多次提醒时提醒时间由提醒点决定（与后端一致），只读显示下一次。
+watch([due, offsets], ([dueValue, values]) => {
+  if (loading || values.length < 2) return;
+  reminder.value = nextReminderPoint(dueValue, values);
+});
+
 const syncLeadFromReminder = () => {
   lead.value = due.value ? leadOf(due.value, reminder.value) : "custom";
 };
@@ -156,11 +228,13 @@ const syncLeadFromReminder = () => {
 const clearReminder = () => {
   reminder.value = "";
   lead.value = NO_REMINDER;
+  extraLeads.value = [];
 };
 
 const clearDue = () => {
   due.value = "";
   lead.value = reminder.value ? "custom" : NO_REMINDER;
+  extraLeads.value = [];
 };
 
 const noteEditor = ref<InstanceType<typeof MarkdownNoteEditor> | null>(null);
@@ -186,7 +260,8 @@ const createFromDraft = async () => {
       dueAt: fromDatetimeLocal(due.value),
       tags: tags.value,
       priority: priority.value,
-      project: normalizeProject(project.value)
+      project: normalizeProject(project.value),
+      reminderOffsets: isMulti.value ? offsets.value : []
     });
     close();
     await refreshAll();
@@ -217,7 +292,8 @@ const save = async () => {
     dueAt: fromDatetimeLocal(due.value),
     tags: tags.value,
     priority: priority.value,
-    project: normalizeProject(project.value)
+    project: normalizeProject(project.value),
+    reminderOffsets: isMulti.value ? offsets.value : null
   });
   close();
   await refreshAll();
@@ -232,3 +308,42 @@ const remove = () => {
   confirmDeleteTask(task, close);
 };
 </script>
+
+<style scoped>
+.lead-chips {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.lead-chip {
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-input);
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.lead-chip:hover:not(:disabled) {
+  border-color: var(--primary-border);
+  background: var(--bg-hover);
+  color: var(--text-title);
+}
+
+.lead-chip.is-active {
+  border-color: var(--primary-border);
+  background: var(--primary-soft);
+  color: var(--primary-text);
+}
+
+.lead-chip:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+</style>

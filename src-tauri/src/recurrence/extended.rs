@@ -11,6 +11,7 @@ use super::{
     first_weekday, month_datetime, parse_time, weekday_bit, weekday_mask, WEEKDAY_MASK_ALL,
 };
 use crate::errors::AppError;
+use crate::kinds::RepeatMode;
 use crate::models::{RecurringTask, RepeatOptions};
 use crate::time;
 
@@ -26,16 +27,75 @@ fn options_of(task: &RecurringTask) -> RepeatOptions {
     task.repeat_options.clone().unwrap_or_default()
 }
 
-/// 写回附加参数：只保留本模式用到的规则键（其他未知键原样保留），为空时存 NULL。
-fn store_options(task: &mut RecurringTask, mut options: RepeatOptions, keep: &[&str]) {
-    options.retain_rule_keys(keep);
-    task.repeat_options = (!options.is_empty()).then_some(options);
+/// 提前提醒（`advanceDays`，v3.2.0）最多可提前的天数；本模式不支持时为 None。
+/// 提前天数要小于提醒周期，否则会早于上一次提醒：每月类最多 14 天（每月最后一个工作日遇长假
+/// 两次间隔可能不足 28 天），每隔 N 周为 7N - 1 天，其余（每隔几个月、每年）最多 30 天。
+pub(super) fn max_advance_days(task: &RecurringTask, options: &RepeatOptions) -> Option<u32> {
+    match task.repeat_mode {
+        RepeatMode::Monthly | RepeatMode::MonthlyLastDay | RepeatMode::MonthlyLastWorkday => {
+            Some(14)
+        }
+        RepeatMode::EveryNWeeks => {
+            let weeks = options
+                .get_u32(RepeatOptions::INTERVAL)
+                .unwrap_or(MIN_INTERVAL);
+            Some((weeks * 7 - 1).min(MAX_ADVANCE_DAYS))
+        }
+        RepeatMode::EveryNMonths | RepeatMode::Yearly | RepeatMode::LunarYearly => {
+            Some(MAX_ADVANCE_DAYS)
+        }
+        _ => None,
+    }
 }
 
-/// 旧模式不使用规则键：删掉残留的（例如从“每年”改成“每天”），保留其他键。
-pub(super) fn clear_rule_options(task: &mut RecurringTask) {
+pub const MAX_ADVANCE_DAYS: u32 = 30;
+
+/// 写回附加参数：只保留本模式用到的规则键（其他未知键原样保留），为空时存 NULL。
+/// 本模式支持提前提醒时一并校验并保留 `advanceDays`，不支持时删掉。
+fn store_options(
+    task: &mut RecurringTask,
+    mut options: RepeatOptions,
+    keep: &[&str],
+) -> Result<(), AppError> {
+    let mut keep = keep.to_vec();
+    if let Some(max) = max_advance_days(task, &options) {
+        if options.0.contains_key(RepeatOptions::ADVANCE_DAYS) {
+            options
+                .get_u32(RepeatOptions::ADVANCE_DAYS)
+                .filter(|days| (1..=max).contains(days))
+                .ok_or_else(|| invalid(format!("提前天数需为 1 到 {} 天", max)))?;
+        }
+        keep.push(RepeatOptions::ADVANCE_DAYS);
+    }
+    options.retain_rule_keys(&keep);
+    task.repeat_options = (!options.is_empty()).then_some(options);
+    Ok(())
+}
+
+/// v3.2.0 之前的模式：删掉用不到的规则键（例如从“每年”改成“每天”），每月类保留提前提醒，
+/// 其他键原样保留。
+pub(super) fn sanitize_legacy_options(task: &mut RecurringTask) -> Result<(), AppError> {
     let options = options_of(task);
-    store_options(task, options, &[]);
+    store_options(task, options, &[])
+}
+
+/// 周期提醒的提前提醒时间（v3.2.0）：下次触发往前推 `advanceDays` 天的同一时刻。
+/// 已删除、暂停、已结束、不认识的模式、本模式不支持或没有设置时为 None。
+pub fn advance_alert_time(task: &RecurringTask) -> Option<NaiveDateTime> {
+    if task.deleted_at.is_some()
+        || task.is_paused
+        || !task.repeat_mode.is_known()
+        || super::has_ended(task)
+    {
+        return None;
+    }
+    let options = task.repeat_options.as_ref()?;
+    let max = max_advance_days(task, options)?;
+    let days = options
+        .get_u32(RepeatOptions::ADVANCE_DAYS)
+        .filter(|days| (1..=max).contains(days))?;
+    let next = time::parse_datetime_any(&task.next_trigger)?;
+    Some(next - Duration::days(i64::from(days)))
 }
 
 fn require_time(task: &RecurringTask, mode_label: &str) -> Result<(), AppError> {
@@ -83,7 +143,7 @@ pub(super) fn sanitize_yearly(task: &mut RecurringTask) -> Result<(), AppError> 
     clear_unused_fields(task);
     task.schedule_weekday = None;
     task.schedule_weekdays = None;
-    store_options(task, options, &[RepeatOptions::MONTH]);
+    store_options(task, options, &[RepeatOptions::MONTH])?;
     Ok(())
 }
 
@@ -115,7 +175,7 @@ pub(super) fn sanitize_lunar_yearly(task: &mut RecurringTask) -> Result<(), AppE
             RepeatOptions::LEAP,
             RepeatOptions::INCLUDE_LEAP,
         ],
-    );
+    )?;
     Ok(())
 }
 
@@ -155,7 +215,7 @@ pub(super) fn sanitize_every_n_weeks(task: &mut RecurringTask) -> Result<(), App
         task,
         options,
         &[RepeatOptions::INTERVAL, RepeatOptions::ANCHOR],
-    );
+    )?;
     Ok(())
 }
 
@@ -196,7 +256,7 @@ pub(super) fn sanitize_every_n_months(task: &mut RecurringTask) -> Result<(), Ap
         task,
         options,
         &[RepeatOptions::INTERVAL, RepeatOptions::ANCHOR],
-    );
+    )?;
     Ok(())
 }
 
@@ -607,21 +667,97 @@ mod tests {
         sanitize_recurring_task(&mut t).unwrap();
         let options = serde_json::to_value(t.repeat_options.as_ref().unwrap()).unwrap();
         assert_eq!(options["interval"], 6);
-        assert_eq!(options["advanceDays"], 3, "后续版本的键原样保留");
+        assert_eq!(options["advanceDays"], 3);
         assert!(options.get("month").is_none());
         assert!(options["anchor"].is_string(), "缺省时补上起始月");
 
-        // 改回旧模式：规则键清掉，只剩其他键；全空时为 None。
+        // 改回不支持提前提醒的旧模式：规则键清掉，只剩不认识的键；全空时为 None。
         let mut daily = t.clone();
         daily.repeat_mode = RepeatMode::Daily;
+        daily
+            .repeat_options
+            .as_mut()
+            .unwrap()
+            .0
+            .insert("future".to_string(), true.into());
         sanitize_recurring_task(&mut daily).unwrap();
         assert_eq!(
             serde_json::to_value(daily.repeat_options.unwrap()).unwrap(),
-            serde_json::json!({ "advanceDays": 3 })
+            serde_json::json!({ "future": true })
         );
         let mut plain = task(RepeatMode::Daily, None, serde_json::json!({ "month": 1 }));
         sanitize_recurring_task(&mut plain).unwrap();
         assert_eq!(plain.repeat_options, None);
+    }
+
+    #[test]
+    fn advance_days_are_validated_per_mode() {
+        // 每月：最多 14 天，旧模式也保留。
+        let mut monthly = task(
+            RepeatMode::Monthly,
+            Some(10),
+            serde_json::json!({ "advanceDays": 3 }),
+        );
+        sanitize_recurring_task(&mut monthly).unwrap();
+        assert_eq!(
+            monthly
+                .repeat_options
+                .as_ref()
+                .unwrap()
+                .get_u32(RepeatOptions::ADVANCE_DAYS),
+            Some(3)
+        );
+        let mut too_far = task(
+            RepeatMode::Monthly,
+            Some(10),
+            serde_json::json!({ "advanceDays": 30 }),
+        );
+        assert!(sanitize_recurring_task(&mut too_far).is_err());
+        // 每 2 周：最多 13 天。
+        let mut weeks = task(
+            RepeatMode::EveryNWeeks,
+            None,
+            serde_json::json!({ "interval": 2, "anchor": "2026-12-07", "advanceDays": 14 }),
+        );
+        weeks.schedule_weekdays = Some(1);
+        assert!(sanitize_recurring_task(&mut weeks).is_err());
+        // 每年：最多 30 天。
+        let mut yearly = task(
+            RepeatMode::Yearly,
+            Some(8),
+            serde_json::json!({ "month": 12, "advanceDays": 30 }),
+        );
+        sanitize_recurring_task(&mut yearly).unwrap();
+        // 每天不支持：删掉。
+        let mut daily = task(
+            RepeatMode::Daily,
+            None,
+            serde_json::json!({ "advanceDays": 3 }),
+        );
+        sanitize_recurring_task(&mut daily).unwrap();
+        assert_eq!(daily.repeat_options, None);
+    }
+
+    #[test]
+    fn advance_alert_time_is_days_before_next_trigger() {
+        let mut t = task(
+            RepeatMode::LunarYearly,
+            Some(15),
+            serde_json::json!({ "month": 8, "advanceDays": 3 }),
+        );
+        t.next_trigger = "2027-09-15T20:00:00".to_string();
+        assert_eq!(advance_alert_time(&t), Some(dt("2027-09-12T20:00:00")));
+        t.is_paused = true;
+        assert_eq!(advance_alert_time(&t), None, "暂停时不提前提醒");
+        t.is_paused = false;
+        t.remaining_count = Some(0);
+        assert_eq!(advance_alert_time(&t), None, "已结束");
+        let plain = task(
+            RepeatMode::Yearly,
+            Some(1),
+            serde_json::json!({ "month": 1 }),
+        );
+        assert_eq!(advance_alert_time(&plain), None);
     }
 
     #[test]

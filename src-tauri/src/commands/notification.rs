@@ -170,7 +170,12 @@ pub fn snooze_notification(
     match payload.reminder_type {
         ReminderKind::Task => {
             if let Some(mut task) = into_api(state.db.get_task(&payload.reminder_id))? {
-                let reminder_time = snooze_until.clone();
+                // 多次提醒（v3.2.0）：推迟不越过下一个提醒点。
+                let reminder_time = into_api(crate::commands::tasks::postpone_target(
+                    &state,
+                    &task.id,
+                    &snooze_until,
+                ))?;
                 into_api(state.db.update_task(
                     &task.id,
                     &task.description,

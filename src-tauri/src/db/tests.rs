@@ -1365,3 +1365,43 @@ fn v302_migration_defaults_auto_update_on_and_persists_opt_out() {
             .auto_update_enabled
     );
 }
+
+#[test]
+fn reminder_offsets_round_trip_and_batch_reminder_clears_them() {
+    let (db, dir) = temp_db();
+    let task = db.create_task("开会", None).unwrap();
+    db.set_task_due(&task.id, Some("2026-12-10T15:00:00"))
+        .unwrap();
+    assert!(db
+        .set_task_reminder_offsets(&task.id, Some(&[0, 1440, 60]))
+        .unwrap());
+    let stored = db.get_task(&task.id).unwrap().unwrap();
+    assert_eq!(stored.reminder_offsets, Some(vec![1440, 60, 0]));
+    // 相同的提醒点不重复写库。
+    assert!(!db
+        .set_task_reminder_offsets(&task.id, Some(&[60, 0, 1440]))
+        .unwrap());
+    // 只剩一个提醒点即改回单次提醒。
+    assert!(db.set_task_reminder_offsets(&task.id, Some(&[60])).unwrap());
+    assert_eq!(
+        db.get_task(&task.id).unwrap().unwrap().reminder_offsets,
+        None
+    );
+
+    db.set_task_reminder_offsets(&task.id, Some(&[1440, 60]))
+        .unwrap();
+    let changed = db
+        .batch_update_tasks(
+            std::slice::from_ref(&task.id),
+            &TaskBatchOp::SetReminder(Some("2026-12-09T09:00:00".into())),
+        )
+        .unwrap();
+    assert_eq!(changed, vec![task.id.clone()]);
+    let stored = db.get_task(&task.id).unwrap().unwrap();
+    assert_eq!(stored.reminder_time.as_deref(), Some("2026-12-09T09:00:00"));
+    assert_eq!(
+        stored.reminder_offsets, None,
+        "批量指定提醒时间即改回单次提醒"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

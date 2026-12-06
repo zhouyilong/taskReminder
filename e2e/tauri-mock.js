@@ -373,7 +373,8 @@
         priority: payload.priority ?? 0,
         reminderTime: payload.reminderTime ?? null,
         dueAt: payload.dueAt ?? null,
-        project: normalizeProject(payload.project)
+        project: normalizeProject(payload.project),
+        reminderOffsets: payload.reminderOffsets?.length >= 2 ? payload.reminderOffsets : null
       });
       state.tasks.push(item);
       return item;
@@ -389,6 +390,10 @@
       if (patch.priority !== undefined) item.priority = patch.priority;
       if (patch.dueAt !== undefined) item.dueAt = patch.dueAt;
       if (patch.project !== undefined) item.project = normalizeProject(patch.project);
+      // v3.2.0：多次提醒的提醒点（省略保留、null 清除）。
+      if (patch.reminderOffsets !== undefined) {
+        item.reminderOffsets = patch.reminderOffsets?.length >= 2 ? patch.reminderOffsets : null;
+      }
       touch(item);
     },
     complete_task: ({ id }) => {

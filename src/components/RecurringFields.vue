@@ -99,6 +99,13 @@
     <label class="field-label">Cron</label>
     <input class="input" v-model="draft.cronExpression" placeholder="分 时 日 月 周，如 0 9 * * 1-5（周一至周五 9 点）" style="flex: 1" />
   </template>
+  <template v-if="advanceChoices.length">
+    <label class="field-label">提前</label>
+    <select class="select" v-model.number="draft.advanceDays" aria-label="提前提醒" style="width: 110px">
+      <option :value="0">不提前</option>
+      <option v-for="days in advanceChoices" :key="days" :value="days">提前 {{ days }} 天</option>
+    </select>
+  </template>
   <span v-if="previewText" class="field-hint recurring-preview">接下来：{{ previewText }}</span>
   <span v-else-if="previewError" class="field-hint is-warning recurring-preview">{{ previewError }}</span>
 </template>
@@ -115,6 +122,7 @@ import {
   MAX_MONTH_INTERVAL,
   MAX_WEEK_INTERVAL,
   MIN_REPEAT_INTERVAL,
+  advanceDayChoices,
   buildRecurringPayload,
   formatMonthEndWorkdayHint,
   formatTriggerPreview,
@@ -129,7 +137,10 @@ import {
 } from "../recurring";
 import { useAppData } from "../composables/useAppData";
 
-const props = defineProps<{ draft: RecurringDraft }>();
+// repeatOptionsSupported：云端服务端是否支持附加参数（v3.2.0）；不支持时不显示提前提醒。
+const props = withDefaults(defineProps<{ draft: RecurringDraft; repeatOptionsSupported?: boolean }>(), {
+  repeatOptionsSupported: true
+});
 
 const { holidayYears } = useAppData();
 const workdayHint = computed(() => formatWorkdayHint(holidayYears.value));
@@ -140,6 +151,7 @@ const lunarHint = computed(() =>
   props.draft.lunarLeap ? "当年没有这个闰月时在同名月份提醒" : "小月没有三十时在廿九提醒"
 );
 const weekAnchors = computed(() => weekAnchorOptions(props.draft.weekAnchor));
+const advanceChoices = computed(() => (props.repeatOptionsSupported ? advanceDayChoices(props.draft) : []));
 const monthAnchors = computed(() => monthAnchorOptions(props.draft.monthAnchor));
 const monthIntervals = Array.from({ length: MAX_MONTH_INTERVAL - MIN_REPEAT_INTERVAL + 1 }, (_, index) => {
   const value = index + MIN_REPEAT_INTERVAL;

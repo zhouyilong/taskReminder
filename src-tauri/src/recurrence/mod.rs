@@ -11,6 +11,8 @@ use crate::time;
 
 mod extended;
 
+pub use extended::advance_alert_time;
+
 /// 重复次数的上限（“共 N 次”）。
 pub const MAX_REPEAT_COUNT: i64 = 9999;
 
@@ -167,7 +169,7 @@ pub fn sanitize_recurring_task(task: &mut RecurringTask) -> Result<(), AppError>
         RepeatMode::EveryNMonths => extended::sanitize_every_n_months(task)?,
         RepeatMode::Unknown(mode) => return Err(unsupported_mode(mode)),
     }
-    // v3.2.0 之前的模式不用附加参数：清掉残留的规则键（其他键原样保留）。
+    // v3.2.0 之前的模式：清掉用不到的规则键，每月类保留提前提醒（其他键原样保留）。
     if !matches!(
         task.repeat_mode,
         RepeatMode::Yearly
@@ -175,7 +177,7 @@ pub fn sanitize_recurring_task(task: &mut RecurringTask) -> Result<(), AppError>
             | RepeatMode::EveryNWeeks
             | RepeatMode::EveryNMonths
     ) {
-        extended::clear_rule_options(task);
+        extended::sanitize_legacy_options(task)?;
     }
     Ok(())
 }
@@ -395,10 +397,13 @@ pub fn next_alert_time(task: &RecurringTask) -> Option<NaiveDateTime> {
     } else {
         time::parse_datetime_any(&task.next_trigger)
     };
-    match (temp, regular) {
-        (Some(a), Some(b)) => Some(a.min(b)),
-        (a, b) => a.or(b),
-    }
+    // 提前提醒（v3.2.0）还没到时也算一次即将到来的提醒。
+    let advance = if next_is_replaced(task) {
+        None
+    } else {
+        advance_alert_time(task).filter(|at| *at > time::now())
+    };
+    [temp, regular, advance].into_iter().flatten().min()
 }
 
 /// 节假日数据更新后，“法定工作日”提醒的下次触发可能变化（例如新公布的调休上班日）。

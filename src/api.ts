@@ -114,6 +114,8 @@ export const api = {
     reminderTime?: string | null;
     dueAt?: string | null;
     project?: string;
+    /** 多次提醒的提醒点（v3.2.0），需有截止时间；少于两个时按单次提醒。 */
+    reminderOffsets?: number[];
   }): Promise<Task> {
     return invoke("create_task", { payload });
   },
@@ -126,6 +128,8 @@ export const api = {
     priority?: number;
     dueAt?: string | null;
     project?: string;
+    /** 多次提醒的提醒点（v3.2.0）：省略时保留，null 或少于两个时改回单次提醒。只改时间的调用不要传。 */
+    reminderOffsets?: number[] | null;
   }): Promise<void> {
     return invoke("update_task", { task });
   },

@@ -39,6 +39,42 @@ pub struct Task {
     /// 是否加急（v2.2.5），待办清单便签与列表中醒目标识。
     #[serde(default)]
     pub urgent: bool,
+    /// 多次提醒（v3.2.0）：截止时间前的各提醒点（分钟，降序），见 [`normalize_reminder_offsets`]。
+    /// 有值时 `reminder_time` 是“下一个待触发的提醒点”；为空时沿用单一的 `reminder_time`。
+    #[serde(default)]
+    pub reminder_offsets: Option<Vec<i64>>,
+}
+
+/// 一个待办最多几个提醒点（v3.2.0）。
+pub const MAX_REMINDER_POINTS: usize = 5;
+/// 提醒点最多提前多少分钟（30 天）。
+pub const MAX_REMINDER_OFFSET_MINUTES: i64 = 30 * 24 * 60;
+
+/// 规范化多次提醒的提前量：去掉越界值、去重、按提前量从大到小排列（最早的提醒点在前），最多
+/// [`MAX_REMINDER_POINTS`] 个。少于两个时返回 None：单个提醒点沿用 `reminder_time`，与旧版本一致。
+pub fn normalize_reminder_offsets(offsets: &[i64]) -> Option<Vec<i64>> {
+    let mut values: Vec<i64> = offsets
+        .iter()
+        .copied()
+        .filter(|value| (0..=MAX_REMINDER_OFFSET_MINUTES).contains(value))
+        .collect();
+    values.sort_unstable_by(|a, b| b.cmp(a));
+    values.dedup();
+    values.truncate(MAX_REMINDER_POINTS);
+    (values.len() >= 2).then_some(values)
+}
+
+/// 提醒点写库（JSON 整数数组）；没有时为 NULL。
+pub fn reminder_offsets_to_db(offsets: Option<&[i64]>) -> Option<String> {
+    offsets
+        .and_then(normalize_reminder_offsets)
+        .map(|values| serde_json::Value::from(values).to_string())
+}
+
+/// 提醒点读库；不是整数数组或规范化后不足两个时为 None。
+pub fn reminder_offsets_from_db(value: Option<&str>) -> Option<Vec<i64>> {
+    let values: Vec<i64> = serde_json::from_str(value?).ok()?;
+    normalize_reminder_offsets(&values)
 }
 
 pub const MAX_PROJECT_CHARS: usize = 32;
@@ -184,13 +220,16 @@ impl RepeatOptions {
     pub const INTERVAL: &'static str = "interval";
     /// 锚点：`EVERY_N_WEEKS` 为锚点周的周一 `YYYY-MM-DD`；`EVERY_N_MONTHS` 为 `YYYY-MM`。
     pub const ANCHOR: &'static str = "anchor";
+    /// 提前几天再提醒一次（v3.2.0 阶段 2）：每月类、每隔几周 / 几个月、每年类模式。
+    pub const ADVANCE_DAYS: &'static str = "advanceDays";
     /// 本版本按模式管理的键；其他键（含后续版本新增的）原样保留。
-    pub const RULE_KEYS: [&'static str; 5] = [
+    pub const RULE_KEYS: [&'static str; 6] = [
         Self::MONTH,
         Self::LEAP,
         Self::INCLUDE_LEAP,
         Self::INTERVAL,
         Self::ANCHOR,
+        Self::ADVANCE_DAYS,
     ];
 
     /// 解析数据库中的 JSON 文本；不是 JSON 对象时为 None（调用方应保留原文本，见 `db` 层）。
@@ -401,5 +440,45 @@ mod repeat_options_tests {
         assert_eq!(options.to_json(), r#"{"future":{"x":1}}"#);
         assert!(RepeatOptions::from_json("[1]").is_none());
         assert!(RepeatOptions::from_json("oops").is_none());
+    }
+}
+
+#[cfg(test)]
+mod reminder_offsets_tests {
+    use super::*;
+
+    #[test]
+    fn normalizes_offsets() {
+        assert_eq!(
+            normalize_reminder_offsets(&[60, 1440, 60, 0, -5, 99_999]),
+            Some(vec![1440, 60, 0])
+        );
+        assert_eq!(
+            normalize_reminder_offsets(&[60]),
+            None,
+            "单个提醒点沿用 reminder_time"
+        );
+        assert_eq!(normalize_reminder_offsets(&[60, 60]), None);
+        assert_eq!(
+            normalize_reminder_offsets(&[1, 2, 3, 4, 5, 6]),
+            Some(vec![6, 5, 4, 3, 2])
+        );
+    }
+
+    #[test]
+    fn database_round_trip() {
+        assert_eq!(
+            reminder_offsets_to_db(Some(&[0, 1440, 60])).as_deref(),
+            Some("[1440,60,0]")
+        );
+        assert_eq!(reminder_offsets_to_db(Some(&[30])), None);
+        assert_eq!(reminder_offsets_to_db(None), None);
+        assert_eq!(
+            reminder_offsets_from_db(Some("[60,1440]")),
+            Some(vec![1440, 60])
+        );
+        assert_eq!(reminder_offsets_from_db(Some("{}")), None);
+        assert_eq!(reminder_offsets_from_db(Some("[5]")), None);
+        assert_eq!(reminder_offsets_from_db(None), None);
     }
 }

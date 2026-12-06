@@ -17,7 +17,7 @@
         <button class="button" @click="handleAddRecurring">添加提醒</button>
       </div>
       <div class="form-row compact">
-        <RecurringFields :draft="newRecurring" />
+        <RecurringFields :draft="newRecurring" :repeat-options-supported="repeatOptionsSupported" />
       </div>
       <div class="form-row compact">
         <label class="field-label">标签</label>

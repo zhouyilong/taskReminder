@@ -63,6 +63,11 @@ export interface Task {
   project?: string;
   /** 加急（v2.2.5）。 */
   urgent?: boolean;
+  /**
+   * 多次提醒（v3.2.0）：截止时间前的各提醒点（分钟，降序，至少两个）。有值时 reminderTime 是
+   * 下一个待触发的提醒点，由后端维护；为空时只有单一的 reminderTime。
+   */
+  reminderOffsets?: number[] | null;
 }
 
 export interface RecurringTask {
@@ -322,6 +327,8 @@ export interface NotificationPayload {
   scheduledTime?: string | null;
   /** 弹出时是否播放提示音（入队时按设置决定，勿扰期间为 false）。 */
   sound?: boolean;
+  /** 循环提醒的提前提醒（v3.2.0）：被提前的那一次的原定时间；普通提醒没有。 */
+  advanceOf?: string | null;
 }
 
 export interface TrashPayload {

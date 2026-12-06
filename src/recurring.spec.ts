@@ -20,6 +20,10 @@ import {
   defaultTempReminderTime,
   describeTempReminder,
   formatTempTime,
+  advanceDayChoices,
+  formatAdvanceLabel,
+  maxAdvanceDays,
+  validateRecurringForSave,
   formatTriggerPreview,
   monthAnchorOptions,
   mondayOf,
@@ -268,7 +272,7 @@ describe("v3.2.0 新重复规则", () => {
     scheduleDay: 15,
     scheduleWeekday: null,
     scheduleWeekdays: null,
-    repeatOptions: { month: 3, advanceDays: 3 }
+    repeatOptions: { month: 3, advanceDays: 3, future: true }
   };
 
   it("识别使用附加参数的模式", () => {
@@ -278,7 +282,7 @@ describe("v3.2.0 新重复规则", () => {
   });
 
   it("描述与后端 describe_rule 一致", () => {
-    expect(formatRecurringRule(yearly)).toBe("每年 3 月 15 日 09:30");
+    expect(formatRecurringRule(yearly)).toBe("每年 3 月 15 日 09:30（提前 3 天）");
     expect(formatRecurringRule({ ...yearly, repeatMode: "LUNAR_YEARLY", repeatOptions: { month: 8 } })).toBe(
       "每年农历八月十五 09:30"
     );
@@ -310,10 +314,10 @@ describe("v3.2.0 新重复规则", () => {
       scheduleDay: 15,
       scheduleTime: "09:30",
       scheduleWeekdays: null,
-      repeatOptions: { month: 3, advanceDays: 3 }
+      repeatOptions: { month: 3, advanceDays: 3, future: true }
     });
-    // 改成每天：规则键去掉，其他键保留。
-    expect(buildRecurringPayload({ ...draft, mode: "DAILY" }).repeatOptions).toEqual({ advanceDays: 3 });
+    // 改成每天：规则键（含不支持的提前提醒）去掉，不认识的键保留。
+    expect(buildRecurringPayload({ ...draft, mode: "DAILY" }).repeatOptions).toEqual({ future: true });
     // 没有任何参数时为 null。
     expect(buildRecurringPayload(createRecurringDraft(now)).repeatOptions).toBeNull();
   });
@@ -383,6 +387,36 @@ describe("v3.2.0 新重复规则", () => {
       label: "每年（公历）（需升级服务端）"
     });
     expect(legacy.find(option => option.value === "MONTHLY")?.disabled).toBe(false);
+  });
+
+  it("提前提醒：各模式的上限、载荷与描述", () => {
+    expect(maxAdvanceDays("MONTHLY")).toBe(14);
+    expect(maxAdvanceDays("EVERY_N_WEEKS", 2)).toBe(13);
+    expect(maxAdvanceDays("EVERY_N_WEEKS", 8)).toBe(30);
+    expect(maxAdvanceDays("LUNAR_YEARLY")).toBe(30);
+    expect(maxAdvanceDays("DAILY")).toBe(0);
+    const draft = createRecurringDraft(now);
+    expect(advanceDayChoices({ ...draft, mode: "EVERY_N_WEEKS", weekInterval: 2 })).toEqual([1, 2, 3, 7]);
+    expect(advanceDayChoices({ ...draft, mode: "WEEKLY" })).toEqual([]);
+
+    const monthly = { ...draft, mode: "MONTHLY" as const, scheduleDay: 10, advanceDays: 3 };
+    expect(buildRecurringPayload(monthly).repeatOptions).toEqual({ advanceDays: 3 });
+    // 换到不支持的模式时不再提交。
+    expect(buildRecurringPayload({ ...monthly, mode: "DAILY" }).repeatOptions).toBeNull();
+    expect(validateRecurringDraft({ ...monthly, advanceDays: 30 })).toBe("提前天数最多 14 天");
+    // 云端旧服务端不能保存提前提醒。
+    expect(validateRecurringForSave(monthly, false)).toMatch("升级");
+    expect(validateRecurringForSave(monthly, true)).toBeNull();
+
+    expect(formatRecurringRule({ ...yearly, repeatOptions: { month: 3, advanceDays: 3 } })).toBe("每年 3 月 15 日 09:30（提前 3 天）");
+    expect(draftFromRecurringTask({ ...yearly, repeatOptions: { month: 3, advanceDays: 7 } }, now).advanceDays).toBe(7);
+  });
+
+  it("提前提醒的弹窗说明", () => {
+    expect(formatAdvanceLabel("2026-12-12T20:00:00", now)).toBe("还有 3 天 · 12月12日 周六 20:00");
+    expect(formatAdvanceLabel("2027-01-01T09:00:00", now)).toBe("还有 23 天 · 2027年1月1日 周五 09:00");
+    expect(formatAdvanceLabel("2026-12-09T20:00:00", now)).toBe("今天 20:00");
+    expect(formatAdvanceLabel("bad")).toBe("");
   });
 
   it("预览文案", () => {

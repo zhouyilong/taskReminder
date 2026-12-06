@@ -203,8 +203,16 @@ fn every_weeks_days(mask: i64) -> String {
     }
 }
 
-/// 循环规则的中文描述，与前端 `formatRecurringRule` 一致。
+/// 循环规则的中文描述，与前端 `formatRecurringRule` 一致；设置了提前提醒（v3.2.0）时附注“（提前 N 天）”。
 pub fn describe_rule(task: &RecurringTask) -> String {
+    let rule = describe_base_rule(task);
+    match option_u32(task, RepeatOptions::ADVANCE_DAYS) {
+        Some(days) if days > 0 => format!("{}（提前 {} 天）", rule, days),
+        _ => rule,
+    }
+}
+
+fn describe_base_rule(task: &RecurringTask) -> String {
     let time = task.schedule_time.as_deref().unwrap_or("-");
     match &task.repeat_mode {
         RepeatMode::Yearly => format!(
@@ -1021,6 +1029,7 @@ mod tests {
                 sort_order: None,
                 project: String::new(),
                 urgent: false,
+                reminder_offsets: None,
             }],
             recurring_tasks: vec![weekly, monthly, interval, paused],
             reminder_records: Vec::new(),
@@ -1063,6 +1072,15 @@ mod tests {
 
         let lunar = with_options("LUNAR_YEARLY", Some(15), serde_json::json!({ "month": 8 }));
         assert_eq!(describe_rule(&lunar), "每年农历八月十五 17:30");
+        let advance = with_options(
+            "LUNAR_YEARLY",
+            Some(15),
+            serde_json::json!({ "month": 8, "advanceDays": 3 }),
+        );
+        assert_eq!(
+            describe_rule(&advance),
+            "每年农历八月十五 17:30（提前 3 天）"
+        );
         assert_eq!(ics_rrule(&lunar), None, "日历规则不支持农历");
         let leap = with_options(
             "LUNAR_YEARLY",
@@ -1117,12 +1135,33 @@ mod tests {
         let (target, target_dir) = temp_db();
         import_backup(&target, &parse_backup(&json).unwrap()).unwrap();
         let imported = target.list_recurring_tasks().unwrap();
+        assert!(json.contains("\"repeatOptions\""));
         assert_eq!(imported.len(), 1);
         assert_eq!(imported[0].repeat_mode, RepeatMode::LunarYearly);
         assert_eq!(
             serde_json::to_value(imported[0].repeat_options.as_ref().unwrap()).unwrap(),
             serde_json::json!({ "month": 8, "future": true })
         );
+        let _ = std::fs::remove_dir_all(source_dir);
+        let _ = std::fs::remove_dir_all(target_dir);
+    }
+
+    #[test]
+    fn json_backup_keeps_reminder_offsets() {
+        let (source, source_dir) = temp_db();
+        let task = source.create_task("开会", None).unwrap();
+        source
+            .set_task_due(&task.id, Some("2099-01-02T15:00:00"))
+            .unwrap();
+        source
+            .set_task_reminder_offsets(&task.id, Some(&[1440, 60]))
+            .unwrap();
+        let json = render_json(&build_backup(&source, "3.2.0").unwrap()).unwrap();
+
+        let (target, target_dir) = temp_db();
+        import_backup(&target, &parse_backup(&json).unwrap()).unwrap();
+        let imported = target.get_task(&task.id).unwrap().unwrap();
+        assert_eq!(imported.reminder_offsets, Some(vec![1440, 60]));
         let _ = std::fs::remove_dir_all(source_dir);
         let _ = std::fs::remove_dir_all(target_dir);
     }
@@ -1147,6 +1186,7 @@ mod tests {
             sort_order: None,
             project: String::new(),
             urgent: false,
+            reminder_offsets: None,
         };
         let backup = BackupFile {
             app: BACKUP_APP_ID.to_string(),

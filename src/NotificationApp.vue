@@ -10,7 +10,8 @@
           </div>
           <div class="notification-title">
             {{ reminderTitle }}
-            <span v-if="missedLabel" class="notification-missed">{{ missedLabel }}</span>
+            <span v-if="advanceLabel" class="notification-advance">{{ advanceLabel }}</span>
+            <span v-else-if="missedLabel" class="notification-missed">{{ missedLabel }}</span>
           </div>
         </div>
         <div class="notification-header-actions">
@@ -78,7 +79,8 @@
           完成
         </button>
         <button class="button secondary" @click="handleAcknowledge">知道了</button>
-        <button class="button" title="选择推迟时长" @click="openSnoozePicker">稍后提醒</button>
+        <!-- 提前提醒（v3.2.0）只需知道即可，到原定时间还会正常提醒。 -->
+        <button v-if="!payload?.advanceOf" class="button" title="选择推迟时长" @click="openSnoozePicker">稍后提醒</button>
       </div>
     </div>
   </div>
@@ -95,6 +97,7 @@ import { safeStorage } from "./safeStorage";
 import type { NotificationPayload } from "./types";
 import { nextSoundState, playChime } from "./notificationSound";
 import { parseRescheduleTime } from "./nlp";
+import { formatAdvanceLabel } from "./recurring";
 
 type NotificationThemeMode = "system" | "app" | "light" | "dark";
 
@@ -204,7 +207,10 @@ const snoozeOptions = computed<SnoozeOption[]>(() => {
   ];
 });
 const reminderTitle = computed(() =>
-  payload.value?.reminderType === "RECURRING" ? "循环提醒" : "任务提醒"
+  payload.value?.advanceOf ? "提前提醒" : payload.value?.reminderType === "RECURRING" ? "循环提醒" : "任务提醒"
+);
+const advanceLabel = computed(() =>
+  payload.value?.advanceOf ? formatAdvanceLabel(payload.value.advanceOf, new Date(nowTick.value)) : ""
 );
 
 const parseLocalDateTime = (value?: string | null): Date | null => {

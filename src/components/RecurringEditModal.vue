@@ -12,7 +12,7 @@
       </select>
     </div>
     <div class="form-row compact">
-      <RecurringFields :draft="draft" />
+      <RecurringFields :draft="draft" :repeat-options-supported="repeatOptionsSupported" />
     </div>
     <div class="form-row compact">
       <span class="form-row-label">标签</span>

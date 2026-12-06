@@ -534,6 +534,7 @@ mod tests {
             snooze_minutes: 5,
             scheduled_time: Some("2026-10-13T08:30:00".to_string()),
             sound: true,
+            advance_of: None,
         }
     }
 

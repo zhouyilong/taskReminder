@@ -502,6 +502,7 @@ mod tests {
             sort_order: None,
             project: String::new(),
             urgent: false,
+            reminder_offsets: None,
         }
     }
 

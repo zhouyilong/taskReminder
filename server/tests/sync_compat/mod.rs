@@ -252,6 +252,33 @@ async fn legacy_clients_never_erase_new_columns() {
     assert!(edited.is_paused);
     assert_eq!(edited.repeat_options, Presence::Value(OPTIONS.to_string()));
 
+    // 6.1 后台改截止时间：多次提醒的提醒点不再对应，改回单次提醒；只改描述则保留。
+    let (st, bytes) = send_json(
+        &app,
+        Method::PATCH,
+        &format!("/api/v1/admin/users/{}/tasks/t-1", auth.user.id),
+        Some(token),
+        Some(&json!({ "description": "开会（后台改名）" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{}", String::from_utf8_lossy(&bytes));
+    let renamed: SyncTaskRow = parse_json(&bytes);
+    assert_eq!(
+        renamed.reminder_offsets,
+        Presence::Value(OFFSETS.to_string())
+    );
+    let (st, bytes) = send_json(
+        &app,
+        Method::PATCH,
+        &format!("/api/v1/admin/users/{}/tasks/t-1", auth.user.id),
+        Some(token),
+        Some(&json!({ "dueAt": "2026-12-20T18:00" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{}", String::from_utf8_lossy(&bytes));
+    let moved: SyncTaskRow = parse_json(&bytes);
+    assert_eq!(moved.reminder_offsets, Presence::Null);
+
     // 7. 不合格的 JSON 拒绝整个请求，库中数据不变
     for (tasks, recurring) in [
         (

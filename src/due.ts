@@ -66,3 +66,46 @@ export const moveTaskTimes = (
   const shifted = new Date(reminder.getTime() + (to.getTime() - from.getTime()));
   return { dueAt: anchor, reminderTime: toLocalDateTimeString(shifted) };
 };
+
+// ---------- 多次提醒（v3.2.0） ----------
+
+/** 一个待办最多几个提醒点，与后端 MAX_REMINDER_POINTS 一致。 */
+export const MAX_REMINDER_POINTS = 5;
+/** 提醒点最多提前多少分钟（30 天），与后端 MAX_REMINDER_OFFSET_MINUTES 一致。 */
+export const MAX_REMINDER_OFFSET_MINUTES = 30 * 24 * 60;
+
+/** 可以多选的提前量（不含“不提醒”）。 */
+export const MULTI_LEAD_OPTIONS = LEAD_OPTIONS.filter(option => option.value >= 0);
+
+/** 规范化提前量：去掉越界值与重复，按提前量从大到小（最早的提醒点在前），最多 5 个。 */
+export const normalizeOffsets = (values: number[]): number[] =>
+  [...new Set(values.filter(value => Number.isInteger(value) && value >= 0 && value <= MAX_REMINDER_OFFSET_MINUTES))]
+    .sort((a, b) => b - a)
+    .slice(0, MAX_REMINDER_POINTS);
+
+/** 提前量的说明，如“准时”“提前 15 分钟”“提前 2 小时”“提前 1 天”。 */
+export const formatLead = (minutes: number) => {
+  if (minutes <= 0) return "准时";
+  if (minutes % 1440 === 0) return `提前 ${minutes / 1440} 天`;
+  if (minutes % 60 === 0) return `提前 ${minutes / 60} 小时`;
+  return `提前 ${minutes} 分钟`;
+};
+
+/** 多次提醒的摘要，如“提前 1 天、提前 1 小时、准时”；不是多次提醒时返回空字符串。 */
+export const formatReminderOffsets = (task: Pick<Task, "dueAt" | "reminderOffsets">) => {
+  const offsets = task.dueAt ? normalizeOffsets(task.reminderOffsets ?? []) : [];
+  return offsets.length >= 2 ? offsets.map(formatLead).join("、") : "";
+};
+
+/**
+ * 多次提醒的下一个提醒点（`datetime-local` 格式），与后端 `reminder_points::cursor_for` 一致：
+ * 第一个晚于现在的提醒点；都已过去时取最后一个。提醒点不足两个或截止时间无效时返回空字符串。
+ */
+export const nextReminderPoint = (dueLocal: string, offsets: number[], now = new Date()) => {
+  const due = parseLocal(dueLocal);
+  const normalized = normalizeOffsets(offsets);
+  if (!due || normalized.length < 2) return "";
+  const points = normalized.map(minutes => new Date(due.getTime() - minutes * 60_000));
+  const next = points.find(point => point.getTime() > now.getTime()) ?? points[points.length - 1];
+  return toLocalDateTimeString(next).slice(0, 16);
+};

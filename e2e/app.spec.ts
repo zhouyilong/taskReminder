@@ -95,6 +95,48 @@ test("编辑截止时间的提前量，只改提醒时间", async ({ app }) => {
   expect(task.priority).toBe(3);
 });
 
+test("待办多次提醒：再提醒多选后提交提醒点，提醒时间只读", async ({ app }) => {
+  await taskRow(app, "写季度报告").dblclick();
+  const modal = app.locator(".modal", { has: app.locator(".modal-header", { hasText: "编辑任务" }) });
+  await modal.locator("select.select").first().selectOption("0");
+  const extra = modal.getByRole("group", { name: "再提醒" });
+  await extra.getByRole("button", { name: "提前 1 天" }).click();
+  await extra.getByRole("button", { name: "提前 1 小时" }).click();
+  await expect(extra.getByRole("button", { name: "提前 1 天" })).toHaveAttribute("aria-pressed", "true");
+  await expect(modal.getByText("共 3 次提醒，这里显示下一次")).toBeVisible();
+  await modal.getByRole("button", { name: "确认" }).click();
+  await expect(modal).toBeHidden();
+
+  const [call] = await invokeCalls(app, "update_task");
+  expect((call.args.task as { reminderOffsets: number[] }).reminderOffsets).toEqual([1440, 60, 0]);
+  await expect(taskRow(app, "写季度报告")).toContainText("共 3 次");
+
+  // 再次打开：下拉选离截止时间最近的提醒点，其余在“再提醒”里。
+  await taskRow(app, "写季度报告").dblclick();
+  await expect(modal.locator("select.select").first()).toHaveValue("0");
+  await expect(modal.getByRole("group", { name: "再提醒" }).getByRole("button", { name: "提前 1 小时" })).toHaveAttribute(
+    "aria-pressed",
+    "true"
+  );
+  // 改回不提醒：提醒点一并清除。
+  await modal.locator("select.select").first().selectOption("-1");
+  await modal.getByRole("button", { name: "确认" }).click();
+  const calls = await invokeCalls(app, "update_task");
+  expect((calls[1].args.task as { reminderOffsets: number[] | null }).reminderOffsets).toBeNull();
+});
+
+test("每月提醒设置提前几天", async ({ app }) => {
+  await app.locator(".sidebar").getByText("循环提醒").click();
+  const form = app.locator(".form-card");
+  await form.locator("input[data-shortcut='new']").fill("信用卡还款");
+  await form.locator("select").first().selectOption({ label: "每月固定时间" });
+  await form.getByLabel("提前提醒").selectOption({ label: "提前 3 天" });
+  await form.getByRole("button", { name: "添加提醒" }).click();
+  const [create] = await invokeCalls(app, "create_recurring_task");
+  expect(create.args.payload).toMatchObject({ repeatMode: "MONTHLY", repeatOptions: { advanceDays: 3 } });
+  await expect(app.locator(".table-row", { hasText: "信用卡还款" })).toContainText("（提前 3 天）");
+});
+
 test("待办点选当前分钟也收起面板并保留新日期与小时", async ({ app }) => {
   await taskRow(app, "写季度报告").dblclick();
   const modal = app.locator(".modal", { has: app.locator(".modal-header", { hasText: "编辑任务" }) });

@@ -87,6 +87,7 @@ mod tests {
             snooze_minutes: 5,
             scheduled_time: None,
             sound: false,
+            advance_of: None,
         }
     }
 

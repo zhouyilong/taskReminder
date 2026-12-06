@@ -109,8 +109,14 @@ export interface RepeatRuleSource {
 
 const dash = (value: unknown) => (value === undefined || value === null || value === "" ? "-" : String(value));
 
-/** 重复规则的可读文案（与桌面端 formatRecurringRule 一致）。 */
+/** 重复规则的可读文案（与桌面端 formatRecurringRule 一致），设置了提前提醒时附注“（提前 N 天）”。 */
 export function describeRepeatRule(task: RepeatRuleSource): string {
+  const rule = describeBaseRule(task);
+  const advance = parseRepeatOptions(task.repeatOptions).advanceDays;
+  return typeof advance === "number" && advance > 0 ? `${rule}（提前 ${advance} 天）` : rule;
+}
+
+function describeBaseRule(task: RepeatRuleSource): string {
   const time = task.scheduleTime || "-";
   const options = parseRepeatOptions(task.repeatOptions);
   switch (task.repeatMode || "INTERVAL_RANGE") {

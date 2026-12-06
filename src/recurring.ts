@@ -53,7 +53,41 @@ export const MAX_WEEK_INTERVAL = 52;
 export const MAX_MONTH_INTERVAL = 12;
 
 /** 本版本按模式管理的附加参数键；其他键（更新版本加入的参数）原样带回。 */
-const RULE_OPTION_KEYS = ["month", "leap", "includeLeap", "interval", "anchor"];
+const RULE_OPTION_KEYS = ["month", "leap", "includeLeap", "interval", "anchor", "advanceDays"];
+
+/** 提前提醒（v3.2.0）可选的天数。 */
+export const ADVANCE_DAY_OPTIONS = [1, 2, 3, 7, 14, 30];
+
+/**
+ * 本模式最多可提前几天，与后端 `recurrence::extended::max_advance_days` 一致；不支持时为 0。
+ * 每月类最多 14 天，每隔 N 周为 7N - 1 天，每隔几个月与每年类最多 30 天。
+ */
+export const maxAdvanceDays = (mode: RecurringMode | string, weekInterval = MIN_REPEAT_INTERVAL) => {
+  switch (mode) {
+    case "MONTHLY":
+    case "MONTHLY_LAST_DAY":
+    case "MONTHLY_LAST_WORKDAY":
+      return 14;
+    case "EVERY_N_WEEKS":
+      return Math.min(30, Math.max(MIN_REPEAT_INTERVAL, weekInterval) * 7 - 1);
+    case "EVERY_N_MONTHS":
+    case "YEARLY":
+    case "LUNAR_YEARLY":
+      return 30;
+    default:
+      return 0;
+  }
+};
+
+/** 草稿当前模式下可选的提前天数。 */
+export const advanceDayChoices = (draft: Pick<RecurringDraft, "mode" | "weekInterval">) => {
+  const max = maxAdvanceDays(draft.mode, draft.weekInterval);
+  return ADVANCE_DAY_OPTIONS.filter(days => days <= max);
+};
+
+/** 草稿实际生效的提前天数：本模式不支持时为 0。 */
+const effectiveAdvanceDays = (draft: RecurringDraft) =>
+  draft.advanceDays > 0 && draft.advanceDays <= maxAdvanceDays(draft.mode, draft.weekInterval) ? draft.advanceDays : 0;
 
 /** 公历月份的最多天数（按闰年算，2 月为 29 天）。 */
 export const maxSolarDay = (month: number) => (month === 2 ? 29 : [4, 6, 9, 11].includes(month) ? 30 : 31);
@@ -204,7 +238,14 @@ const everyWeeksDays = (mask: number) =>
 
 const dash = (value: unknown) => (value === undefined || value === null || value === "" ? "-" : String(value));
 
+/** 规则说明；设置了提前提醒（v3.2.0）时附注“（提前 N 天）”，与后端 describe_rule 一致。 */
 export const formatRecurringRule = (task: RecurringTask) => {
+  const rule = formatBaseRule(task);
+  const advance = task.repeatOptions?.advanceDays;
+  return typeof advance === "number" && advance > 0 ? `${rule}（提前 ${advance} 天）` : rule;
+};
+
+const formatBaseRule = (task: RecurringTask) => {
   const options = task.repeatOptions ?? {};
   switch (task.repeatMode) {
     case "YEARLY":
@@ -349,6 +390,8 @@ export interface RecurringDraft {
   monthInterval: number;
   /** 起始月（YYYY-MM）。 */
   monthAnchor: string;
+  /** 提前几天再提醒一次（v3.2.0），0 为不提前。 */
+  advanceDays: number;
   /** 编辑时原有的附加参数：提交时保留其中本版本不管理的键。 */
   baseOptions: RepeatOptions | null;
 }
@@ -428,6 +471,7 @@ export const createRecurringDraft = (now = new Date()): RecurringDraft => ({
   weekAnchor: mondayOf(now),
   monthInterval: 3,
   monthAnchor: monthOf(now),
+  advanceDays: 0,
   baseOptions: null,
 });
 
@@ -462,6 +506,7 @@ export const draftFromRecurringTask = (task: RecurringTask, now = new Date()): R
   weekAnchor: task.repeatMode === "EVERY_N_WEEKS" && anchor ? anchor : fresh.weekAnchor,
   monthInterval: task.repeatMode === "EVERY_N_MONTHS" && interval ? interval : fresh.monthInterval,
   monthAnchor: task.repeatMode === "EVERY_N_MONTHS" && anchor ? anchor : fresh.monthAnchor,
+  advanceDays: optionNumber(options, "advanceDays") ?? 0,
   baseOptions: task.repeatOptions ? { ...task.repeatOptions } : null,
   };
 };
@@ -484,12 +529,20 @@ const validateRecurringEnd = (draft: RecurringDraft): string | null => {
 
 /** 返回错误提示；通过校验时返回 null。 */
 export const validateRecurringDraft = (draft: RecurringDraft): string | null =>
-  validateRecurringRule(draft) ?? validateRecurringEnd(draft);
+  validateRecurringRule(draft) ?? validateRecurringEnd(draft) ?? validateAdvance(draft);
+
+const validateAdvance = (draft: RecurringDraft): string | null => {
+  const max = maxAdvanceDays(draft.mode, draft.weekInterval);
+  return draft.advanceDays > 0 && max > 0 && draft.advanceDays > max ? `提前天数最多 ${max} 天` : null;
+};
+
+/** 草稿是否用到附加参数（新模式或设置了提前提醒）。 */
+const needsRepeatOptions = (draft: RecurringDraft) => usesRepeatOptions(draft.mode) || effectiveAdvanceDays(draft) > 0;
 
 /** 保存前的校验：在草稿校验之外，云端服务端不支持附加参数时不能保存新模式。 */
 export const validateRecurringForSave = (draft: RecurringDraft, repeatOptionsSupported: boolean): string | null =>
   validateRecurringDraft(draft) ??
-  (usesRepeatOptions(draft.mode) && !repeatOptionsSupported ? REPEAT_OPTIONS_UNSUPPORTED_HINT : null);
+  (needsRepeatOptions(draft) && !repeatOptionsSupported ? REPEAT_OPTIONS_UNSUPPORTED_HINT : null);
 
 const validateRecurringRule = (draft: RecurringDraft): string | null => {
   switch (draft.mode) {
@@ -586,6 +639,8 @@ const buildRepeatOptions = (draft: RecurringDraft): RepeatOptions | null => {
     default:
       break;
   }
+  const advance = effectiveAdvanceDays(draft);
+  if (advance) options.advanceDays = advance;
   return Object.keys(options).length ? options : null;
 };
 
@@ -654,3 +709,19 @@ export const formatTriggerPreview = (times: string[]) =>
       return `${value.slice(0, 10)} 周${WEEKDAY_SHORT[weekday]} ${value.slice(11, 16)}`;
     })
     .join("、");
+
+/**
+ * 提前提醒（v3.2.0）弹窗中的说明，如“还有 3 天 · 12月8日 周二 20:00”；当天为“今天 20:00”。
+ * `advanceOf` 为被提前的那一次的原定时间。
+ */
+export const formatAdvanceLabel = (advanceOf: string, now = new Date()) => {
+  const [year, month, day] = advanceOf.slice(0, 10).split("-").map(Number);
+  if (!year || !month || !day) return "";
+  const target = new Date(year, month - 1, day);
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const days = Math.round((target.getTime() - today.getTime()) / 86_400_000);
+  const clock = advanceOf.slice(11, 16);
+  if (days <= 0) return `今天 ${clock}`;
+  const date = `${year === now.getFullYear() ? "" : `${year}年`}${month}月${day}日 周${WEEKDAY_SHORT[target.getDay()]}`;
+  return `还有 ${days} 天 · ${date} ${clock}`;
+};

@@ -182,7 +182,10 @@
                     </svg>
                     截止 {{ formatDateTime(task.dueAt).slice(5, 16) }}
                   </span>
-                  <span v-if="separateReminder(task)" class="due-reminder-note">
+                  <span v-if="formatReminderOffsets(task) && task.reminderTime" class="due-reminder-note">
+                    下次提醒 {{ formatDateTime(task.reminderTime).slice(5, 16) }} · 共 {{ task.reminderOffsets?.length }} 次
+                  </span>
+                  <span v-else-if="separateReminder(task)" class="due-reminder-note">
                     {{ task.reminderTime ? `提醒 ${formatDateTime(task.reminderTime).slice(5, 16)}` : "" }}
                   </span>
                 </div>
@@ -228,7 +231,7 @@ import SmartParseHint from "../components/SmartParseHint.vue";
 import TaskBatchBar from "../components/TaskBatchBar.vue";
 import TaskBadges from "../components/TaskBadges.vue";
 import { errorMessage, formatDateTime, reminderTone, taskStickyPreview } from "../format";
-import { separateReminder } from "../due";
+import { formatReminderOffsets, separateReminder } from "../due";
 import type { Task } from "../types";
 import { VIEW_SHORTCUT_EVENT, type ShortcutAction } from "../keyboard";
 import { safeStorage } from "../safeStorage";
@@ -308,7 +311,8 @@ watch(allTags, list => {
 const timeTitle = (task: Task) =>
   [
     task.dueAt ? `截止 ${formatDateTime(task.dueAt)}` : "",
-    task.reminderTime ? `提醒 ${formatDateTime(task.reminderTime)}` : task.dueAt ? "不提醒" : ""
+    task.reminderTime ? `提醒 ${formatDateTime(task.reminderTime)}` : task.dueAt ? "不提醒" : "",
+    formatReminderOffsets(task) ? `多次提醒：${formatReminderOffsets(task)}` : ""
   ]
     .filter(Boolean)
     .join("，") || "未设置";
