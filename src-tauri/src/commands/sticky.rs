@@ -340,6 +340,8 @@ pub fn update_sticky_note_title(
             .update_sticky_note_title(&payload.task_id, &payload.title),
     )?;
     let _ = app.emit("sticky-note-changed", payload.task_id.clone());
+    // 标题即待办描述，通知主窗口与待办清单便签刷新（v3.2.1），否则列表里一直是旧标题。
+    let _ = app.emit("data-updated", ());
     into_api(state.sync.notify_local_change())?;
     Ok(())
 }

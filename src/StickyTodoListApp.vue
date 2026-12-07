@@ -356,7 +356,6 @@ const openTask = async (task: Task, focus = false) => {
   try {
     await api.openStickyNote({
       taskId: task.id,
-      title: task.description,
       besideWindow: TODO_STICKY_LABEL,
       ...(focus ? { focus: true } : {}),
     });

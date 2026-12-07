@@ -121,7 +121,7 @@
   const seed = window.__TAURI_MOCK_SEED__ ?? defaultSeed();
   const state = {
     updater: {
-      revision: 0, phase: "idle", release: null, currentVersion: "3.2.0",
+      revision: 0, phase: "idle", release: null, currentVersion: "3.2.1",
       serverUrl: "https://updates.example.test", secureTransport: true, platformSupported: true,
       lastCheckAt: null, downloadedBytes: 0, error: null, ...(seed.updater ?? {})
     },
@@ -552,6 +552,13 @@
       const item = findTask(payload.taskId);
       if (item) item.stickyContent = payload.content;
     },
+    update_sticky_note_title: ({ payload }) => {
+      const item = findTask(payload.taskId);
+      if (item) {
+        item.description = payload.title.trim() || "便签";
+        touch(item);
+      }
+    },
     close_sticky_note_by_window_label: () => null,
     close_sticky_note: ({ taskId }) => {
       const item = findTask(taskId);
@@ -595,7 +602,7 @@
     }),
     cloud_test_connection: () => ({
       status: "ok",
-      version: "3.2.0",
+      version: "3.2.1",
       schemaVersion: "3.0.0",
       syncFeatures: ["task.reminderOffsets", "recurring.repeatOptions"]
     }),
@@ -793,7 +800,7 @@
     list_backups: () => ({ backups: [], dir: "" }),
     create_backup_now: () => null,
     open_backup_dir: () => null,
-    "plugin:app|version": () => "3.2.0",
+    "plugin:app|version": () => "3.2.1",
     "plugin:app|name": () => "任务提醒",
     "plugin:event|listen": ({ event, handler }) => {
       const list = listeners.get(event) ?? [];
@@ -821,8 +828,8 @@
     acknowledge_updater_quit: () => null,
     admin_list_releases: () => state.releases,
     admin_pick_release_file: () => ({
-      path: "/mock/任务提醒_3.2.0_x64_zh-CN.msi",
-      fileName: "任务提醒_3.2.0_x64_zh-CN.msi", fileSize: 2048, guessedVersion: "3.2.0"
+      path: "/mock/任务提醒_3.2.1_x64_zh-CN.msi",
+      fileName: "任务提醒_3.2.1_x64_zh-CN.msi", fileSize: 2048, guessedVersion: "3.2.1"
     }),
     admin_upload_release: ({ upload }) => {
       const release = {
@@ -938,6 +945,7 @@
     "set_task_order",
     "set_task_urgent",
     "set_sticky_note_color",
+    "update_sticky_note_title",
     "create_recurring_task",
     "update_recurring_task",
     "preview_recurring_rule",

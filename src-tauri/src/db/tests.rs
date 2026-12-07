@@ -597,6 +597,27 @@ fn reopening_sticky_note_keeps_negative_coordinates() {
 }
 
 #[test]
+fn reopening_sticky_note_keeps_renamed_title() {
+    let (db, dir) = temp_db();
+    let note = db
+        .create_custom_sticky_note("旧标题", None, None, None, None, None)
+        .unwrap();
+    db.update_sticky_note_title(&note.task_id, "新标题")
+        .unwrap();
+    db.close_sticky_note(&note.task_id).unwrap();
+    // 清单或主窗口的列表还没刷新时会带着旧标题打开，不能把改好的标题覆盖回去（v3.2.1）。
+    let reopened = db
+        .open_sticky_note(&note.task_id, Some("旧标题".to_string()), None, None)
+        .unwrap();
+    assert_eq!(reopened.title, "新标题");
+    let stored = db.get_sticky_note(&note.task_id).unwrap().unwrap();
+    assert_eq!(stored.title, "新标题");
+    let task = db.get_task(&note.task_id).unwrap().unwrap();
+    assert_eq!(task.description, "新标题");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn sticky_note_default_size_is_landscape_and_upgrades_legacy_default() {
     let (db, dir) = temp_db();
     let created = db

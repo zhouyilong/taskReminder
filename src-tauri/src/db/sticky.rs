@@ -115,10 +115,17 @@ impl DbManager {
                 STICKY_NOTE_ITEM_DEFAULT_HEIGHT,
             ),
         };
-        let resolved_title = title
-            .map(|value| value.trim().to_string())
+        // 已有标题以库里为准（v3.2.1）：调用方传来的标题可能取自没刷新的列表，
+        // 用它覆盖会把便签里刚改好的标题改回旧值；只在库里标题为空时才采用。
+        let resolved_title = existing
+            .as_ref()
+            .map(|note| note.title.trim().to_string())
             .filter(|value| !value.is_empty())
-            .or_else(|| existing.as_ref().map(|note| note.title.clone()))
+            .or_else(|| {
+                title
+                    .map(|value| value.trim().to_string())
+                    .filter(|value| !value.is_empty())
+            })
             .unwrap_or_else(|| "待办便签".to_string());
         conn.execute(
             "UPDATE tasks
