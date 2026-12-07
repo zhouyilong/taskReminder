@@ -353,6 +353,8 @@ pub(crate) fn complete_task_by_id(
     state
         .scheduler
         .withdraw_notifications(id, ReminderAction::Completed)?;
+    // 便签卡片、待办清单便签与托盘也会走这里完成待办，需通知主窗口与清单便签刷新。
+    let _ = app.emit("data-updated", ());
     state.sync.notify_local_change()
 }
 
@@ -611,9 +613,15 @@ pub struct TaskOrderPayload {
 
 /// 设置或取消加急（v2.2.5）。
 #[tauri::command]
-pub fn set_task_urgent(state: State<AppState>, id: String, urgent: bool) -> ApiResult<bool> {
+pub fn set_task_urgent(
+    app: tauri::AppHandle,
+    state: State<AppState>,
+    id: String,
+    urgent: bool,
+) -> ApiResult<bool> {
     let changed = into_api(state.db.set_task_urgent(&id, urgent))?;
     if changed {
+        let _ = app.emit("data-updated", ());
         into_api(state.sync.notify_local_change())?;
     }
     Ok(changed)
@@ -621,13 +629,18 @@ pub fn set_task_urgent(state: State<AppState>, id: String, urgent: bool) -> ApiR
 
 /// 拖拽排序：写入一条或多条（重新编号时）待办的手动排序位置。
 #[tauri::command]
-pub fn set_task_order(state: State<AppState>, orders: Vec<TaskOrderPayload>) -> ApiResult<usize> {
+pub fn set_task_order(
+    app: tauri::AppHandle,
+    state: State<AppState>,
+    orders: Vec<TaskOrderPayload>,
+) -> ApiResult<usize> {
     let orders: Vec<(String, f64)> = orders
         .into_iter()
         .map(|item| (item.id, item.sort_order))
         .collect();
     let changed = into_api(state.db.set_task_sort_orders(&orders))?;
     if changed > 0 {
+        let _ = app.emit("data-updated", ());
         into_api(state.sync.notify_local_change())?;
     }
     Ok(changed)

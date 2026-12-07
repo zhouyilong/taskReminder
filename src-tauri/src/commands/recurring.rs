@@ -1,7 +1,7 @@
 //! 循环提醒相关命令：新建、编辑、暂停/恢复、跳过本次、临时提醒、删除与触发预估。
 
 use serde::{Deserialize, Serialize};
-use tauri::State;
+use tauri::{Emitter, State};
 
 use crate::commands::{into_api, ApiResult};
 use crate::kinds::{ReminderAction, RepeatMode, TaskStatus, TaskType};
@@ -94,6 +94,7 @@ pub fn list_recurring_tasks(state: State<AppState>) -> ApiResult<Vec<RecurringTa
 
 #[tauri::command]
 pub fn create_recurring_task(
+    app: tauri::AppHandle,
     state: State<AppState>,
     payload: CreateRecurringPayload,
 ) -> ApiResult<RecurringTask> {
@@ -114,6 +115,8 @@ pub fn create_recurring_task(
     if !task.is_paused {
         into_api(state.scheduler.schedule_recurring(task.clone()))?;
     }
+    // 快速添加窗口与待办清单便签也会新建循环提醒，需通知主窗口刷新。
+    let _ = app.emit("data-updated", ());
     into_api(state.sync.notify_local_change())?;
     Ok(task)
 }
