@@ -20,10 +20,16 @@ export function supportsSyncFeature(
   return !!syncFeatures?.includes(feature);
 }
 
+/**
+ * 点击左上角徽标的动作：`settings` 打开设置（本地模式、需要登录），`sync` 立即与云端同步（已连接），
+ * `switch-local` 一键切回本地模式（已离线），`null` 不响应（合并中、同步中）。
+ */
+export type ModeBadgeAction = "settings" | "sync" | "switch-local" | null;
+
 export interface ModeBadgeView {
   label: string;
   tone: "local" | "connected" | "syncing" | "offline";
-  actionable: boolean;
+  action: ModeBadgeAction;
   title: string;
   /** 正在同步或后台合并时显示加载动效。 */
   busy: boolean;
@@ -107,7 +113,7 @@ export function buildModeBadge(status: CloudStatus | null, options: ModeBadgeOpt
     return {
       label: formatMergeProgress(status.merge),
       tone: "syncing",
-      actionable: false,
+      action: null,
       busy: true,
       title: total
         ? `正在后台将本地数据合并到云端（${done}/${total}），期间可继续使用`
@@ -118,7 +124,7 @@ export function buildModeBadge(status: CloudStatus | null, options: ModeBadgeOpt
     return {
       label: "本地",
       tone: "local",
-      actionable: true,
+      action: "settings",
       busy: false,
       title: "当前为本地模式，点击打开设置可切换至云端模式"
     };
@@ -128,7 +134,7 @@ export function buildModeBadge(status: CloudStatus | null, options: ModeBadgeOpt
     return {
       label: "云端 · 请登录",
       tone: "offline",
-      actionable: true,
+      action: "settings",
       busy: false,
       title: status.error || "云端登录态已失效，点击重新登录或切换至本地模式"
     };
@@ -138,7 +144,7 @@ export function buildModeBadge(status: CloudStatus | null, options: ModeBadgeOpt
     return {
       label: `云端 · 已离线${suffix}`,
       tone: "offline",
-      actionable: true,
+      action: "switch-local",
       busy: false,
       title: `${status.error ? `${status.error}\n` : ""}点击可一键切换至本地模式`
     };
@@ -147,7 +153,7 @@ export function buildModeBadge(status: CloudStatus | null, options: ModeBadgeOpt
     return {
       label: "同步中…",
       tone: "syncing",
-      actionable: false,
+      action: null,
       busy: true,
       title: `正在与云端同步：${displayName}（${status.serverUrl}）`
     };
@@ -155,9 +161,9 @@ export function buildModeBadge(status: CloudStatus | null, options: ModeBadgeOpt
   return {
     label: `云端 · ${displayName}`,
     tone: "connected",
-    actionable: false,
+    action: "sync",
     busy: false,
-    title: `云端已连接：${displayName}（${status.serverUrl}）`
+    title: `云端已连接：${displayName}（${status.serverUrl}），点击立即同步`
   };
 }
 

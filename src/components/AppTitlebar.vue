@@ -151,7 +151,7 @@ const emit = defineEmits<{ (e: "create-sticky-note"): void }>();
 
 const { openSettings } = useSettings();
 const {
-  cloudStatus, isCloudMode, cloudMerging, syncIndicator, modeBadge, startSwitchToLocal, syncCloudNow
+  isCloudMode, cloudMerging, syncIndicator, modeBadge, startSwitchToLocal, syncCloudNow
 } = useCloud();
 const { isLightTheme, toggleTheme } = useUiPrefs();
 const { status, badgeFeedback, badgeChecking, openUpdateDialog, checkAndDownload } = useUpdater();
@@ -183,11 +183,14 @@ const handleVersionClick = async () => {
 
 const handleModeBadgeClick = async () => {
   if (cloudMerging.value) return;
-  if (cloudStatus.value?.mode === "cloud" && cloudStatus.value.state === "offline") {
+  const action = modeBadge.value.action;
+  if (action === "sync") {
+    await handleCloudSync();
+  } else if (action === "switch-local") {
     await startSwitchToLocal();
-    return;
+  } else if (action === "settings") {
+    await openSettings();
   }
-  await openSettings();
 };
 
 const handleCloudSync = async () => {

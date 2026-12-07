@@ -159,6 +159,21 @@ test("每月提醒设置提前几天", async ({ app }) => {
   await expect(app.locator(".table-row", { hasText: "信用卡还款" })).toContainText("（提前 3 天）");
 });
 
+test("v3.2.1：区间间隔的间隔标明单位为分钟", async ({ app }) => {
+  await app.locator(".sidebar").getByText("循环提醒").click();
+  const form = app.locator(".form-card");
+  await form.locator("select").first().selectOption({ label: "区间间隔" });
+  const interval = form.getByLabel("间隔分钟数");
+  await expect(interval).toBeVisible();
+  await expect(form.locator(".field-unit", { hasText: "分钟" })).toBeVisible();
+  await form.locator("input[data-shortcut='new']").fill("活动一下");
+  await interval.fill("45");
+  await form.getByRole("button", { name: "添加提醒" }).click();
+  const [create] = await invokeCalls(app, "create_recurring_task");
+  expect(create.args.payload).toMatchObject({ repeatMode: "INTERVAL_RANGE", intervalMinutes: 45 });
+  await expect(app.locator(".table-row", { hasText: "活动一下" })).toContainText("每 45 分钟");
+});
+
 test("待办点选当前分钟也收起面板并保留新日期与小时", async ({ app }) => {
   await taskRow(app, "写季度报告").dblclick();
   const modal = app.locator(".modal", { has: app.locator(".modal-header", { hasText: "编辑任务" }) });
@@ -595,7 +610,9 @@ test("待办清单便签：列表、添加、完成、打开便签与锚定", as
   await groceries.dblclick();
   const [open] = await invokeCalls(page, "open_sticky_note");
   // 便签放在清单旁边（v2.2.7，位置由后端计算），不再由前端传坐标。
-  expect(open.args.payload).toMatchObject({ taskId: "t-groceries", title: "买菜", besideWindow: "sticky-todo-list" });
+  expect(open.args.payload).toMatchObject({ taskId: "t-groceries", besideWindow: "sticky-todo-list" });
+  // 标题以库里为准（v3.2.1），不再把清单里可能过期的标题传给后端。
+  expect(open.args.payload.title).toBeUndefined();
   expect(open.args.payload.focus).toBeUndefined();
   expect(open.args.payload.defaultX).toBeUndefined();
 
@@ -610,7 +627,7 @@ test("待办清单便签：列表、添加、完成、打开便签与锚定", as
   expect(add.args.payload).toMatchObject({ description: "交周报", tags: ["工作"], reminderTime: `${tomorrow()}T15:00:00` });
   await expect.poll(async () => (await invokeCalls(page, "open_sticky_note")).length).toBe(2);
   const opened = (await invokeCalls(page, "open_sticky_note"))[1];
-  expect(opened.args.payload).toMatchObject({ title: "交周报", focus: true, besideWindow: "sticky-todo-list" });
+  expect(opened.args.payload).toMatchObject({ focus: true, besideWindow: "sticky-todo-list" });
 
   // 勾选后先显示勾与划线，可以撤销；再勾选则延迟后完成并从清单中移除。
   const ideas = page.locator(".todo-sticky-row", { hasText: "读书笔记" });
@@ -858,7 +875,30 @@ test("待办清单便签右键复制标题与打开便签", async ({ todoSticky:
   await row.click({ button: "right" });
   await menu.getByRole("menuitem", { name: "打开便签" }).click();
   const [call] = await invokeCalls(page, "open_sticky_note");
-  expect(call.args.payload).toMatchObject({ title: "买菜", besideWindow: "sticky-todo-list" });
+  expect(call.args.payload).toMatchObject({ taskId: "t-groceries", besideWindow: "sticky-todo-list" });
+});
+
+test("v3.2.1：便签改标题、标记完成后待办清单便签随之刷新", async ({ todoSticky: page }) => {
+  const invoke = (cmd: string, args: Record<string, unknown>) =>
+    page.evaluate(
+      ([name, payload]) =>
+        (window as unknown as { __TAURI_INTERNALS__: { invoke: (c: string, a: unknown) => Promise<unknown> } })
+          .__TAURI_INTERNALS__.invoke(name as string, payload),
+      [cmd, args] as const
+    );
+  await expect(page.locator(".todo-sticky-row", { hasText: "买菜" })).toBeVisible();
+
+  // 另一个便签窗口改了标题：清单显示新标题，双击打开时不带旧标题。
+  await invoke("update_sticky_note_title", { payload: { taskId: "t-groceries", title: "买菜和水果" } });
+  const renamed = page.locator(".todo-sticky-row", { hasText: "买菜和水果" });
+  await expect(renamed).toBeVisible();
+  await renamed.dblclick();
+  const [open] = await invokeCalls(page, "open_sticky_note");
+  expect(open.args.payload.title).toBeUndefined();
+
+  // 便签里“标记完成并关闭”后，清单中不再显示这条待办。
+  await invoke("complete_task", { id: "t-groceries" });
+  await expect(page.locator(".todo-sticky-row", { hasText: "买菜和水果" })).toHaveCount(0);
 });
 
 test("v3.0.0：本地模式切换云端模式（登录 + 合并确认）与管理员账号管理", async ({ app }) => {
@@ -891,6 +931,14 @@ test("v3.0.0：本地模式切换云端模式（登录 + 合并确认）与管�
   await app.locator('.titlebar button[title="立即与云端同步"]').click();
   await expect(app.locator(".mode-badge")).toHaveText("同步中…");
   await expect(app.locator(".mode-badge")).toHaveText("云端 · 管理员");
+
+  // v3.2.1：点击左上角“云端 · 用户名”徽标同样触发一次同步，而不是打开设置
+  const syncCallsBefore = (await invokeCalls(app, "cloud_sync_now")).length;
+  await app.locator(".mode-badge").click();
+  await expect(app.locator(".mode-badge")).toHaveText("同步中…");
+  await expect(app.locator(".mode-badge")).toHaveText("云端 · 管理员");
+  expect((await invokeCalls(app, "cloud_sync_now")).length).toBe(syncCallsBefore + 1);
+  await expect(app.locator(".modal-header", { hasText: "应用设置" })).toHaveCount(0);
 
   // 管理员可在设置中打开“账号管理”并新建用户
   await app.locator('.titlebar button[title="设置"]').click();

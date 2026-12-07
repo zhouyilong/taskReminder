@@ -224,7 +224,7 @@
   - 写入同步表时禁止使用 `INSERT OR REPLACE` / `REPLACE`（会清空未知列），应使用 `UPDATE` 或 `ON CONFLICT DO UPDATE`。
 - **云端同步状态码**：`src/syncStatus.ts` 统一映射云端状态码（`local` / `connected` / `syncing` / `offline` / `auth_required`），禁止按中文文案判断状态。
 - **后台合并（v3.0.6）**：本地数据合并到云端走 `start_cloud_merge`（`CloudSyncService::start_background_merge`），立即返回，结束时发出 `cloud-merge-finished`。第一阶段不持 `sync_lock`、不切换活动库，只把本地快照分批推送；第二阶段持锁用 `changed_sync_rows` 补推期间改动，再切到账号镜像库并拉取。进度经 `CloudStatus.merge` 下发；合并中 `switch_to_cloud` / `switch_to_local` / `logout` / `set_server_url` 一律拒绝（`ensure_not_merging`）。不合并的切换仍走同步命令 `switch_to_cloud`。
-- **左上角全局状态区**：`buildModeBadge` 统一生成徽标（合并进度 > 同步中 > 连接状态）；同步动效由 `useCloud` 的 `syncIndicator` 驱动（后端 `syncing` 状态或前端手动同步，最短展示 800ms），不要在各入口单独做同步动效。新版本提示只在标题栏版本号处（`src/update.ts` 的 `buildVersionBadge`），不再使用全局横幅。
+- **左上角全局状态区**：`buildModeBadge` 统一生成徽标（合并进度 > 同步中 > 连接状态）；同步动效由 `useCloud` 的 `syncIndicator` 驱动（后端 `syncing` 状态或前端手动同步，最短展示 800ms），不要在各入口单独做同步动效。点击徽标的动作由 `ModeBadgeView.action` 决定（v3.2.1：云端已连接时立即同步，本地模式与需要登录时打开设置，离线时一键切回本地）。新版本提示只在标题栏版本号处（`src/update.ts` 的 `buildVersionBadge`），不再使用全局横幅。
 - **凭据存放（`secrets.rs`）**：云端 Refresh Token 在 Windows 上存系统凭据管理器（服务名 `TaskReminderApp`，开发构建 `TaskReminderApp-dev`，条目名 `{设备 ID}:cloud_refresh_token`），`settings.secret_storage` 记为 `keyring`；其他平台或写入失败时回退至本地数据库（`db`）。测试中的 `DbManager::new` 不访问系统凭据库，需要时用 `DbManager::with_secret_store` 注入 `secrets::MemoryStore`。
 
 ### 2. 提醒调度、循环规则与节假日

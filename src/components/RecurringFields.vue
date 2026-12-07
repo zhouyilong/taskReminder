@@ -1,7 +1,16 @@
 <template>
   <template v-if="draft.mode === 'INTERVAL_RANGE'">
-    <label class="field-label">间隔</label>
-    <input class="input" type="number" v-model.number="draft.intervalMinutes" min="1" placeholder="分钟" style="width: 100px" />
+    <label class="field-label">每隔</label>
+    <input
+      class="input"
+      type="number"
+      v-model.number="draft.intervalMinutes"
+      min="1"
+      placeholder="分钟数"
+      aria-label="间隔分钟数"
+      style="width: 80px"
+    />
+    <span class="field-unit">分钟</span>
     <label class="field-label">开始</label>
     <DateTimeInput type="time" v-model="draft.startTime" label="开始时间" style="width: 120px" />
     <label class="field-label">结束</label>

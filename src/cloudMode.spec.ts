@@ -52,6 +52,7 @@ describe("buildModeBadge", () => {
     const badge = buildModeBadge(baseStatus());
     expect(badge.label).toBe("本地");
     expect(badge.tone).toBe("local");
+    expect(badge.action).toBe("settings");
   });
 
   it("renders connected badge with user display name in cloud mode", () => {
@@ -66,6 +67,7 @@ describe("buildModeBadge", () => {
     );
     expect(badge.label).toBe("云端 · 爱丽丝");
     expect(badge.tone).toBe("connected");
+    expect(badge.action).toBe("sync");
   });
 
   it("renders offline warning badge with pending count", () => {
@@ -80,7 +82,7 @@ describe("buildModeBadge", () => {
     );
     expect(badge.label).toBe("云端 · 已离线（3 条待同步）");
     expect(badge.tone).toBe("offline");
-    expect(badge.actionable).toBe(true);
+    expect(badge.action).toBe("switch-local");
   });
 });
 
@@ -91,6 +93,7 @@ describe("global sync indicator", () => {
     const badge = buildModeBadge(baseStatus({ ...cloud, state: "syncing" }));
     expect(badge.label).toBe("同步中…");
     expect(badge.busy).toBe(true);
+    expect(badge.action).toBeNull();
   });
 
   it("keeps syncing while a frontend sync is still held", () => {
@@ -109,6 +112,7 @@ describe("global sync indicator", () => {
     const badge = buildModeBadge(baseStatus({ merge: { done: 50, total: 200 } }));
     expect(badge.label).toBe("正在合并 25%");
     expect(badge.busy).toBe(true);
+    expect(badge.action).toBeNull();
     expect(badge.title).toContain("50/200");
     expect(formatMergeProgress({ done: 0, total: 0 })).toBe("正在合并…");
     expect(formatMergeProgress(null)).toBe("");

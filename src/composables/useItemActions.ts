@@ -26,7 +26,7 @@ export const useItemActions = () => {
 
   const openTaskStickyNote = async (task: Task) => {
     try {
-      await api.openStickyNote({ taskId: task.id, title: task.description });
+      await api.openStickyNote({ taskId: task.id });
     } catch (error) {
       console.error("[main] 打开便签卡片失败", error);
       alert(`打开便签卡片失败：${errorMessage(error)}`);
