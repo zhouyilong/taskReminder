@@ -15,7 +15,8 @@ use crate::db::DbManager;
 use crate::errors::AppError;
 use crate::kinds::{RepeatMode, TaskStatus};
 use crate::models::{
-    RecurringTask, ReminderRecord, RepeatOptions, Task, DEFAULT_AUTO_BACKUP_KEEP, PRIORITY_MAX,
+    RecurringTask, ReminderRecord, RepeatOptions, Task, TimeSession, DEFAULT_AUTO_BACKUP_KEEP,
+    PRIORITY_MAX,
 };
 use crate::recurrence::{self, weekday_mask};
 use crate::time::{self, format_datetime, parse_datetime_any};
@@ -41,6 +42,9 @@ pub struct BackupFile {
     pub recurring_tasks: Vec<RecurringTask>,
     #[serde(default)]
     pub reminder_records: Vec<ReminderRecord>,
+    /// v3.2.2：计时记录；旧备份没有该字段。
+    #[serde(default)]
+    pub time_sessions: Vec<TimeSession>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -103,6 +107,7 @@ pub fn build_backup(db: &DbManager, app_version: &str) -> Result<BackupFile, App
         tasks,
         recurring_tasks: db.list_recurring_tasks()?,
         reminder_records: db.list_reminder_records()?,
+        time_sessions: db.list_time_sessions(None)?,
     })
 }
 
@@ -151,6 +156,10 @@ pub fn import_backup(db: &DbManager, backup: &BackupFile) -> Result<ImportSummar
         .collect();
     let invalid = backup.recurring_tasks.len() - recurring.len();
     let mut summary = db.import_rows(&backup.tasks, &recurring, &backup.reminder_records)?;
+    let sessions = db.import_time_sessions(&backup.time_sessions)?;
+    summary.inserted += sessions.inserted;
+    summary.updated += sessions.updated;
+    summary.skipped += sessions.skipped;
     summary.skipped += invalid;
     Ok(summary)
 }
@@ -1033,6 +1042,7 @@ mod tests {
             }],
             recurring_tasks: vec![weekly, monthly, interval, paused],
             reminder_records: Vec::new(),
+            time_sessions: Vec::new(),
         };
         let (ics, skipped) = render_ics(&backup, "20260927T020000Z");
         assert_eq!(skipped, 2);
@@ -1203,6 +1213,7 @@ mod tests {
             ],
             recurring_tasks: Vec::new(),
             reminder_records: Vec::new(),
+            time_sessions: Vec::new(),
         };
         let (ics, _) = render_ics(&backup, "20260927T020000Z");
         let event = |uid: &str| {

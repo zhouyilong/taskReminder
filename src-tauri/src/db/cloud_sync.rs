@@ -5,7 +5,7 @@ use super::*;
 use task_reminder_core::lww::is_incoming_newer;
 use task_reminder_core::presence::Presence;
 use task_reminder_core::protocol::{
-    SyncChangeSet, SyncRecurringTaskRow, SyncReminderRecordRow, SyncTaskRow,
+    SyncChangeSet, SyncRecurringTaskRow, SyncReminderRecordRow, SyncTaskRow, SyncTimeSessionRow,
 };
 
 #[derive(Clone, Debug, Default)]
@@ -20,11 +20,12 @@ pub struct AppliedChanges {
     pub tasks: usize,
     pub recurring_tasks: usize,
     pub reminder_records: usize,
+    pub time_sessions: usize,
 }
 
 impl AppliedChanges {
     pub fn total(&self) -> usize {
-        self.tasks + self.recurring_tasks + self.reminder_records
+        self.tasks + self.recurring_tasks + self.reminder_records + self.time_sessions
     }
 
     pub fn is_empty(&self) -> bool {
@@ -35,6 +36,7 @@ impl AppliedChanges {
         self.tasks += other.tasks;
         self.recurring_tasks += other.recurring_tasks;
         self.reminder_records += other.reminder_records;
+        self.time_sessions += other.time_sessions;
     }
 }
 
@@ -108,6 +110,26 @@ impl DbManager {
         Ok(rows.filter_map(Result::ok).collect())
     }
 
+    /// 把指定的行登记为待推送（不论当前活动库是否为云端库都写入队列，调用方保证是账号镜像库）。
+    pub fn mark_pending_keys(&self, keys: &[(String, String)]) -> Result<(), AppError> {
+        if keys.is_empty() {
+            return Ok(());
+        }
+        let mut conn = self.get_conn()?;
+        let tx = conn.transaction()?;
+        let now = now_string();
+        for (table, id) in keys {
+            tx.execute(
+                "INSERT INTO pending_mutations (table_name, row_id, updated_at)
+                 VALUES (?1, ?2, ?3)
+                 ON CONFLICT(table_name, row_id) DO UPDATE SET updated_at = excluded.updated_at",
+                params![table, id, now],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     pub fn clear_pending_mutations(&self, keys: &[(String, String)]) -> Result<(), AppError> {
         if keys.is_empty() {
             return Ok(());
@@ -148,13 +170,18 @@ impl DbManager {
                         set.reminder_records.push(row);
                     }
                 }
+                "time_sessions" => {
+                    if let Some(row) = load_sync_session_by_id(&conn, id)? {
+                        set.time_sessions.push(row);
+                    }
+                }
                 _ => {}
             }
         }
         Ok(set)
     }
 
-    /// 从指定 SQLite 文件导出全部 3 张业务表（含墓碑），用于模式切换全量合并。
+    /// 从指定 SQLite 文件导出全部 4 张业务表（含墓碑），用于模式切换全量合并。
     pub fn export_all_sync_rows_from(db_path: &Path) -> Result<SyncChangeSet, AppError> {
         let conn = Connection::open(db_path)?;
         let mut set = SyncChangeSet::default();
@@ -178,6 +205,13 @@ impl DbManager {
             let rows = stmt.query_map([], sync_record_from_row)?;
             for row in rows {
                 set.reminder_records.push(row?);
+            }
+        }
+        if crate::sync_schema::has_table(&conn, "time_sessions")? {
+            let mut stmt = conn.prepare(SELECT_SYNC_SESSION_SQL)?;
+            let rows = stmt.query_map([], sync_session_from_row)?;
+            for row in rows {
+                set.time_sessions.push(row?);
             }
         }
         Ok(set)
@@ -275,6 +309,19 @@ impl DbManager {
                 applied.reminder_records += 1;
             }
         }
+        for row in &changes.time_sessions {
+            let existing = load_sync_session_by_id(&tx, &row.id)?;
+            let should = should_apply_remote(
+                existing.as_ref(),
+                row,
+                SyncTimeSessionRow::compare_time,
+                |a, b| a == b,
+            );
+            if should {
+                upsert_sync_session(&tx, row)?;
+                applied.time_sessions += 1;
+            }
+        }
 
         tx.commit()?;
         Ok(applied)
@@ -346,6 +393,59 @@ const SELECT_SYNC_RECORD_SQL: &str =
     "SELECT id, reminder_id, description, type, trigger_time, close_time, action,
             updated_at, deleted_at
      FROM reminder_records";
+
+const SELECT_SYNC_SESSION_SQL: &str =
+    "SELECT id, task_id, description, kind, started_at, ended_at, duration_seconds,
+            planned_seconds, completed, updated_at, deleted_at
+     FROM time_sessions";
+
+fn sync_session_from_row(row: &rusqlite::Row<'_>) -> Result<SyncTimeSessionRow, rusqlite::Error> {
+    super::time_sessions::session_from_row(row)
+}
+
+fn load_sync_session_by_id(
+    conn: &Connection,
+    id: &str,
+) -> Result<Option<SyncTimeSessionRow>, AppError> {
+    let sql = format!("{} WHERE id = ?", SELECT_SYNC_SESSION_SQL);
+    Ok(conn
+        .query_row(&sql, [id], sync_session_from_row)
+        .optional()?)
+}
+
+fn upsert_sync_session(conn: &Connection, row: &SyncTimeSessionRow) -> Result<(), AppError> {
+    conn.execute(
+        "INSERT INTO time_sessions (
+            id, task_id, description, kind, started_at, ended_at, duration_seconds,
+            planned_seconds, completed, updated_at, deleted_at
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+        ON CONFLICT(id) DO UPDATE SET
+            task_id = excluded.task_id,
+            description = excluded.description,
+            kind = excluded.kind,
+            started_at = excluded.started_at,
+            ended_at = excluded.ended_at,
+            duration_seconds = excluded.duration_seconds,
+            planned_seconds = excluded.planned_seconds,
+            completed = excluded.completed,
+            updated_at = excluded.updated_at,
+            deleted_at = excluded.deleted_at",
+        params![
+            row.id,
+            row.task_id,
+            row.description,
+            row.kind.as_str(),
+            row.started_at,
+            row.ended_at,
+            row.duration_seconds,
+            row.planned_seconds,
+            i64::from(row.completed),
+            row.updated_at,
+            row.deleted_at,
+        ],
+    )?;
+    Ok(())
+}
 
 fn sync_task_from_row(row: &rusqlite::Row<'_>) -> Result<SyncTaskRow, rusqlite::Error> {
     Ok(SyncTaskRow {

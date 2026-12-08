@@ -7,6 +7,7 @@ mod cloud;
 mod commands;
 mod db;
 mod errors;
+mod focus;
 mod holiday_update;
 mod holidays;
 mod http;
@@ -19,6 +20,7 @@ mod quick_add;
 mod quiet_hours;
 mod recurrence;
 mod reminder_points;
+mod review;
 mod scheduler;
 mod secrets;
 mod shortcuts;
@@ -37,8 +39,8 @@ use tauri::Manager;
 
 use crate::cloud::CloudSyncService;
 use crate::commands::{
-    chat, cloud as cloud_cmd, data, notification, recurring, settings, sticky, system, tasks,
-    trash, updater as update_cmd,
+    chat, cloud as cloud_cmd, data, focus as focus_cmd, notification, recurring,
+    review as review_cmd, settings, sticky, system, tasks, trash, updater as update_cmd,
 };
 use crate::db::DbManager;
 use crate::errors::AppError;
@@ -69,6 +71,7 @@ fn main() {
             tasks::rename_project,
             tasks::set_task_order,
             tasks::set_task_urgent,
+            tasks::set_task_quadrant,
             recurring::create_recurring_task,
             recurring::update_recurring_task,
             recurring::pause_recurring_task,
@@ -176,7 +179,19 @@ fn main() {
             chat::chat_get_preferences,
             chat::chat_set_preferences,
             chat::chat_set_active_conversation,
-            chat::chat_open_link
+            chat::chat_open_link,
+            focus_cmd::get_focus_state,
+            focus_cmd::focus_start,
+            focus_cmd::focus_pause,
+            focus_cmd::focus_resume,
+            focus_cmd::focus_stop,
+            focus_cmd::focus_skip_break,
+            focus_cmd::save_focus_prefs,
+            focus_cmd::list_time_sessions,
+            focus_cmd::delete_time_session,
+            review_cmd::get_review_status,
+            review_cmd::save_review_prefs,
+            review_cmd::mark_review_shown
         ])
         .setup(|app| {
             let result: Result<(), AppError> = (|| {
@@ -227,6 +242,8 @@ fn main() {
                 scheduler.schedule_existing()?;
                 scheduler.start_watchdog();
                 maintenance::start_maintenance(db.clone());
+                let focus = focus::FocusService::new(app_handle.clone(), db.clone(), sync.clone());
+                let review = review::ReviewService::new(app_handle.clone(), db.clone());
 
                 let mut settings = db.load_settings()?;
                 let autostart_enabled = autostart::is_autostart_enabled().unwrap_or(false);
@@ -253,6 +270,8 @@ fn main() {
                     db,
                     scheduler,
                     sync,
+                    focus,
+                    review,
                     updater: updater.clone(),
                     instance_lock: Arc::new(Mutex::new(Some(instance_lock))),
                     ui_state: Arc::new(Mutex::new(None)),

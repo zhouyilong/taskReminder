@@ -39,8 +39,9 @@ use crate::routes::admin::escape_like;
 use crate::routes::clamp_page;
 use crate::routes::sync::{
     fetch_existing_records, fetch_existing_recurring, fetch_existing_tasks, record_from_row,
-    recurring_from_row, task_from_row, upsert_records_batch, upsert_recurring_batch,
-    upsert_tasks_batch, SELECT_RECORD_COLS, SELECT_RECURRING_COLS, SELECT_TASK_COLS,
+    recurring_from_row, session_from_row, task_from_row, upsert_records_batch,
+    upsert_recurring_batch, upsert_tasks_batch, SELECT_RECORD_COLS, SELECT_RECURRING_COLS,
+    SELECT_SESSION_COLS, SELECT_TASK_COLS,
 };
 use crate::routes::DEFAULT_PAGE_SIZE;
 use crate::state::AppState;
@@ -313,12 +314,23 @@ pub async fn export(
     .iter()
     .map(|r| record_from_row(r).map(|(row, _)| row))
     .collect::<Result<Vec<_>, _>>()?;
+    let time_sessions = sqlx::query(&format!(
+        "SELECT {} FROM time_sessions WHERE user_id = ? ORDER BY started_at",
+        SELECT_SESSION_COLS
+    ))
+    .bind(&user_id)
+    .fetch_all(&state.pool)
+    .await?
+    .iter()
+    .map(|r| session_from_row(r).map(|(row, _)| row))
+    .collect::<Result<Vec<_>, _>>()?;
 
     let now = Utc::now();
     let counts = json!({
         "tasks": tasks.len(),
         "recurringTasks": recurring_tasks.len(),
         "reminderRecords": reminder_records.len(),
+        "timeSessions": time_sessions.len(),
     });
     let export = UserDataExport {
         schema_version: SCHEMA_VERSION.to_string(),
@@ -333,6 +345,7 @@ pub async fn export(
             tasks,
             recurring_tasks,
             reminder_records,
+            time_sessions,
         },
     };
     audit::record(

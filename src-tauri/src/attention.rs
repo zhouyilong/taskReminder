@@ -222,6 +222,9 @@ pub struct AttentionPayload {
     /// 提醒弹窗的主题设置（`system` / `app` / `light` / `dark`），横幅跟随它。
     pub theme: String,
     pub popup_direction: String,
+    /// 横幅右侧的提示文字（v3.2.2 专注提示用）；为空时按弹窗方向生成。
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub hint: String,
 }
 
 /// 效果的设置，来自 `AppSettings` 或设置界面中的草稿（预览）。
@@ -254,7 +257,27 @@ impl AttentionPayload {
             preview: false,
             theme: options.theme.clone(),
             popup_direction: "here".to_string(),
+            hint: String::new(),
         })
+    }
+
+    /// 专注计时的提示（v3.2.2）：“该休息了”等。不对应提醒弹窗，提示文字直接写在横幅上。
+    pub fn for_focus(options: &EffectOptions, title: &str, body: &str) -> Self {
+        Self {
+            effect: normalize_effect(&options.effect),
+            until_handled: false,
+            intensity: normalize_intensity(options.intensity),
+            color: normalize_color(&options.color),
+            reminder_type: "FOCUS".to_string(),
+            description: title.to_string(),
+            scheduled_time: None,
+            count: 0,
+            repeat: false,
+            preview: false,
+            theme: options.theme.clone(),
+            popup_direction: "here".to_string(),
+            hint: body.to_string(),
+        }
     }
 
     pub fn preview(options: &EffectOptions) -> Self {
@@ -271,6 +294,7 @@ impl AttentionPayload {
             preview: true,
             theme: options.theme.clone(),
             popup_direction: "here".to_string(),
+            hint: String::new(),
         }
     }
 }

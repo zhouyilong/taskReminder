@@ -44,6 +44,77 @@ impl DbManager {
         Ok(state)
     }
 
+    fn settings_text(&self, column: &str) -> Result<String, AppError> {
+        let conn = self.get_settings_conn()?;
+        let value: Option<String> = conn
+            .query_row(
+                &format!("SELECT {} FROM settings WHERE id = 1", column),
+                [],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(value.unwrap_or_default())
+    }
+
+    fn save_settings_json<T: serde::Serialize>(
+        &self,
+        column: &str,
+        value: &T,
+    ) -> Result<(), AppError> {
+        let json = serde_json::to_string(value)
+            .map_err(|e| AppError::System(format!("保存设置失败: {}", e)))?;
+        let conn = self.get_settings_conn()?;
+        conn.execute(
+            &format!("UPDATE settings SET {} = ? WHERE id = 1", column),
+            [json],
+        )?;
+        Ok(())
+    }
+
+    /// 番茄钟偏好（v3.2.2，本机设置）。
+    pub fn focus_prefs(&self) -> Result<crate::focus::FocusPrefs, AppError> {
+        Ok(crate::focus::FocusPrefs::parse(
+            &self.settings_text("focus_prefs")?,
+        ))
+    }
+
+    pub fn save_focus_prefs(&self, prefs: &crate::focus::FocusPrefs) -> Result<(), AppError> {
+        self.save_settings_json("focus_prefs", prefs)
+    }
+
+    /// 进行中的计时（v3.2.2，本机设置）。
+    pub fn focus_state(&self) -> Result<crate::focus::FocusState, AppError> {
+        Ok(crate::focus::FocusState::parse(
+            &self.settings_text("focus_state")?,
+        ))
+    }
+
+    pub fn save_focus_state(&self, state: &crate::focus::FocusState) -> Result<(), AppError> {
+        self.save_settings_json("focus_state", state)
+    }
+
+    /// 回顾偏好（v3.2.2，本机设置）。
+    pub fn review_prefs(&self) -> Result<crate::review::ReviewPrefs, AppError> {
+        Ok(crate::review::ReviewPrefs::parse(
+            &self.settings_text("review_prefs")?,
+        ))
+    }
+
+    pub fn save_review_prefs(&self, prefs: &crate::review::ReviewPrefs) -> Result<(), AppError> {
+        self.save_settings_json("review_prefs", prefs)
+    }
+
+    /// 已看过哪天、哪周的回顾（v3.2.2，本机设置）。
+    pub fn review_state(&self) -> Result<crate::review::ReviewState, AppError> {
+        Ok(crate::review::ReviewState::parse(
+            &self.settings_text("review_state")?,
+        ))
+    }
+
+    pub fn save_review_state(&self, state: &crate::review::ReviewState) -> Result<(), AppError> {
+        self.save_settings_json("review_state", state)
+    }
+
     /// 是否开启便签贴边吸附。
     #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
     pub fn sticky_snap_enabled(&self) -> Result<bool, AppError> {

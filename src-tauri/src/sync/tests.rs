@@ -101,3 +101,45 @@ fn dual_db_hot_switch_preserves_device_settings_and_isolates_business_data() {
 
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// v3.2.2：源库来自旧版本、没有 `time_sessions` 表时，合并跳过该表并保留本机的计时记录；
+/// 本机库缺这张表时（更旧的库）先建表。
+#[test]
+fn merge_skips_time_sessions_missing_from_an_older_database() {
+    let dir = temp_dir("sessions");
+    let local_path = dir.join("local.db");
+    let remote_path = dir.join("remote.db");
+    let _local_db = DbManager::new(local_path.clone()).unwrap();
+    let conn_l = Connection::open(&local_path).unwrap();
+    conn_l
+        .execute(
+            "INSERT INTO time_sessions (id, kind, started_at, ended_at, duration_seconds, updated_at)
+             VALUES ('s1', 'POMODORO', '2026-12-07T09:00:00', '2026-12-07T09:25:00', 1500, '2026-12-07T09:25:00')",
+            [],
+        )
+        .unwrap();
+    drop(conn_l);
+
+    // 旧版本的源库：只有最初的表结构。
+    let conn_r = Connection::open(&remote_path).unwrap();
+    conn_r
+        .execute_batch(include_str!("../../migrations/V1.1.0__initial_schema.sql"))
+        .unwrap();
+    drop(conn_r);
+
+    merge_databases(&local_path, &remote_path).unwrap();
+    let conn_l = Connection::open(&local_path).unwrap();
+    let count: i64 = conn_l
+        .query_row("SELECT COUNT(*) FROM time_sessions", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(count, 1);
+
+    // 反过来：本机是旧库、源库有计时记录时，先建表再合并。
+    merge_databases(&remote_path, &local_path).unwrap();
+    let conn_r = Connection::open(&remote_path).unwrap();
+    let count: i64 = conn_r
+        .query_row("SELECT COUNT(*) FROM time_sessions", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(count, 1);
+    let _ = std::fs::remove_dir_all(&dir);
+}

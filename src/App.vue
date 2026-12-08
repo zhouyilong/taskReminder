@@ -27,6 +27,7 @@
     <AccountProfileModal />
     <ChatCreateGroupModal />
     <ChatGroupModal />
+    <ReviewModal />
     <CloudAuthOverlay />
     <!-- 放在最后：确认框需要叠在设置类弹窗之上。 -->
     <SharedDialogs />
@@ -65,6 +66,13 @@ import StickiesView from "./views/StickiesView.vue";
 import RecordsView from "./views/RecordsView.vue";
 import StatsView from "./views/StatsView.vue";
 import TrashView from "./views/TrashView.vue";
+import QuadrantView from "./views/QuadrantView.vue";
+import FocusView from "./views/FocusView.vue";
+import ReviewModal from "./components/ReviewModal.vue";
+import { useFocus } from "./composables/useFocus";
+import { useNavigation } from "./composables/useNavigation";
+import { useReview } from "./composables/useReview";
+import { playChime } from "./notificationSound";
 import { api } from "./api";
 import { errorMessage, isLinuxPlatform } from "./format";
 import { resolveShortcut, VIEW_SHORTCUT_EVENT, type ShortcutAction } from "./keyboard";
@@ -90,6 +98,8 @@ const VIEWS: Record<TabKey, Component> = {
   stats: StatsView,
   trash: TrashView,
   chat: ChatView,
+  quadrant: QuadrantView,
+  focus: FocusView,
 };
 
 const storedTab = safeStorage.getItem("activeTab");
@@ -109,6 +119,23 @@ const { loadSettings, applyQuickAddShortcut, openSettings } = useSettings();
 const { cloudStatus, refreshCloudStatus, handleMergeFinished } = useCloud();
 const { openSearch } = useSearchPalette();
 const { initializeChat } = useChat();
+const { initializeFocus } = useFocus();
+const { maybeShowReview } = useReview();
+const { requestedTab } = useNavigation();
+
+// 其他组件请求切换页签（如右键“开始专注”、回顾卡片的“去四象限”）。
+watch(requestedTab, tab => {
+  if (tab) {
+    activeTab.value = tab;
+    requestedTab.value = null;
+  }
+});
+
+// 主窗口重新获得焦点时（例如第二天早上打开）检查是否该弹出回顾。
+const handleWindowFocus = () => {
+  void maybeShowReview();
+};
+window.addEventListener("focus", handleWindowFocus);
 
 // 切回本地模式时聊天入口消失，停在聊天页则回到“今天”。状态尚未读到时不处理。
 watch(
@@ -198,6 +225,7 @@ window.addEventListener("keydown", handleShortcut);
 onMounted(async () => {
   // 聊天自行随云端账号加载，不排在下面的初始化后面。
   void initializeChat();
+  void initializeFocus();
   try {
     const { getVersion } = await import("@tauri-apps/api/app");
     appVersion.value = await getVersion();
@@ -242,10 +270,18 @@ onMounted(async () => {
     await checkForUpdates();
   });
   await listenSafely("tray-ready-update", () => openUpdateDialog("install"));
+  // 专注计时到点（v3.2.2）：系统通知由后端发出，提示音在这里播放。
+  await listenSafely<{ sound?: boolean }>("focus-alert", payload => {
+    if (payload?.sound) playChime();
+  });
+  // 下班时间到点（v3.2.2）：后端已显示主窗口，这里决定弹出哪张回顾。
+  await listenSafely("review-due", () => maybeShowReview());
+  await maybeShowReview();
 });
 
 onBeforeUnmount(() => {
   window.removeEventListener("keydown", handleShortcut);
+  window.removeEventListener("focus", handleWindowFocus);
   unlisteners.forEach(unlisten => unlisten());
 });
 </script>

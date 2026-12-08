@@ -9,7 +9,8 @@ use rusqlite::{params_from_iter, types::Value, Connection};
 
 use crate::errors::AppError;
 use crate::sync_schema::{
-    adopt_remote_columns, ensure_sync_columns, quote_ident, table_columns, SyncTable, SYNC_TABLES,
+    adopt_remote_columns, ensure_sync_columns, has_table, quote_ident, table_columns, SyncTable,
+    SYNC_TABLES,
 };
 
 mod merge;

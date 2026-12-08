@@ -31,7 +31,12 @@ export interface AttentionPayload {
   theme: string;
   /** 提醒弹窗所在屏幕相对于本屏的方向。 */
   popupDirection: PopupDirection | string;
+  /** 横幅右侧的提示文字（v3.2.2 专注提示用）；为空时按弹窗方向生成。 */
+  hint?: string;
 }
+
+/** 专注计时的提示（v3.2.2，如“该休息了”）：不对应提醒弹窗。 */
+export const FOCUS_REMINDER_TYPE = "FOCUS";
 
 /** 队列变化时后端推送的更新（`attention-queue` 事件）。 */
 export type AttentionQueueUpdate = Pick<AttentionPayload, "reminderType" | "description" | "scheduledTime" | "count">;
@@ -211,6 +216,7 @@ export const attentionEyebrow = (
   now: Date
 ): string => {
   if (payload.preview) return "效果预览";
+  if (payload.reminderType === FOCUS_REMINDER_TYPE) return "专注";
   const kind = payload.reminderType === "RECURRING" ? "循环提醒" : "任务提醒";
   const missed = missedLabel(payload.scheduledTime, now);
   if (payload.repeat) return `${kind} · 还没有处理`;
@@ -230,6 +236,9 @@ const DIRECTION_LABELS: Record<string, string> = {
 };
 
 /** 横幅提示：去哪块屏幕处理，以及队列中还有几条。 */
+export const bannerHint = (payload: Pick<AttentionPayload, "hint" | "popupDirection" | "count">): string =>
+  payload.hint || popupHint(payload.popupDirection, payload.count);
+
 export const popupHint = (direction: string, count: number): string => {
   const where = DIRECTION_LABELS[direction] ? `提醒窗口在${DIRECTION_LABELS[direction]}屏幕` : "在右下角处理";
   return count > 1 ? `${where} · 共 ${count} 条` : where;
@@ -266,6 +275,7 @@ export const normalizeAttentionPayload = (raw: unknown): AttentionPayload | null
     repeat: value.repeat === true,
     preview: value.preview === true,
     theme: typeof value.theme === "string" ? value.theme : "app",
-    popupDirection: typeof value.popupDirection === "string" ? value.popupDirection : "here"
+    popupDirection: typeof value.popupDirection === "string" ? value.popupDirection : "here",
+    hint: typeof value.hint === "string" ? value.hint : ""
   };
 };

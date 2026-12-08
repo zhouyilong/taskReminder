@@ -489,6 +489,7 @@ async fn data_maintenance_follows_sync_rules() {
                 sample_record("rr-2", "2026-06-01T09:00:00"),
                 sample_record("rr-3", "2026-11-01T09:00:00"),
             ],
+            ..Default::default()
         },
     };
     let (st, bytes) = send_json(

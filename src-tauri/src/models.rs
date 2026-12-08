@@ -11,7 +11,11 @@ pub use task_reminder_core::models::{
     TODO_STICKY_MIN_WIDTH, TODO_STICKY_WIDTH,
 };
 
+pub use crate::kinds::TimeSessionKind;
 use crate::kinds::{AppMode, ReminderKind};
+
+/// 计时记录（v3.2.2）：界面与同步共用同一结构。
+pub type TimeSession = task_reminder_core::protocol::SyncTimeSessionRow;
 
 #[derive(Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]

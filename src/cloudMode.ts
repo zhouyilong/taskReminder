@@ -5,6 +5,8 @@ import type { AppMode, BusinessDataCounts, CloudStatus } from "./types";
 export const SYNC_FEATURE_TASK_REMINDER_OFFSETS = "task.reminderOffsets";
 /** 循环提醒附加参数（v3.2.0），与 `SYNC_FEATURE_RECURRING_REPEAT_OPTIONS` 一致。 */
 export const SYNC_FEATURE_RECURRING_REPEAT_OPTIONS = "recurring.repeatOptions";
+/** 计时记录同步表（v3.2.2），与 `SYNC_FEATURE_TIME_SESSIONS` 一致。 */
+export const SYNC_FEATURE_TIME_SESSIONS = "time.sessions";
 
 /**
  * 能否使用依赖某个同步字段的功能：本地模式总是可以；云端模式要求服务端在健康接口的

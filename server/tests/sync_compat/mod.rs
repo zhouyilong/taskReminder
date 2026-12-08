@@ -305,3 +305,139 @@ async fn legacy_clients_never_erase_new_columns() {
     assert!(pulled.tasks.iter().all(|t| t.id != "t-3"));
     assert!(pulled.recurring_tasks.iter().all(|r| r.id != "r-2"));
 }
+
+/// v3.2.2 计时记录：推送、LWW、拉取与合并；旧格式变更集（没有 `timeSessions`）照常可用。
+#[tokio::test]
+async fn time_sessions_round_trip_through_push_pull_and_merge() {
+    use task_reminder_core::kinds::TimeSessionKind;
+    use task_reminder_core::protocol::{
+        SyncMergeRequest, SyncMergeResponse, SyncTimeSessionRow, SYNC_FEATURE_TIME_SESSIONS,
+    };
+
+    let _database = TEST_DATABASE.lock().await;
+    let Some(TestApp { app, .. }) = setup_test_app().await else {
+        eprintln!("跳过 MySQL 集成测试：未设置 TEST_DATABASE_URL");
+        return;
+    };
+
+    let (st, bytes) = send_json::<()>(&app, Method::GET, "/api/v1/health", None, None).await;
+    assert_eq!(st, StatusCode::OK);
+    let health: HealthResponse = parse_json(&bytes);
+    assert!(health
+        .sync_features
+        .contains(&SYNC_FEATURE_TIME_SESSIONS.to_string()));
+
+    let (st, bytes) = send_json(
+        &app,
+        Method::POST,
+        "/api/v1/auth/login",
+        None,
+        Some(&LoginRequest {
+            username: "admin".to_string(),
+            password: "AdminPass123!".to_string(),
+            device_id: "dev-focus".to_string(),
+            device_name: "Focus".to_string(),
+        }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let auth: AuthTokenResponse = parse_json(&bytes);
+    let token = auth.access_token.as_str();
+
+    let session = |id: &str, duration: i64, updated_at: &str| SyncTimeSessionRow {
+        id: id.to_string(),
+        task_id: Some("t-1".to_string()),
+        description: "写周报".to_string(),
+        kind: TimeSessionKind::Pomodoro,
+        started_at: "2026-12-07T09:00:00".to_string(),
+        ended_at: "2026-12-07T09:25:00".to_string(),
+        duration_seconds: duration,
+        planned_seconds: Some(1500),
+        completed: true,
+        updated_at: Some(updated_at.to_string()),
+        deleted_at: None,
+    };
+
+    // 1. 推送两条计时记录
+    let push = SyncPushRequest {
+        device_id: "dev-focus".to_string(),
+        changes: SyncChangeSet {
+            time_sessions: vec![
+                session("s-1", 1500, "2026-12-07T09:25:00"),
+                session("s-2", 600, "2026-12-07T09:25:00"),
+            ],
+            ..Default::default()
+        },
+    };
+    let (st, bytes) = send_json(
+        &app,
+        Method::POST,
+        "/api/v1/sync/push",
+        Some(token),
+        Some(&push),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{}", String::from_utf8_lossy(&bytes));
+    let pushed: SyncPushResponse = parse_json(&bytes);
+    assert_eq!(pushed.accepted, 2);
+
+    // 2. 较旧的版本被拒绝并返回服务端版本；较新的墓碑被接受
+    let mut stale = session("s-1", 1, "2026-12-07T09:00:00");
+    stale.updated_at = Some("2026-12-07T09:00:00".to_string());
+    let mut deleted = session("s-2", 600, "2026-12-07T10:00:00");
+    deleted.deleted_at = Some("2026-12-07T10:00:00".to_string());
+    let (st, bytes) = send_json(
+        &app,
+        Method::POST,
+        "/api/v1/sync/push",
+        Some(token),
+        Some(&SyncPushRequest {
+            device_id: "dev-focus".to_string(),
+            changes: SyncChangeSet {
+                time_sessions: vec![stale, deleted],
+                ..Default::default()
+            },
+        }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let resp: SyncPushResponse = parse_json(&bytes);
+    assert_eq!((resp.accepted, resp.rejected), (1, 1));
+    assert_eq!(resp.server_wins.time_sessions[0].duration_seconds, 1500);
+
+    // 3. 拉取得到最新版本
+    let changes = pull_all(&app, token).await;
+    let pulled: Vec<&SyncTimeSessionRow> = changes.time_sessions.iter().collect();
+    assert_eq!(pulled.len(), 2);
+    let s1 = pulled.iter().find(|s| s.id == "s-1").unwrap();
+    assert_eq!(s1.kind, TimeSessionKind::Pomodoro);
+    assert_eq!(s1.planned_seconds, Some(1500));
+    assert!(pulled
+        .iter()
+        .any(|s| s.id == "s-2" && s.deleted_at.is_some()));
+
+    // 4. 旧格式的推送（没有 timeSessions）不影响已有计时记录
+    let (st, _) = push_raw(&app, token, vec![], vec![]).await;
+    assert_eq!(st, StatusCode::OK);
+
+    // 5. 合并接口返回仅服务端存在的计时记录，并接受新的
+    let (st, bytes) = send_json(
+        &app,
+        Method::POST,
+        "/api/v1/sync/merge",
+        Some(token),
+        Some(&SyncMergeRequest {
+            device_id: "dev-focus".to_string(),
+            changes: SyncChangeSet {
+                time_sessions: vec![session("s-3", 300, "2026-12-07T11:00:00")],
+                ..Default::default()
+            },
+        }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{}", String::from_utf8_lossy(&bytes));
+    let merged: SyncMergeResponse = parse_json(&bytes);
+    assert_eq!(merged.summary.uploaded, 1);
+    assert_eq!(merged.remote_changes.time_sessions.len(), 2);
+    assert_eq!(pull_all(&app, token).await.time_sessions.len(), 3);
+}

@@ -563,3 +563,85 @@ export type ChatEvent =
   | { type: "conversation_updated"; conversationId: string; change: ChatConversationChange }
   | { type: "conversation_read"; conversationId: string; userId: string; lastReadMsgId: number }
   | { type: "presence_changed"; userId: string; online: boolean };
+
+/** 计时记录（v3.2.2）：一个已结束的番茄钟专注段或正计时。 */
+export type TimeSessionKind = "POMODORO" | "STOPWATCH" | string;
+
+export interface TimeSession {
+  id: string;
+  taskId?: string | null;
+  /** 开始时待办标题的快照；未关联待办时为说明（可为空）。 */
+  description: string;
+  kind: TimeSessionKind;
+  startedAt: string;
+  endedAt: string;
+  /** 实际计时秒数（不含暂停）。 */
+  durationSeconds: number;
+  /** 番茄钟的计划秒数；正计时为空。 */
+  plannedSeconds?: number | null;
+  /** 番茄是否完整结束（中途停止为 false）。 */
+  completed: boolean;
+  updatedAt?: string | null;
+  deletedAt?: string | null;
+}
+
+export type FocusPhase = "idle" | "focus" | "short_break" | "long_break" | "stopwatch";
+export type FocusMode = "pomodoro" | "stopwatch";
+export type FocusStatus = "idle" | "running" | "paused" | "waiting";
+
+export interface FocusPrefs {
+  focusMinutes: number;
+  shortBreakMinutes: number;
+  longBreakMinutes: number;
+  longBreakEvery: number;
+  autoStartBreak: boolean;
+  autoStartFocus: boolean;
+  /** 正计时连续多少分钟提醒休息，0 为关闭。 */
+  restReminderMinutes: number;
+  breakEffect: boolean;
+  notify: boolean;
+}
+
+export interface FocusState {
+  phase: FocusPhase;
+  taskId?: string | null;
+  description: string;
+  startedAt?: string | null;
+  runningSince?: string | null;
+  elapsedBefore: number;
+  targetSeconds: number;
+  cycleCount: number;
+  restNudges: number;
+  heartbeat?: string | null;
+}
+
+/** 后端计时快照（`focus-status` 事件与各计时命令的返回值）。 */
+export interface FocusSnapshot {
+  state: FocusState;
+  prefs: FocusPrefs;
+  status: FocusStatus;
+  elapsedSeconds: number;
+  remainingSeconds?: number | null;
+}
+
+export interface ReviewPrefs {
+  onFirstOpen: boolean;
+  weekly: boolean;
+  /** 下班时间 HH:MM，空为不设置。 */
+  offworkTime: string;
+  workdaysOnly: boolean;
+}
+
+export interface ReviewState {
+  /** 看过的最近一天的回顾（YYYY-MM-DD）。 */
+  daily: string;
+  /** 看过的最近一周回顾的周一（YYYY-MM-DD）。 */
+  weekly: string;
+}
+
+export interface ReviewStatus {
+  prefs: ReviewPrefs;
+  state: ReviewState;
+  todayIsWorkday: boolean;
+  today: string;
+}

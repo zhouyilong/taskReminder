@@ -38,6 +38,7 @@ mod recurring;
 mod settings;
 mod sticky;
 mod tasks;
+mod time_sessions;
 mod tombstones;
 
 pub use cloud_sync::AppliedChanges;
@@ -46,6 +47,7 @@ pub(crate) use migrations::create_schema_up_to;
 #[cfg(test)]
 use migrations::execute_sql_script;
 pub use tasks::{TaskBatchOp, TaskMeta};
+pub use time_sessions::NewTimeSession;
 
 /// 墓碑（软删除行）的保留天数。云端模式保留更久，
 /// 让较长时间未同步的设备也能收到删除，而不是把旧数据重新上传“复活”。
