@@ -300,6 +300,28 @@ impl DbManager {
         Ok(changed > 0)
     }
 
+    /// 四象限拖动（v3.2.2）：在一条 `UPDATE` 中写入优先级与加急，只刷新一次 `updated_at`；
+    /// 两者都没变时不写库。
+    pub fn set_task_quadrant(
+        &self,
+        task_id: &str,
+        priority: i64,
+        urgent: bool,
+    ) -> Result<bool, AppError> {
+        let conn = self.get_conn()?;
+        let priority = normalize_priority(priority);
+        let changed = conn.execute(
+            "UPDATE tasks SET priority = ?1, urgent = ?2, updated_at = ?3
+             WHERE id = ?4 AND deleted_at IS NULL
+               AND (priority IS NOT ?1 OR urgent IS NOT ?2)",
+            params![priority, i64::from(urgent), now_string(), task_id],
+        )?;
+        if changed > 0 {
+            self.mark_pending(&conn, "tasks", task_id)?;
+        }
+        Ok(changed > 0)
+    }
+
     /// 写入手动排序位置（拖拽排序，可能同时给多条重新编号），只写确实变化的行。
     pub fn set_task_sort_orders(&self, orders: &[(String, f64)]) -> Result<usize, AppError> {
         let mut conn = self.get_conn()?;

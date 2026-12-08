@@ -1,5 +1,11 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
+  FocusMode,
+  FocusPrefs,
+  FocusSnapshot,
+  ReviewPrefs,
+  ReviewStatus,
+  TimeSession,
   TaskBatchPayload,
   Task,
   RecurringTask,
@@ -538,5 +544,47 @@ export const api = {
   },
   async chatOpenLink(url: string): Promise<void> {
     return invoke("chat_open_link", { url });
+  },
+  /** 四象限拖动（v3.2.2）：同时写入优先级与加急。 */
+  async setTaskQuadrant(id: string, priority: number, urgent: boolean): Promise<boolean> {
+    return invoke("set_task_quadrant", { id, priority, urgent });
+  },
+  async getFocusState(): Promise<FocusSnapshot> {
+    return invoke("get_focus_state");
+  },
+  /** 开始番茄钟或正计时；关联待办时以待办标题为准。正在进行的计时先结束并记录。 */
+  async focusStart(payload: { mode: FocusMode; taskId?: string | null; description?: string }): Promise<FocusSnapshot> {
+    return invoke("focus_start", { payload });
+  },
+  async focusPause(): Promise<FocusSnapshot> {
+    return invoke("focus_pause");
+  },
+  async focusResume(): Promise<FocusSnapshot> {
+    return invoke("focus_resume");
+  },
+  async focusStop(): Promise<FocusSnapshot> {
+    return invoke("focus_stop");
+  },
+  async focusSkipBreak(): Promise<FocusSnapshot> {
+    return invoke("focus_skip_break");
+  },
+  async saveFocusPrefs(prefs: FocusPrefs): Promise<FocusSnapshot> {
+    return invoke("save_focus_prefs", { prefs });
+  },
+  async listTimeSessions(since?: string | null): Promise<TimeSession[]> {
+    return invoke("list_time_sessions", { since: since ?? null });
+  },
+  async deleteTimeSession(id: string): Promise<boolean> {
+    return invoke("delete_time_session", { id });
+  },
+  async getReviewStatus(): Promise<ReviewStatus> {
+    return invoke("get_review_status");
+  },
+  async saveReviewPrefs(prefs: ReviewPrefs): Promise<ReviewStatus> {
+    return invoke("save_review_prefs", { prefs });
+  },
+  /** 记下看过的回顾：scope 为 day / week，key 为那一天或那一周周一的 YYYY-MM-DD。 */
+  async markReviewShown(scope: "day" | "week", key: string): Promise<ReviewStatus> {
+    return invoke("mark_review_shown", { scope, key });
   }
 };

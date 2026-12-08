@@ -13,17 +13,18 @@
   - 快速添加：`quick-add.html` → `src/quickAdd.ts` → `src/QuickAddApp.vue`（标签 `quick-add`，由全局快捷键或托盘打开）。
   - 待办清单便签：`sticky-todo-list.html` → `src/stickyTodoList.ts` → `src/StickyTodoListApp.vue`（单例窗口 `sticky-todo-list`，列出未完成待办，双击打开对应便签）。
 - **`src/views/`**（Tab 定义在 `src/navigation.ts`，上次页签存 `localStorage.activeTab`）：
-  - `TodayView`（今天时间线）、`CalendarView`（月/周视图，支持拖动改期）、`TasksView`（搜索、标签/项目/优先级筛选与排序）、`CompletedView`、`RecurringView`、`StickiesView`（便签管理）、`RecordsView`、`StatsView`（统计）、`TrashView`（回收站）、`ChatView`（在线聊天，仅云端模式显示入口）。
+  - `TodayView`（今天时间线）、`CalendarView`（月/周视图，支持拖动改期）、`TasksView`（搜索、标签/项目/优先级筛选与排序）、`QuadrantView`（四象限，拖动修改优先级与加急）、`FocusView`（番茄钟、正计时与计时记录）、`CompletedView`、`RecurringView`、`StickiesView`（便签管理）、`RecordsView`、`StatsView`（统计）、`TrashView`（回收站）、`ChatView`（在线聊天，仅云端模式显示入口）。
 - **`src/composables/`**（模块级单例状态）：
-  - `useAppData`（核心列表、`refreshAll`、`dataVersion`）、`useCloud`（本地/云端运行模式、登录态、同步状态与模式切换流程）、`useSettings`（本机设置草稿与弹窗开关）、`useUpdater`（应用更新状态）、`useUiPrefs`（主题、缩放、透明度、侧边栏）、`useDialogs`（编辑/详情/确认弹窗）、`useItemActions`、`useSmartAdd`（自然语言新建）、`useContextMenu`、`usePagination`、`useNow`、`useSearchPalette`、`useLabelManager`、`useListSelection`（提醒记录与已办多选）、`useChat`（聊天会话、消息缓存、实时事件与断线补拉）。
+  - `useAppData`（核心列表、`refreshAll`、`dataVersion`）、`useCloud`（本地/云端运行模式、登录态、同步状态与模式切换流程）、`useSettings`（本机设置草稿与弹窗开关）、`useUpdater`（应用更新状态）、`useUiPrefs`（主题、缩放、透明度、侧边栏）、`useDialogs`（编辑/详情/确认弹窗）、`useItemActions`、`useSmartAdd`（自然语言新建）、`useContextMenu`、`usePagination`、`useNow`、`useSearchPalette`、`useLabelManager`、`useListSelection`（提醒记录与已办多选）、`useChat`（聊天会话、消息缓存、实时事件与断线补拉）、`useFocus`（计时快照与每秒推算）、`useReview`（回顾弹出判断与卡片数据）、`useNavigation`（跨组件请求切换页签）。
 - **`src/components/`**（可复用组件）：
   - 外壳与全局弹窗：`AppTitlebar.vue`、`AppSidebar.vue`、`Modal.vue`、`SharedDialogs.vue`（`TaskEditModal`、`RecurringEditModal`、`RecurringTempModal`、详情、确认框、`ContextMenu`）、`SettingsModal.vue`、`DataModal.vue`、`SearchPalette.vue`（`Ctrl+K`）、`TagProjectManager.vue`。
+  - 回顾：`ReviewModal.vue`（今日回顾 / 每周回顾卡片，v3.2.2）。
   - 云端与账号：`CloudAuthOverlay.vue`（云端登录拦截层）、`ModeSwitchModal.vue`（本地/云端切换与合并确认）、`AccountProfileModal.vue`（昵称与改密）、`AdminUsersModal.vue`（管理员账号管理）。
   - 聊天（v3.1.1）：`ChatThread.vue`、`ChatMessageContent.vue`、`ChatContactPicker.vue`、`ChatCreateGroupModal.vue`、`ChatGroupModal.vue`；样式在 `src/chat.css`（由 `App.vue` 引入）。
   - 业务控件：`MarkdownNoteEditor.vue`（Milkdown Crepe，`card`/`ghost` 两种样式，200ms 防抖，提交前必须先调 `flush()`；`focus()` 将光标移至末尾）、`RecurringFields.vue`、`RecurringEndFields.vue`、`WeekdayPicker.vue`、`TaskBadges.vue`、`TagInput.vue`、`PriorityPicker.vue`、`SmartParseHint.vue`、`ChecklistProgress.vue`、`TaskBatchBar.vue`、`ListBatchBar.vue`、`Pagination.vue`、`StatsBarChart.vue`。
 - **工具与纯函数模块**（含同名 `*.spec.ts` 单测）：
   - 接口与类型：`src/api.ts`（全部 Tauri `invoke` 封装）、`src/types.ts`。
-  - 业务纯函数：`timeline.ts`、`calendar.ts`、`tasks.ts`、`stickies.ts`、`stats.ts`、`recurring.ts`、`nlp.ts`、`search.ts`（多词为“且”，`#标签` / `@项目` 前缀匹配）、`due.ts`、`reorder.ts`、`selection.ts`、`records.ts`、`retention.ts`、`todoSticky.ts`、`pagination.ts`、`attentionEffect.ts`、`cloudMode.ts`、`syncStatus.ts`、`quietHours.ts`、`keyboard.ts`、`modalStack.ts`、`notificationSound.ts`、`chat.ts`。
+  - 业务纯函数：`timeline.ts`、`calendar.ts`、`tasks.ts`、`stickies.ts`、`stats.ts`、`recurring.ts`、`nlp.ts`、`search.ts`（多词为“且”，`#标签` / `@项目` 前缀匹配）、`due.ts`、`reorder.ts`、`selection.ts`、`records.ts`、`retention.ts`、`todoSticky.ts`、`pagination.ts`、`attentionEffect.ts`、`cloudMode.ts`、`syncStatus.ts`、`quietHours.ts`、`keyboard.ts`、`modalStack.ts`、`notificationSound.ts`、`chat.ts`、`quadrant.ts`、`focus.ts`、`review.ts`。
   - 编辑器与基础工具：`markdown.ts`、`markdownBaseline.ts`、`noteTextColor.ts`（便签文字颜色）、`stickyStrikeThrough.ts`（删除线移底）、`clipboard.ts`、`format.ts`、`weekdays.ts`、`shortcut.ts`、`safeStorage.ts`、`startupError.ts`、`update.ts`。
   - `src/styles.css`：全部窗口共用的全局样式表与主题设计令牌；组件私有样式写在 `.vue` 内。
 
@@ -44,14 +45,15 @@
 - 构建时 `VITE_API_BASE_URL` 指定接口前缀（默认 `/api/v1`，由 Nginx 反向代理）；后台登录的设备 ID 以 `web-console-` 开头（服务端据此审计后台登录）。
 
 ### 3. 桌面端后端（`src-tauri/`）
-- **入口与命令**：`main.rs`（插件、命令注册、启动初始化）、`state.rs`、`errors.rs`、`models.rs`（复导出 `task_reminder_core` 模型并补充本机 `AppSettings`）、`kinds.rs`、`commands/`（按业务拆分为 `tasks`、`recurring`、`notification`、`trash`、`settings`、`sticky`、`system`、`data`、`cloud`、`chat`，公共 `ApiResult` 在 `commands/mod.rs`）。
+- **入口与命令**：`main.rs`（插件、命令注册、启动初始化）、`state.rs`、`errors.rs`、`models.rs`（复导出 `task_reminder_core` 模型并补充本机 `AppSettings`）、`kinds.rs`、`commands/`（按业务拆分为 `tasks`、`recurring`、`notification`、`trash`、`settings`、`sticky`、`system`、`data`、`cloud`、`chat`、`focus`、`review`，公共 `ApiResult` 在 `commands/mod.rs`）。
 - **数据库与本地合并**：
-  - `db/`：`mod.rs`（双库句柄管理：本机设置固定在主库 `taskreminder.db`，业务库按模式切换至 `taskreminder.db` 或 `accounts/<user_id>.db`）、`tasks`、`recurring`、`records`、`sticky`、`settings`、`tombstones`、`import`、`labels`、`cloud_sync`、`migrations`、`tests`。
+  - `db/`：`mod.rs`（双库句柄管理：本机设置固定在主库 `taskreminder.db`，业务库按模式切换至 `taskreminder.db` 或 `accounts/<user_id>.db`）、`tasks`、`recurring`、`records`、`sticky`、`settings`、`tombstones`、`import`、`labels`、`cloud_sync`、`time_sessions`、`migrations`、`tests`。
   - `src-tauri/migrations/`：SQLite 迁移脚本；新增后必须在 `db/migrations.rs` 的 `migration_scripts()` 中登记，新增同步列还须同步登记到 `sync_schema.rs` 的 `SYNC_TABLES`（单测会校验一致）。
   - `sync/`（`mod.rs`、`merge.rs`、`tests.rs`）：SQLite 行级 LWW 合并（供本地备份恢复与模式切换合并复用）；`sync_schema.rs` 定义同步表与列的前向兼容规则。
 - **云端同步引擎**：`cloud/mod.rs`（登录/续期、写穿防抖 Push、游标 Pull、SSE 实时通知、双模式切换合并、管理员账号接口）；`cloud/chat.rs`（聊天 REST 代理、`event: chat` 分发与新消息提醒）；`cloud/sse.rs`（事件流增量解析）；`http.rs`（统一的 `reqwest` + `rustls/ring` 客户端构造器）；`secrets.rs`（系统凭据库，存放云端 Refresh Token）。
 - **提醒、窗口与系统能力**：
   - `scheduler.rs`、`notification_queue.rs`、`attention.rs`、`recurrence.rs`、`quiet_hours.rs`、`time.rs`。
+  - `focus.rs`（专注计时，v3.2.2）、`review.rs`（下班时间触发回顾，v3.2.2）。
   - `windows/`（`mod.rs`、`sticky.rs`、`placement.rs`、`todo_sticky.rs`）、`quick_add.rs`、`tray.rs`、`shortcuts.rs`、`autostart.rs`、`single_instance.rs`、`paths.rs`、`backup.rs`、`maintenance.rs`。
   - `holidays.rs` / `holiday_update.rs` 与 `src-tauri/data/holidays-cn.json`（法定节假日与调休）。
 - **打包与资源**：
@@ -266,7 +268,14 @@
 - **客户端提醒**：是否发系统通知与提示音由后端 `alert_for` 判定（本人与系统消息、免打扰、勿扰时段、正在查看、3 秒节流），聊天不得触发提醒弹窗或全屏效果。
 - **渲染安全**：消息正文只经 `parseMessageSegments` 分段后用文本节点渲染，禁止 `v-html`；链接经 `chat_open_link`（仅 `http(s)`）交给系统浏览器，不要用会让应用窗口跳转的链接。
 
-### 6. 前端、托盘、快捷键与打包陷阱
+### 6. 四象限、专注计时与回顾（v3.2.2）
+- **四象限**：不新增字段，重要 = 优先级 ≥ 中（2），紧急 = `urgent`（`src/quadrant.ts`）。拖动只经 `set_task_quadrant` 一次写入两列；只在跨过“重要”边界时改优先级。
+- **计时记录同步表 `time_sessions`**：每行是一个已结束的专注段，进行中的计时只存本机 `settings.focus_state`。`SyncChangeSet.time_sessions` 为空时不输出，旧版本忽略；客户端只在健康接口声明 `time.sessions` 时推送（`CloudSyncService::server_supports`，SSE 重连时清缓存），否则留在 `pending_mutations`。新增后来的同步表时在 `SYNC_TABLES` 填 `create_sql`（列全部用 `initial`），`ensure_sync_columns` 给旧库建表，`merge_table` 在源库缺表时跳过。
+- **服务端迁移的约束名**：MySQL 外键名在库内唯一，新表的约束与索引名要带表名前缀（如 `fk_time_sessions_user`），不要与已有表重名（`fk_sessions_user` 已属于 `user_sessions`）。
+- **计时器在后端**（`focus.rs`）：状态推进全是纯函数（`advance` / `restore` 等），`FocusService` 按墙上时间唤醒（最长 60 秒心跳）。重启时距上次心跳超过 2 分钟视为在心跳时暂停。到点提示经 `AttentionPayload::for_focus` 播放全屏效果（类型 `FOCUS`，提示文字放 `hint`），不进提醒队列、不写提醒记录；勿扰时段内不提示，提示音由主窗口收到 `focus-alert` 后播放。
+- **回顾**：偏好与“已看过”存本机 `settings.review_prefs` / `review_state`；弹出哪一张由前端 `review.ts::pendingReview` 决定（上周 > 下班今日 > 昨日），后端 `review.rs` 只在下班时间到点显示主窗口并发 `review-due`。周回顾看过时同时记下昨天，同一天不再弹昨日回顾；没有内容时直接记为看过。
+
+### 7. 前端、托盘、快捷键与打包陷阱
 - **Vue Proxy 与 Tauri 插件实例**：凡是 Tauri 插件返回、带 JS 私有字段（`#field`）的类实例（如 `Channel`、`Update`），一律使用 `shallowRef` 而非 `ref` 存储。
 - **`onMounted` 异常隔离**：多个相互独立的异步初始化操作必须分别用独立的 `try/catch` 包裹，避免单点失败阻断后续初始化。
 - **托盘与全局快捷键**：托盘刷新走 `tray::request_refresh`（后台线程，勿在持锁或主线程同步调菜单 API）；所有全局快捷键集中在 `shortcuts::apply_shortcuts` 统一注销后注册。

@@ -237,6 +237,11 @@ pub(super) fn migration_scripts() -> Vec<MigrationScript> {
             description: "add reminder offsets and repeat options".to_string(),
             sql: include_str!("../../migrations/V3.2.0__add_reminder_options.sql"),
         },
+        MigrationScript {
+            version: "3.2.2".to_string(),
+            description: "add time sessions, focus and review settings".to_string(),
+            sql: include_str!("../../migrations/V3.2.2__add_focus_and_review.sql"),
+        },
     ]
 }
 

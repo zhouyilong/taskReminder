@@ -3,6 +3,9 @@
 //! 新增同步列时：写迁移 → 在这里登记（`added`，定义与迁移一致）→ `cargo test` 会检查两者一致。
 //! 新增的同步列必须可空或带 `DEFAULT`，否则旧版本合并时无法补上该列；同步表里也不要再加
 //! 只在本机使用的列（放到 `settings` 或单独的表），否则旧版本会把它当作不认识的列同步出去。
+//!
+//! 新增同步表时（v3.2.2 的 `time_sessions`）：列全部用 `initial` 登记，并填写 `create_sql`，
+//! 合并较旧的库（没有这张表）前会先建表；源库没有这张表时合并跳过它。
 
 use rusqlite::Connection;
 
@@ -25,6 +28,8 @@ pub(crate) struct SyncTable {
     pub columns: &'static [SyncColumn],
     /// 同表中只在本机使用、不参与同步的列。
     pub local_only: &'static [&'static str],
+    /// 后来新增的同步表的建表语句（与迁移一致）；最初就有的表为 `None`。
+    pub create_sql: Option<&'static str>,
 }
 
 const fn initial(name: &'static str, definition: &'static str) -> SyncColumn {
@@ -73,6 +78,7 @@ pub(crate) const SYNC_TABLES: &[SyncTable] = &[
             added("reminder_offsets", "TEXT"),
         ],
         local_only: &["sticky_is_pinned"],
+        create_sql: None,
     },
     SyncTable {
         name: "recurring_tasks",
@@ -106,6 +112,7 @@ pub(crate) const SYNC_TABLES: &[SyncTable] = &[
             added("repeat_options", "TEXT"),
         ],
         local_only: &[],
+        create_sql: None,
     },
     SyncTable {
         name: "reminder_records",
@@ -122,6 +129,40 @@ pub(crate) const SYNC_TABLES: &[SyncTable] = &[
             added("deleted_at", "TEXT"),
         ],
         local_only: &[],
+        create_sql: None,
+    },
+    SyncTable {
+        name: "time_sessions",
+        fallback_time_column: "started_at",
+        columns: &[
+            initial("id", "TEXT PRIMARY KEY"),
+            initial("task_id", "TEXT"),
+            initial("description", "TEXT NOT NULL DEFAULT ''"),
+            initial("kind", "TEXT NOT NULL"),
+            initial("started_at", "TEXT NOT NULL"),
+            initial("ended_at", "TEXT NOT NULL"),
+            initial("duration_seconds", "INTEGER NOT NULL DEFAULT 0"),
+            initial("planned_seconds", "INTEGER"),
+            initial("completed", "INTEGER NOT NULL DEFAULT 1"),
+            initial("updated_at", "TEXT"),
+            initial("deleted_at", "TEXT"),
+        ],
+        local_only: &[],
+        create_sql: Some(
+            "CREATE TABLE IF NOT EXISTS time_sessions (
+                id TEXT PRIMARY KEY,
+                task_id TEXT,
+                description TEXT NOT NULL DEFAULT '',
+                kind TEXT NOT NULL,
+                started_at TEXT NOT NULL,
+                ended_at TEXT NOT NULL,
+                duration_seconds INTEGER NOT NULL DEFAULT 0,
+                planned_seconds INTEGER,
+                completed INTEGER NOT NULL DEFAULT 1,
+                updated_at TEXT,
+                deleted_at TEXT
+            )",
+        ),
     },
 ];
 
@@ -161,6 +202,11 @@ pub(crate) fn table_columns(conn: &Connection, table: &str) -> Result<Vec<Column
     Ok(rows.collect::<Result<Vec<_>, _>>()?)
 }
 
+/// 库里是否有这张表（旧版本的库或备份可能没有后来新增的同步表）。
+pub(crate) fn has_table(conn: &Connection, table: &str) -> Result<bool, AppError> {
+    Ok(!table_columns(conn, table)?.is_empty())
+}
+
 fn has_column(columns: &[ColumnInfo], name: &str) -> bool {
     columns.iter().any(|c| c.name.eq_ignore_ascii_case(name))
 }
@@ -169,10 +215,16 @@ pub(crate) fn quote_ident(name: &str) -> String {
     format!("\"{}\"", name.replace('"', "\"\""))
 }
 
-/// 给较旧的库补上后来加入的同步列（合并前对本机库与远端库都执行）。
+/// 给较旧的库补上后来加入的同步表与同步列（合并前对本机库执行）。
 pub(crate) fn ensure_sync_columns(conn: &Connection) -> Result<(), AppError> {
     for table in SYNC_TABLES {
-        let existing = table_columns(conn, table.name)?;
+        let mut existing = table_columns(conn, table.name)?;
+        if existing.is_empty() {
+            if let Some(sql) = table.create_sql {
+                conn.execute_batch(sql)?;
+                existing = table_columns(conn, table.name)?;
+            }
+        }
         for column in table.columns.iter().filter(|c| c.added) {
             if !has_column(&existing, column.name) {
                 conn.execute(

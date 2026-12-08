@@ -370,6 +370,30 @@
         </select>
       </div>
     </div>
+    <!-- 今日回顾 / 每周回顾（v3.2.2，本机设置） -->
+    <div id="review-settings" class="modal-section">
+      <div class="form-row compact">
+        <label>回顾</label>
+        <label title="每天第一次打开主窗口时，弹出昨天完成了什么、逾期什么、今天要做什么">
+          <input type="checkbox" v-model="reviewDraft.onFirstOpen" /> 每天首次打开时弹出昨日回顾
+        </label>
+        <label><input type="checkbox" v-model="reviewDraft.weekly" /> 每周首次打开时弹出上周回顾</label>
+      </div>
+      <div class="form-row compact">
+        <label>下班时间</label>
+        <DateTimeInput type="time" v-model="reviewDraft.offworkTime" label="下班时间" style="width: 130px" />
+        <button v-if="reviewDraft.offworkTime" type="button" class="button secondary" @click="reviewDraft.offworkTime = ''">不设置</button>
+        <label :title="reviewDraft.offworkTime ? '按法定节假日与调休判断' : '先设置下班时间'">
+          <input type="checkbox" v-model="reviewDraft.workdaysOnly" :disabled="!reviewDraft.offworkTime" /> 只在工作日
+        </label>
+        <button type="button" class="button secondary" @click="handleOpenReview">查看今日回顾</button>
+      </div>
+      <div class="form-row compact">
+        <span class="field-hint">
+          {{ reviewDraft.offworkTime ? `每天 ${reviewDraft.offworkTime} 弹出今日回顾并显示主窗口，一天只弹一次` : "设置下班时间后，到点会弹出今日回顾" }}
+        </span>
+      </div>
+    </div>
     <SoftwareUpdateSettings :app-version="appVersion" />
   </Modal>
 </template>
@@ -387,6 +411,8 @@ import { acceleratorFromEvent, formatAccelerator } from "../shortcut";
 import { useAppData } from "../composables/useAppData";
 import { useCloud } from "../composables/useCloud";
 import { useSettings } from "../composables/useSettings";
+import { useReview } from "../composables/useReview";
+import type { ReviewPrefs } from "../types";
 import { useUiPrefs } from "../composables/useUiPrefs";
 import { useUpdater } from "../composables/useUpdater";
 import { formatMergeProgress, isInsecureRemoteUrl } from "../cloudMode";
@@ -448,13 +474,26 @@ const insecureServerWarning = computed(() =>
   isInsecureRemoteUrl(serverUrlInput.value.trim() || defaultServerUrl.value)
 );
 
-watch(settingsOpen, open => {
+const { loadStatus: loadReviewStatus, saveReviewPrefs, openReview } = useReview();
+const reviewDraft = ref<ReviewPrefs>({ onFirstOpen: true, weekly: true, offworkTime: "", workdaysOnly: true });
+
+watch(settingsOpen, async open => {
   if (open) {
     serverUrlInput.value = settingsDraft.cloudServerUrl || "";
     serverHint.value = "";
     serverHintError.value = false;
+    try {
+      reviewDraft.value = { ...(await loadReviewStatus()).prefs };
+    } catch (error) {
+      console.error("[settings] 读取回顾设置失败", error);
+    }
   }
 });
+
+const handleOpenReview = async () => {
+  settingsOpen.value = false;
+  await openReview("day");
+};
 
 const handleSelectMode = async (target: "local" | "cloud") => {
   if (target === "cloud" && !isCloudMode.value) {
@@ -643,6 +682,11 @@ const saveSettings = async () => {
     alert(`设置已保存，但${quickAddShortcutError.value}`);
   }
   await api.setAutoStart(settingsDraft.autoStartEnabled);
+  try {
+    await saveReviewPrefs({ ...reviewDraft.value });
+  } catch (error) {
+    alert(`回顾设置保存失败：${errorMessage(error)}`);
+  }
   settingsOpen.value = false;
   await refreshCloudStatus();
 };

@@ -118,10 +118,12 @@
     return { tasks, recurringTasks, reminderRecords };
   };
 
-  const seed = window.__TAURI_MOCK_SEED__ ?? defaultSeed();
+  // `withDefaults: true` 时在示例数据上叠加覆盖项（只改回顾状态等少数字段时用）。
+  const rawSeed = window.__TAURI_MOCK_SEED__;
+  const seed = rawSeed ? (rawSeed.withDefaults ? { ...defaultSeed(), ...rawSeed } : rawSeed) : defaultSeed();
   const state = {
     updater: {
-      revision: 0, phase: "idle", release: null, currentVersion: "3.2.1",
+      revision: 0, phase: "idle", release: null, currentVersion: "3.2.2",
       serverUrl: "https://updates.example.test", secureTransport: true, platformSupported: true,
       lastCheckAt: null, downloadedBytes: 0, error: null, ...(seed.updater ?? {})
     },
@@ -131,6 +133,19 @@
     tasks: seed.tasks ?? [],
     recurringTasks: seed.recurringTasks ?? [],
     reminderRecords: seed.reminderRecords ?? [],
+    // v3.2.2：计时记录、计时状态与回顾。默认已看过所有回顾，避免启动时弹出卡片影响其他用例。
+    timeSessions: seed.timeSessions ?? [],
+    focus: null,
+    focusPrefs: {
+      focusMinutes: 25, shortBreakMinutes: 5, longBreakMinutes: 15, longBreakEvery: 4,
+      autoStartBreak: true, autoStartFocus: false, restReminderMinutes: 60, breakEffect: true, notify: true,
+      ...(seed.focusPrefs ?? {})
+    },
+    review: {
+      prefs: { onFirstOpen: true, weekly: true, offworkTime: "", workdaysOnly: true, ...(seed.reviewPrefs ?? {}) },
+      state: { daily: "9999-12-31", weekly: "9999-12-31", ...(seed.reviewState ?? {}) },
+      todayIsWorkday: true
+    },
     todoSticky: { open: false, x: null, y: null, width: 300, height: 420, pinned: false, color: "", ...(seed.todoSticky ?? {}) },
     settings: {
       autoStartEnabled: false,
@@ -360,6 +375,24 @@
   };
   const dataChanged = () => setTimeout(() => emit("data-updated", null), 0);
 
+  const focusSnapshot = () => {
+    const focus = state.focus;
+    const status = !focus ? "idle" : focus.runningSince ? "running" : focus.startedAt ? "paused" : "waiting";
+    return {
+      state: focus ?? { phase: "idle", description: "", elapsedBefore: 0, targetSeconds: 0, cycleCount: 0, restNudges: 0 },
+      prefs: { ...state.focusPrefs },
+      status,
+      elapsedSeconds: focus ? focus.elapsedBefore : 0,
+      remainingSeconds: focus && focus.targetSeconds ? focus.targetSeconds - focus.elapsedBefore : null
+    };
+  };
+  const reviewStatus = () => ({
+    prefs: { ...state.review.prefs },
+    state: { ...state.review.state },
+    todayIsWorkday: state.review.todayIsWorkday,
+    today: now().slice(0, 10)
+  });
+
   const commands = {
     list_active_tasks: () => state.tasks.filter(item => item.status === "PENDING" && !item.deletedAt),
     list_completed_tasks: () => state.tasks.filter(item => item.status === "COMPLETED" && !item.deletedAt),
@@ -468,6 +501,68 @@
       if (!item || Boolean(item.urgent) === urgent) return false;
       item.urgent = urgent;
       return true;
+    },
+    // 四象限拖动（v3.2.2）。
+    set_task_quadrant: ({ id, priority, urgent }) => {
+      const item = findTask(id);
+      if (!item || ((item.priority ?? 0) === priority && Boolean(item.urgent) === urgent)) return false;
+      item.priority = priority;
+      item.urgent = urgent;
+      touch(item);
+      return true;
+    },
+    // 专注计时（v3.2.2）：只模拟开始、暂停、停止的状态，不真的倒计时。
+    get_focus_state: () => focusSnapshot(),
+    focus_start: ({ payload }) => {
+      const linked = payload.taskId ? findTask(payload.taskId) : null;
+      const pomodoro = payload.mode === "pomodoro";
+      state.focus = {
+        phase: pomodoro ? "focus" : "stopwatch",
+        taskId: payload.taskId ?? null,
+        description: linked ? linked.description : payload.description ?? "",
+        startedAt: now(),
+        runningSince: now(),
+        elapsedBefore: 0,
+        targetSeconds: pomodoro ? state.focusPrefs.focusMinutes * 60 : 0,
+        cycleCount: 0,
+        restNudges: 0,
+        heartbeat: now()
+      };
+      return focusSnapshot();
+    },
+    focus_pause: () => {
+      if (state.focus) state.focus.runningSince = null;
+      return focusSnapshot();
+    },
+    focus_resume: () => {
+      if (state.focus) state.focus.runningSince = now();
+      return focusSnapshot();
+    },
+    focus_skip_break: () => focusSnapshot(),
+    focus_stop: () => {
+      state.focus = null;
+      return focusSnapshot();
+    },
+    save_focus_prefs: ({ prefs }) => {
+      state.focusPrefs = { ...prefs };
+      return focusSnapshot();
+    },
+    list_time_sessions: () => state.timeSessions.filter(item => !item.deletedAt),
+    delete_time_session: ({ id }) => {
+      const item = state.timeSessions.find(entry => entry.id === id);
+      if (!item || item.deletedAt) return false;
+      item.deletedAt = now();
+      return true;
+    },
+    get_review_status: () => reviewStatus(),
+    save_review_prefs: ({ prefs }) => {
+      state.review.prefs = { ...prefs };
+      return reviewStatus();
+    },
+    mark_review_shown: ({ scope, key }) => {
+      const field = scope === "week" ? "weekly" : "daily";
+      if (key > state.review.state[field]) state.review.state[field] = key;
+      return reviewStatus();
     },
     create_recurring_task: ({ payload }) => {
       const item = recurring(newId("rec"), payload.description, { ...payload, createdAt: now(), nextTrigger: at(1, 9), tags: normalizeTags(payload.tags) });
@@ -602,9 +697,9 @@
     }),
     cloud_test_connection: () => ({
       status: "ok",
-      version: "3.2.1",
+      version: "3.2.2",
       schemaVersion: "3.0.0",
-      syncFeatures: ["task.reminderOffsets", "recurring.repeatOptions"]
+      syncFeatures: ["task.reminderOffsets", "recurring.repeatOptions", "time.sessions"]
     }),
     cloud_set_server_url: ({ serverUrl }) => {
       state.settings.cloudServerUrl = serverUrl || "";
@@ -800,7 +895,7 @@
     list_backups: () => ({ backups: [], dir: "" }),
     create_backup_now: () => null,
     open_backup_dir: () => null,
-    "plugin:app|version": () => "3.2.1",
+    "plugin:app|version": () => "3.2.2",
     "plugin:app|name": () => "任务提醒",
     "plugin:event|listen": ({ event, handler }) => {
       const list = listeners.get(event) ?? [];
@@ -828,8 +923,8 @@
     acknowledge_updater_quit: () => null,
     admin_list_releases: () => state.releases,
     admin_pick_release_file: () => ({
-      path: "/mock/任务提醒_3.2.1_x64_zh-CN.msi",
-      fileName: "任务提醒_3.2.1_x64_zh-CN.msi", fileSize: 2048, guessedVersion: "3.2.1"
+      path: "/mock/任务提醒_3.2.2_x64_zh-CN.msi",
+      fileName: "任务提醒_3.2.2_x64_zh-CN.msi", fileSize: 2048, guessedVersion: "3.2.2"
     }),
     admin_upload_release: ({ upload }) => {
       const release = {
@@ -944,6 +1039,8 @@
     "batch_update_tasks",
     "set_task_order",
     "set_task_urgent",
+    "set_task_quadrant",
+    "delete_time_session",
     "set_sticky_note_color",
     "update_sticky_note_title",
     "create_recurring_task",

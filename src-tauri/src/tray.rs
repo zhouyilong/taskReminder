@@ -324,7 +324,7 @@ pub fn request_refresh(app: &AppHandle) {
     tauri::async_runtime::spawn_blocking(move || refresh(&app));
 }
 
-fn show_main(app: &AppHandle) {
+pub(crate) fn show_main(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.show();
         let _ = window.unminimize();

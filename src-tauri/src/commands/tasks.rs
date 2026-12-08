@@ -627,6 +627,23 @@ pub fn set_task_urgent(
     Ok(changed)
 }
 
+/// 四象限拖动（v3.2.2）：同时写入优先级与加急。
+#[tauri::command]
+pub fn set_task_quadrant(
+    app: tauri::AppHandle,
+    state: State<AppState>,
+    id: String,
+    priority: i64,
+    urgent: bool,
+) -> ApiResult<bool> {
+    let changed = into_api(state.db.set_task_quadrant(&id, priority, urgent))?;
+    if changed {
+        let _ = app.emit("data-updated", ());
+        into_api(state.sync.notify_local_change())?;
+    }
+    Ok(changed)
+}
+
 /// 拖拽排序：写入一条或多条（重新编号时）待办的手动排序位置。
 #[tauri::command]
 pub fn set_task_order(

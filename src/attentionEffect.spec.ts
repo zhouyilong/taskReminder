@@ -100,7 +100,8 @@ describe("normalizeAttentionPayload", () => {
       repeat: false,
       preview: false,
       theme: "app",
-      popupDirection: "here"
+      popupDirection: "here",
+      hint: ""
     });
     const payload = normalizeAttentionPayload({
       effect: "edge",
@@ -197,5 +198,20 @@ describe("attention color", () => {
       "--attention-banner-border": "rgba(255, 59, 48, 0.38)"
     });
     expect(attentionColorVars("#30D158", "light")["--attention-glow"]).toBe("rgba(48, 209, 88, 0.5)");
+  });
+});
+
+describe("focus prompts (v3.2.2)", () => {
+  it("uses the focus eyebrow and the custom hint", async () => {
+    const { attentionEyebrow, bannerHint, normalizeAttentionPayload } = await import("./attentionEffect");
+    const payload = normalizeAttentionPayload({
+      reminderType: "FOCUS",
+      description: "该休息了",
+      hint: "完成一个番茄，休息 5 分钟",
+      count: 0,
+    })!;
+    expect(attentionEyebrow(payload, new Date())).toBe("专注");
+    expect(bannerHint(payload)).toBe("完成一个番茄，休息 5 分钟");
+    expect(bannerHint({ ...payload, hint: "", count: 2 })).toBe("在右下角处理 · 共 2 条");
   });
 });

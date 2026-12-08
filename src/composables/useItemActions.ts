@@ -5,10 +5,12 @@ import { markdownToPlainText } from "../markdown";
 import { errorMessage, formatAction, formatDateTime, recordDescription } from "../format";
 import { canSetTempReminder, canSkipRecurring, describeTempReminder, recurringStatus } from "../recurring";
 import { priorityLabel, priorityOf } from "../tasks";
-import type { RecurringTask, ReminderRecord, Task } from "../types";
+import type { FocusMode, RecurringTask, ReminderRecord, Task } from "../types";
 import { useAppData } from "./useAppData";
 import { useContextMenu } from "./useContextMenu";
 import { useDialogs } from "./useDialogs";
+import { useFocus } from "./useFocus";
+import { useNavigation } from "./useNavigation";
 
 export const useItemActions = () => {
   const { refreshAll } = useAppData();
@@ -69,6 +71,15 @@ export const useItemActions = () => {
     await refreshAll();
   };
 
+  const { start: startFocusTimer } = useFocus();
+  const { navigateTo } = useNavigation();
+
+  /** 为待办开始番茄钟或正计时（v3.2.2）；正在进行的计时会先结束并记录。 */
+  const startFocus = async (task: Task, mode: FocusMode) => {
+    await startFocusTimer(mode, task.id);
+    navigateTo("focus");
+  };
+
   /** 复制待办标题（v2.2.8）。 */
   const copyTaskTitle = async (task: Task) => {
     if (!(await copyText(task.description))) {
@@ -82,6 +93,13 @@ export const useItemActions = () => {
       { label: "复制标题", action: () => copyTaskTitle(task) },
       { label: "打开便签卡片", action: () => openTaskStickyNote(task) },
       { label: task.urgent ? "取消加急" : "加急", action: () => toggleTaskUrgent(task) },
+      // 专注计时（v3.2.2）：开始后跳到专注页。
+      ...(task.status === "COMPLETED"
+        ? []
+        : [
+            { label: "开始专注（番茄钟）", action: () => startFocus(task, "pomodoro") },
+            { label: "开始计时", action: () => startFocus(task, "stopwatch") },
+          ]),
       {
         label: task.status === "COMPLETED" ? "取消完成" : "标记完成",
         action: () => toggleTask(task),
@@ -214,5 +232,6 @@ export const useItemActions = () => {
     openRecordMenu,
     openTaskEditor,
     openRecurringEditor,
+    startFocus,
   };
 };

@@ -1,11 +1,13 @@
 //! 客户端与服务端 REST & SSE 协议 DTO 定义。
 //!
-//! 3 张业务同步行结构（`SyncTaskRow`、`SyncRecurringTaskRow`、`SyncReminderRecordRow`）与
-//! SQLite `SYNC_TABLES` 以及 MySQL 业务表字段 1:1 对齐。
+//! 4 张业务同步行结构（`SyncTaskRow`、`SyncRecurringTaskRow`、`SyncReminderRecordRow`、
+//! `SyncTimeSessionRow`）与 SQLite `SYNC_TABLES` 以及 MySQL 业务表字段 1:1 对齐。
 
 use serde::{Deserialize, Serialize};
 
-use crate::kinds::{ReminderAction, ReminderKind, RepeatMode, TaskStatus, TaskType, UserRole};
+use crate::kinds::{
+    ReminderAction, ReminderKind, RepeatMode, TaskStatus, TaskType, TimeSessionKind, UserRole,
+};
 use crate::lww::effective_compare_time;
 use crate::presence::Presence;
 
@@ -18,10 +20,13 @@ pub const WINDOWS_X86_64: &str = "windows-x86_64";
 pub const SYNC_FEATURE_TASK_REMINDER_OFFSETS: &str = "task.reminderOffsets";
 /// v3.2.0：循环提醒附加参数（`recurring_tasks.repeat_options`）。
 pub const SYNC_FEATURE_RECURRING_REPEAT_OPTIONS: &str = "recurring.repeatOptions";
+/// v3.2.2：计时记录同步表（`time_sessions`）。客户端只在服务端声明支持时推送计时记录。
+pub const SYNC_FEATURE_TIME_SESSIONS: &str = "time.sessions";
 /// 本版本服务端支持的同步字段，经健康接口 `syncFeatures` 声明；客户端据此决定云端模式下能否使用对应功能。
 pub const SYNC_FEATURES: &[&str] = &[
     SYNC_FEATURE_TASK_REMINDER_OFFSETS,
     SYNC_FEATURE_RECURRING_REPEAT_OPTIONS,
+    SYNC_FEATURE_TIME_SESSIONS,
 ];
 
 /// `tasks.reminder_offsets` 的最大字节数（JSON 整数数组）。
@@ -456,6 +461,42 @@ impl SyncReminderRecordRow {
     }
 }
 
+/// 参与同步的 `time_sessions` 完整行（11 个同步列，v3.2.2）：一个已结束的专注 / 计时段。
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncTimeSessionRow {
+    pub id: String,
+    #[serde(default)]
+    pub task_id: Option<String>,
+    #[serde(default)]
+    pub description: String,
+    pub kind: TimeSessionKind,
+    pub started_at: String,
+    pub ended_at: String,
+    #[serde(default)]
+    pub duration_seconds: i64,
+    #[serde(default)]
+    pub planned_seconds: Option<i64>,
+    #[serde(default = "default_true")]
+    pub completed: bool,
+    pub updated_at: Option<String>,
+    pub deleted_at: Option<String>,
+}
+
+impl SyncTimeSessionRow {
+    pub fn compare_time(&self) -> Option<chrono::NaiveDateTime> {
+        effective_compare_time(
+            self.updated_at.as_deref(),
+            self.deleted_at.as_deref(),
+            Some(self.started_at.as_str()),
+        )
+    }
+
+    pub fn estimated_json_bytes(&self) -> usize {
+        320 + self.id.len() + self.task_id.as_deref().map_or(0, str::len) + self.description.len()
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SyncChangeSet {
@@ -465,15 +506,25 @@ pub struct SyncChangeSet {
     pub recurring_tasks: Vec<SyncRecurringTaskRow>,
     #[serde(default)]
     pub reminder_records: Vec<SyncReminderRecordRow>,
+    /// v3.2.2：计时记录。为空时不输出，旧版本的客户端与服务端会忽略该字段
+    /// （客户端只在服务端声明 [`SYNC_FEATURE_TIME_SESSIONS`] 时推送）。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub time_sessions: Vec<SyncTimeSessionRow>,
 }
 
 impl SyncChangeSet {
     pub fn is_empty(&self) -> bool {
-        self.tasks.is_empty() && self.recurring_tasks.is_empty() && self.reminder_records.is_empty()
+        self.tasks.is_empty()
+            && self.recurring_tasks.is_empty()
+            && self.reminder_records.is_empty()
+            && self.time_sessions.is_empty()
     }
 
     pub fn total_rows(&self) -> usize {
-        self.tasks.len() + self.recurring_tasks.len() + self.reminder_records.len()
+        self.tasks.len()
+            + self.recurring_tasks.len()
+            + self.reminder_records.len()
+            + self.time_sessions.len()
     }
 
     /// 按单批最大行数与估算 JSON 字节上限拆分变更集，保证大数据集分批上传且单条超大记录不被丢弃。
@@ -539,6 +590,19 @@ impl SyncChangeSet {
                 &mut current_bytes,
             );
             current.reminder_records.push(row.clone());
+            current_rows += 1;
+            current_bytes = current_bytes.saturating_add(row_bytes);
+        }
+        for row in &self.time_sessions {
+            let row_bytes = row.estimated_json_bytes();
+            flush_if_needed(
+                row_bytes,
+                &mut batches,
+                &mut current,
+                &mut current_rows,
+                &mut current_bytes,
+            );
+            current.time_sessions.push(row.clone());
             current_rows += 1;
             current_bytes = current_bytes.saturating_add(row_bytes);
         }
@@ -728,6 +792,65 @@ mod tests {
             .validate_extensions()
             .unwrap_err()
             .contains(&MAX_REMINDER_OFFSETS_BYTES.to_string()));
+    }
+
+    fn make_session(id: &str) -> SyncTimeSessionRow {
+        SyncTimeSessionRow {
+            id: id.to_string(),
+            task_id: Some("t-1".to_string()),
+            description: "写周报".to_string(),
+            kind: TimeSessionKind::Pomodoro,
+            started_at: "2026-12-07T09:00:00".to_string(),
+            ended_at: "2026-12-07T09:25:00".to_string(),
+            duration_seconds: 1500,
+            planned_seconds: Some(1500),
+            completed: true,
+            updated_at: Some("2026-12-07T09:25:00".to_string()),
+            deleted_at: None,
+        }
+    }
+
+    #[test]
+    fn change_sets_without_time_sessions_stay_compatible() {
+        // v3.2.1 及更早版本的变更集没有 timeSessions。
+        let legacy: SyncChangeSet =
+            serde_json::from_str(r#"{"tasks":[],"recurringTasks":[],"reminderRecords":[]}"#)
+                .unwrap();
+        assert!(legacy.time_sessions.is_empty());
+        // 没有计时记录时不输出该字段，与旧版本的载荷完全一致。
+        let json = serde_json::to_value(SyncChangeSet::default()).unwrap();
+        assert!(json.get("timeSessions").is_none());
+
+        let set = SyncChangeSet {
+            time_sessions: vec![make_session("s-1")],
+            ..Default::default()
+        };
+        assert_eq!(set.total_rows(), 1);
+        assert!(!set.is_empty());
+        let round_trip: SyncChangeSet =
+            serde_json::from_str(&serde_json::to_string(&set).unwrap()).unwrap();
+        assert_eq!(round_trip, set);
+    }
+
+    #[test]
+    fn unknown_session_kinds_are_preserved() {
+        let mut row = serde_json::to_value(make_session("s-1")).unwrap();
+        row["kind"] = serde_json::json!("FLOW");
+        let parsed: SyncTimeSessionRow = serde_json::from_value(row).unwrap();
+        assert_eq!(parsed.kind, TimeSessionKind::Unknown("FLOW".to_string()));
+        assert_eq!(serde_json::to_value(&parsed).unwrap()["kind"], "FLOW");
+    }
+
+    #[test]
+    fn split_includes_time_sessions() {
+        let mut set = SyncChangeSet::default();
+        for i in 0..5 {
+            set.time_sessions.push(make_session(&format!("s-{i}")));
+        }
+        let batches = set.split_into_batches(2, 1024 * 1024);
+        assert_eq!(batches.len(), 3);
+        let total: usize = batches.iter().map(|b| b.time_sessions.len()).sum();
+        assert_eq!(total, 5);
     }
 
     #[test]

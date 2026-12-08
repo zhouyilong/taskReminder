@@ -13,13 +13,15 @@ use chrono::Utc;
 use futures_core::Stream;
 use serde::Deserialize;
 use sqlx::{MySql, QueryBuilder, Row, Transaction};
-use task_reminder_core::kinds::{ReminderAction, ReminderKind, RepeatMode, TaskStatus, TaskType};
+use task_reminder_core::kinds::{
+    ReminderAction, ReminderKind, RepeatMode, TaskStatus, TaskType, TimeSessionKind,
+};
 use task_reminder_core::lww::is_incoming_newer;
 use task_reminder_core::presence::Presence;
 use task_reminder_core::protocol::{
     SyncChangeSet, SyncEventPayload, SyncMergeRequest, SyncMergeResponse, SyncMergeSummary,
     SyncPullResponse, SyncPushRequest, SyncPushResponse, SyncRecurringTaskRow,
-    SyncReminderRecordRow, SyncTaskRow,
+    SyncReminderRecordRow, SyncTaskRow, SyncTimeSessionRow,
 };
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::mpsc;
@@ -152,6 +154,32 @@ pub(crate) fn record_from_row(
     ))
 }
 
+pub(crate) fn session_from_row(
+    row: &sqlx::mysql::MySqlRow,
+) -> Result<(SyncTimeSessionRow, i64), sqlx::Error> {
+    let kind_str: String = row.try_get("kind")?;
+    let duration_seconds: i32 = row.try_get("duration_seconds")?;
+    let planned_seconds: Option<i32> = row.try_get("planned_seconds")?;
+    let completed: i8 = row.try_get("completed")?;
+    let server_seq: i64 = row.try_get("server_seq")?;
+    Ok((
+        SyncTimeSessionRow {
+            id: row.try_get("id")?,
+            task_id: row.try_get("task_id")?,
+            description: row.try_get("description")?,
+            kind: TimeSessionKind::parse(&kind_str),
+            started_at: row.try_get("started_at")?,
+            ended_at: row.try_get("ended_at")?,
+            duration_seconds: i64::from(duration_seconds),
+            planned_seconds: planned_seconds.map(i64::from),
+            completed: completed != 0,
+            updated_at: row.try_get("updated_at")?,
+            deleted_at: row.try_get("deleted_at")?,
+        },
+        server_seq,
+    ))
+}
+
 pub(crate) const SELECT_TASK_COLS: &str =
     "id, description, type, status, created_at, completed_at, reminder_time,
     updated_at, deleted_at, sticky_content, sticky_pos_x, sticky_pos_y, sticky_is_open,
@@ -168,6 +196,15 @@ pub(crate) const SELECT_RECURRING_COLS: &str =
 pub(crate) const SELECT_RECORD_COLS: &str =
     "id, reminder_id, description, type, trigger_time, close_time,
     action, updated_at, deleted_at, server_seq";
+
+pub(crate) const SELECT_SESSION_COLS: &str =
+    "id, task_id, description, kind, started_at, ended_at, duration_seconds,
+    planned_seconds, completed, updated_at, deleted_at, server_seq";
+
+/// MySQL `INT` 列的取值范围内截断（计时秒数来自客户端，防止溢出导致整批写入失败）。
+fn clamp_i32(value: i64) -> i32 {
+    value.clamp(0, i64::from(i32::MAX)) as i32
+}
 
 struct PendingUpserts<'a, T> {
     rows: Vec<(&'a T, i64)>,
@@ -349,6 +386,36 @@ pub(crate) async fn fetch_existing_records(
         let rows = qb.build().fetch_all(&mut **tx).await?;
         for r in &rows {
             let (item, _) = record_from_row(r)?;
+            existing.insert(item.id.clone(), item);
+        }
+    }
+    Ok(existing)
+}
+
+pub(crate) async fn fetch_existing_sessions(
+    tx: &mut Transaction<'_, MySql>,
+    user_id: &str,
+    ids: &[&str],
+) -> Result<HashMap<String, SyncTimeSessionRow>, sqlx::Error> {
+    let mut existing = HashMap::new();
+    if ids.is_empty() {
+        return Ok(existing);
+    }
+    for chunk in ids.chunks(SQL_IN_CHUNK_SIZE) {
+        let mut qb = QueryBuilder::<MySql>::new(format!(
+            "SELECT {} FROM time_sessions WHERE user_id = ",
+            SELECT_SESSION_COLS
+        ));
+        qb.push_bind(user_id);
+        qb.push(" AND id IN (");
+        let mut separated = qb.separated(", ");
+        for id in chunk {
+            separated.push_bind(*id);
+        }
+        separated.push_unseparated(")");
+        let rows = qb.build().fetch_all(&mut **tx).await?;
+        for r in &rows {
+            let (item, _) = session_from_row(r)?;
             existing.insert(item.id.clone(), item);
         }
     }
@@ -563,6 +630,57 @@ pub(crate) async fn upsert_records_batch(
     Ok(())
 }
 
+pub(crate) async fn upsert_sessions_batch(
+    tx: &mut Transaction<'_, MySql>,
+    user_id: &str,
+    rows: &[(&SyncTimeSessionRow, i64)],
+) -> Result<(), sqlx::Error> {
+    for batch in slice_sql_batches(
+        rows,
+        SQL_UPSERT_MAX_ROWS,
+        SQL_UPSERT_MAX_BYTES,
+        SyncTimeSessionRow::estimated_json_bytes,
+    ) {
+        let mut qb = QueryBuilder::<MySql>::new(
+            "INSERT INTO time_sessions (
+                user_id, id, task_id, description, kind, started_at, ended_at,
+                duration_seconds, planned_seconds, completed, updated_at, deleted_at, server_seq
+            ) ",
+        );
+        qb.push_values(batch, |mut b, (row, seq)| {
+            b.push_bind(user_id)
+                .push_bind(&row.id)
+                .push_bind(&row.task_id)
+                .push_bind(&row.description)
+                .push_bind(row.kind.as_str())
+                .push_bind(&row.started_at)
+                .push_bind(&row.ended_at)
+                .push_bind(clamp_i32(row.duration_seconds))
+                .push_bind(row.planned_seconds.map(clamp_i32))
+                .push_bind(if row.completed { 1i8 } else { 0i8 })
+                .push_bind(&row.updated_at)
+                .push_bind(&row.deleted_at)
+                .push_bind(*seq);
+        });
+        qb.push(
+            " ON DUPLICATE KEY UPDATE
+                task_id = VALUES(task_id),
+                description = VALUES(description),
+                kind = VALUES(kind),
+                started_at = VALUES(started_at),
+                ended_at = VALUES(ended_at),
+                duration_seconds = VALUES(duration_seconds),
+                planned_seconds = VALUES(planned_seconds),
+                completed = VALUES(completed),
+                updated_at = VALUES(updated_at),
+                deleted_at = VALUES(deleted_at),
+                server_seq = VALUES(server_seq)",
+        );
+        qb.build().execute(&mut **tx).await?;
+    }
+    Ok(())
+}
+
 pub async fn pull(
     State(state): State<AppState>,
     auth: AuthUser,
@@ -612,6 +730,16 @@ pub async fn pull(
         .bind(fetch_limit)
         .fetch_all(&state.pool)
         .await?;
+    let session_sql = format!(
+        "SELECT {} FROM time_sessions WHERE user_id = ? AND server_seq > ? ORDER BY server_seq ASC LIMIT ?",
+        SELECT_SESSION_COLS
+    );
+    let session_rows = sqlx::query(&session_sql)
+        .bind(&auth.user_id)
+        .bind(since)
+        .bind(fetch_limit)
+        .fetch_all(&state.pool)
+        .await?;
 
     let mut tasks = Vec::with_capacity(task_rows.len());
     for r in &task_rows {
@@ -625,6 +753,10 @@ pub async fn pull(
     for r in &record_rows {
         records.push(record_from_row(r)?);
     }
+    let mut sessions = Vec::with_capacity(session_rows.len());
+    for r in &session_rows {
+        sessions.push(session_from_row(r)?);
+    }
 
     let limit_usize = limit as usize;
     let mut cutoffs = Vec::new();
@@ -637,11 +769,15 @@ pub async fn pull(
     if records.len() > limit_usize {
         cutoffs.push(records[limit_usize - 1].1);
     }
+    if sessions.len() > limit_usize {
+        cutoffs.push(sessions[limit_usize - 1].1);
+    }
 
     let (server_seq, has_more) = if let Some(cutoff) = cutoffs.into_iter().min() {
         tasks.retain(|(_, seq)| *seq <= cutoff);
         recurring.retain(|(_, seq)| *seq <= cutoff);
         records.retain(|(_, seq)| *seq <= cutoff);
+        sessions.retain(|(_, seq)| *seq <= cutoff);
         (cutoff, true)
     } else {
         let max_seen = tasks
@@ -649,6 +785,7 @@ pub async fn pull(
             .map(|(_, s)| *s)
             .chain(recurring.iter().map(|(_, s)| *s))
             .chain(records.iter().map(|(_, s)| *s))
+            .chain(sessions.iter().map(|(_, s)| *s))
             .max()
             .unwrap_or(since);
         (max_seen.max(current_user_seq).max(since), false)
@@ -661,6 +798,7 @@ pub async fn pull(
             tasks: tasks.into_iter().map(|(row, _)| row).collect(),
             recurring_tasks: recurring.into_iter().map(|(row, _)| row).collect(),
             reminder_records: records.into_iter().map(|(row, _)| row).collect(),
+            time_sessions: sessions.into_iter().map(|(row, _)| row).collect(),
         },
     }))
 }
@@ -823,6 +961,53 @@ pub async fn push(
         }
     }
     upsert_records_batch(&mut tx, &auth.user_id, &record_upserts.rows).await?;
+
+    // 4. time_sessions（v3.2.2）
+    let session_ids: Vec<&str> = {
+        let mut seen = HashSet::new();
+        payload
+            .changes
+            .time_sessions
+            .iter()
+            .filter_map(|r| {
+                if !r.id.trim().is_empty() && seen.insert(r.id.as_str()) {
+                    Some(r.id.as_str())
+                } else {
+                    None
+                }
+            })
+            .collect()
+    };
+    let mut existing_sessions =
+        fetch_existing_sessions(&mut tx, &auth.user_id, &session_ids).await?;
+    let mut session_upserts = PendingUpserts::default();
+    for incoming in &payload.changes.time_sessions {
+        if incoming.id.trim().is_empty() {
+            continue;
+        }
+        match existing_sessions.get(&incoming.id) {
+            None => {
+                seq += 1;
+                session_upserts.record(&incoming.id, incoming, seq);
+                existing_sessions.insert(incoming.id.clone(), incoming.clone());
+                accepted += 1;
+            }
+            Some(existing_row) => {
+                if is_incoming_newer(existing_row.compare_time(), incoming.compare_time()) {
+                    seq += 1;
+                    session_upserts.record(&incoming.id, incoming, seq);
+                    existing_sessions.insert(incoming.id.clone(), incoming.clone());
+                    accepted += 1;
+                } else if existing_row == incoming {
+                    accepted += 1;
+                } else {
+                    rejected += 1;
+                    server_wins.time_sessions.push(existing_row.clone());
+                }
+            }
+        }
+    }
+    upsert_sessions_batch(&mut tx, &auth.user_id, &session_upserts.rows).await?;
 
     if seq != initial_seq {
         sqlx::query("UPDATE users SET sync_seq = ? WHERE id = ?")
@@ -1009,6 +1194,53 @@ pub async fn merge(
     for (id, row) in existing_records {
         if !seen_records.contains(&id) {
             remote_changes.reminder_records.push(row);
+            summary.server_only += 1;
+        }
+    }
+
+    // 4. time_sessions（v3.2.2）
+    let existing_session_rows = sqlx::query(&format!(
+        "SELECT {} FROM time_sessions WHERE user_id = ?",
+        SELECT_SESSION_COLS
+    ))
+    .bind(&auth.user_id)
+    .fetch_all(&mut *tx)
+    .await?;
+    let mut existing_sessions: HashMap<String, SyncTimeSessionRow> = HashMap::new();
+    for r in &existing_session_rows {
+        let (item, _) = session_from_row(r)?;
+        existing_sessions.insert(item.id.clone(), item);
+    }
+    let mut seen_sessions = HashSet::new();
+    let mut sessions_to_upsert = Vec::new();
+    for incoming in &payload.changes.time_sessions {
+        if incoming.id.trim().is_empty() || !seen_sessions.insert(incoming.id.clone()) {
+            continue;
+        }
+        match existing_sessions.get(&incoming.id) {
+            None => {
+                seq += 1;
+                sessions_to_upsert.push((incoming, seq));
+                summary.uploaded += 1;
+            }
+            Some(existing) => {
+                if is_incoming_newer(existing.compare_time(), incoming.compare_time()) {
+                    seq += 1;
+                    sessions_to_upsert.push((incoming, seq));
+                    summary.updated_on_server += 1;
+                } else {
+                    remote_changes.time_sessions.push(existing.clone());
+                    if existing != incoming {
+                        summary.server_wins += 1;
+                    }
+                }
+            }
+        }
+    }
+    upsert_sessions_batch(&mut tx, &auth.user_id, &sessions_to_upsert).await?;
+    for (id, row) in existing_sessions {
+        if !seen_sessions.contains(&id) {
+            remote_changes.time_sessions.push(row);
             summary.server_only += 1;
         }
     }

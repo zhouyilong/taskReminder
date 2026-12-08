@@ -25,6 +25,10 @@ pub(super) fn merge_table(
     remote: &Connection,
     table: &SyncTable,
 ) -> Result<(), AppError> {
+    // 较旧版本的源库没有后来新增的同步表（如 v3.2.2 的 time_sessions）：保留本机的行。
+    if !has_table(remote, table.name)? {
+        return Ok(());
+    }
     let adopted = adopt_remote_columns(local, remote, table)?;
     let local_columns = adopted.columns;
     let remote_names = table_columns(remote, table.name)?;

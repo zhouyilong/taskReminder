@@ -30,8 +30,8 @@ import {
   attentionEyebrow,
   attentionTitle,
   missedLabel,
+  bannerHint,
   normalizeAttentionPayload,
-  popupHint,
   resolveAttentionTheme,
   type AttentionQueueUpdate
 } from "./attentionEffect";
@@ -54,7 +54,7 @@ const missed = computed(() => {
 });
 const eyebrow = computed(() => (payload.value ? attentionEyebrow(payload.value, shownAt) : ""));
 const title = computed(() => attentionTitle(payload.value?.description));
-const hint = computed(() => (payload.value ? popupHint(payload.value.popupDirection, payload.value.count) : ""));
+const hint = computed(() => (payload.value ? bannerHint(payload.value) : ""));
 const theme = ref<"light" | "dark">("dark");
 const colorStyle = computed(() => attentionColorVars(payload.value?.color ?? "", theme.value));
 const edgeStyle = computed(() => attentionEdgeVars(payload.value?.intensity ?? 0));

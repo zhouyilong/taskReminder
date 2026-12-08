@@ -163,6 +163,22 @@ impl RepeatMode {
     }
 }
 
+string_enum! {
+    /// 计时记录的类型（`time_sessions.kind`，v3.2.2）。
+    TimeSessionKind {
+        /// 番茄钟的一个专注段。
+        Pomodoro => "POMODORO",
+        /// 正计时（按任务计时）。
+        Stopwatch => "STOPWATCH",
+    }
+}
+
+impl TimeSessionKind {
+    pub fn parse(value: &str) -> Self {
+        Self::from_known(value).unwrap_or_else(|| Self::Unknown(value.to_string()))
+    }
+}
+
 /// 极简两级账号角色（`users.role`）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]

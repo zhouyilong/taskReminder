@@ -838,6 +838,37 @@ fn urgent_flag_roundtrips_and_only_writes_changes() {
 }
 
 #[test]
+fn quadrant_writes_priority_and_urgent_together() {
+    let (db, dir) = temp_db();
+    db.switch_to_account("user-1").unwrap();
+    let task = db.create_task("四象限", None).unwrap();
+    db.clear_pending_mutations(&db.list_pending_mutations().unwrap())
+        .unwrap();
+
+    assert!(db.set_task_quadrant(&task.id, 3, true).unwrap());
+    let saved = db.get_task(&task.id).unwrap().unwrap();
+    assert_eq!((saved.priority, saved.urgent), (3, true));
+    assert_eq!(
+        db.list_pending_mutations().unwrap(),
+        vec![("tasks".to_string(), task.id.clone())]
+    );
+    assert!(
+        !db.set_task_quadrant(&task.id, 3, true).unwrap(),
+        "不变不写"
+    );
+    // 超出范围的优先级按上限处理。
+    assert!(db.set_task_quadrant(&task.id, 9, false).unwrap());
+    let saved = db.get_task(&task.id).unwrap().unwrap();
+    assert_eq!((saved.priority, saved.urgent), (3, false));
+    db.delete_task(&task.id).unwrap();
+    assert!(
+        !db.set_task_quadrant(&task.id, 1, true).unwrap(),
+        "已删除的不改"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn sort_orders_due_and_sticky_color_roundtrip() {
     let (db, dir) = temp_db();
     let a = db.create_task("a", None).unwrap();

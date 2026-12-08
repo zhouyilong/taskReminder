@@ -20,7 +20,8 @@ use task_reminder_core::protocol::{
     AdminCreateUserRequest, AdminResetPasswordRequest, AdminUpdateUserRequest, AdminUserSummary,
     ApiErrorBody, AuthTokenResponse, ChangePasswordRequest, HealthResponse, LoginRequest,
     LogoutRequest, RefreshRequest, ServerTimeResponse, SyncChangeSet, SyncMergeSummary,
-    SyncPullResponse, SyncPushRequest, SyncPushResponse, UpdateProfileRequest, UserInfo,
+    SyncPullResponse, SyncPushRequest, SyncPushResponse, SyncTimeSessionRow, UpdateProfileRequest,
+    UserInfo, SYNC_FEATURE_TIME_SESSIONS,
 };
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::Notify;
@@ -185,7 +186,12 @@ pub struct CloudSyncService {
     sync_lock: Arc<tokio::sync::Mutex<()>>,
     merge_running: Arc<AtomicBool>,
     chat: Arc<Mutex<chat::ChatRuntime>>,
+    /// 服务端经健康接口声明的同步能力（`syncFeatures`），按服务端地址缓存；SSE 重连时清空重取。
+    server_features: Arc<Mutex<Option<ServerFeatures>>>,
 }
+
+/// 服务端地址与它声明的同步能力。
+type ServerFeatures = (String, Vec<String>);
 
 impl CloudSyncService {
     pub fn new(app: AppHandle, db: DbManager) -> Self {
@@ -213,6 +219,7 @@ impl CloudSyncService {
             sync_lock: Arc::new(tokio::sync::Mutex::new(())),
             merge_running: Arc::new(AtomicBool::new(false)),
             chat: Arc::default(),
+            server_features: Arc::default(),
         }
     }
 
@@ -361,6 +368,44 @@ impl CloudSyncService {
             .await
             .map_err(|e| format_network_error("无法连接到服务端", &e))?;
         parse_response(resp).await
+    }
+
+    /// 当前服务端是否声明了某项同步能力。取不到声明（离线、旧服务端）时按不支持处理，
+    /// 依赖该能力的数据留在待推送队列，下次连上再判断。
+    async fn server_supports(&self, feature: &str) -> bool {
+        let Ok(base) = self.server_base_url() else {
+            return false;
+        };
+        {
+            let cache = self
+                .server_features
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if let Some((cached_base, features)) = cache.as_ref() {
+                if *cached_base == base {
+                    return features.iter().any(|f| f == feature);
+                }
+            }
+        }
+        match self.test_connection(&base).await {
+            Ok(health) => {
+                let supported = health.sync_features.iter().any(|f| f == feature);
+                *self
+                    .server_features
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner()) = Some((base, health.sync_features));
+                supported
+            }
+            Err(_) => false,
+        }
+    }
+
+    /// 清空服务端能力缓存（服务端可能已升级），下次推送前重新读取。
+    fn invalidate_server_features(&self) {
+        *self
+            .server_features
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = None;
     }
 
     /// 修改服务端地址；若目标环境变化则自动登出当前会话。
@@ -704,8 +749,14 @@ impl CloudSyncService {
         let local_path = self.db.local_db_path();
         let _ = backup::create_backup(&local_path, &time::now(), backup::keep_count(&self.db));
 
+        // 服务端不支持计时记录时不推送它们，切到账号镜像库后登记为待推送（见 D6）。
+        let sessions_supported = self.server_supports(SYNC_FEATURE_TIME_SESSIONS).await;
+
         // 第一阶段：不持同步锁、不切换活动库，把本地快照分批推送到云端，期间仍可正常使用本地数据。
-        let snapshot = export_sync_rows_blocking(local_path.clone()).await?;
+        let mut snapshot = export_sync_rows_blocking(local_path.clone()).await?;
+        if !sessions_supported {
+            snapshot.time_sessions.clear();
+        }
         let total = snapshot.total_rows();
         self.set_merge_progress(Some(CloudMergeProgress { done: 0, total }));
         self.emit_status();
@@ -727,7 +778,10 @@ impl CloudSyncService {
         // 第二阶段：持同步锁补推合并期间新增或修改的本地行，再切换到账号镜像库。
         let _guard = self.sync_lock.lock().await;
         let current = export_sync_rows_blocking(local_path).await?;
-        let delta = changed_sync_rows(&snapshot, &current);
+        let mut delta = changed_sync_rows(&snapshot, &current);
+        if !sessions_supported {
+            delta.time_sessions.clear();
+        }
         for batch in delta.split_into_batches(SYNC_BATCH_MAX_ROWS, SYNC_BATCH_MAX_BYTES) {
             let resp = self.push_merge_batch(&settings, batch).await?;
             summary.uploaded += resp.accepted;
@@ -748,6 +802,10 @@ impl CloudSyncService {
                 self.db.apply_remote_changes(&batch)?;
             }
             self.db.apply_remote_changes(&server_wins)?;
+            if !sessions_supported {
+                self.db
+                    .mark_pending_keys(&session_keys(&current.time_sessions))?;
+            }
             Ok(self.pull_incremental_locked().await?.total())
         }
         .await;
@@ -920,6 +978,7 @@ impl CloudSyncService {
     }
 
     async fn run_sse_once(&self, generation: u64) -> Result<(), AppError> {
+        self.invalidate_server_features();
         let token = self.ensure_access_token().await?;
         let base = self.server_base_url()?;
         let device_id = self.db.load_settings()?.device_id;
@@ -1050,14 +1109,29 @@ impl CloudSyncService {
         if pending.is_empty() {
             return Ok(AppliedChanges::default());
         }
-        let changes = self.db.load_sync_rows_for_keys(&pending)?;
+        let mut changes = self.db.load_sync_rows_for_keys(&pending)?;
+        // 服务端未声明支持计时记录（旧服务端会忽略它们）：留在待推送队列，服务端升级后再推。
+        let held_keys: HashSet<(String, String)> = if changes.time_sessions.is_empty()
+            || self.server_supports(SYNC_FEATURE_TIME_SESSIONS).await
+        {
+            HashSet::new()
+        } else {
+            session_keys(&std::mem::take(&mut changes.time_sessions))
+                .into_iter()
+                .collect()
+        };
         if changes.is_empty() {
-            self.db.clear_pending_mutations(&pending)?;
+            let done: Vec<(String, String)> = pending
+                .into_iter()
+                .filter(|key| !held_keys.contains(key))
+                .collect();
+            self.db.clear_pending_mutations(&done)?;
             return Ok(AppliedChanges::default());
         }
 
-        let loaded_keys: HashSet<(String, String)> =
+        let mut loaded_keys: HashSet<(String, String)> =
             change_set_keys(&changes).into_iter().collect();
+        loaded_keys.extend(held_keys);
         let orphaned: Vec<(String, String)> = pending
             .into_iter()
             .filter(|key| !loaded_keys.contains(key))
@@ -1315,6 +1389,7 @@ fn append_change_set(target: &mut SyncChangeSet, mut extra: SyncChangeSet) {
     target.tasks.append(&mut extra.tasks);
     target.recurring_tasks.append(&mut extra.recurring_tasks);
     target.reminder_records.append(&mut extra.reminder_records);
+    target.time_sessions.append(&mut extra.time_sessions);
 }
 
 /// 返回 `current` 中相对 `snapshot` 新增或内容有变化的行（用于补推后台合并期间的本地改动）。
@@ -1335,7 +1410,16 @@ fn changed_sync_rows(snapshot: &SyncChangeSet, current: &SyncChangeSet) -> SyncC
         reminder_records: diff(&snapshot.reminder_records, &current.reminder_records, |r| {
             r.id.as_str()
         }),
+        time_sessions: diff(&snapshot.time_sessions, &current.time_sessions, |r| {
+            r.id.as_str()
+        }),
     }
+}
+
+fn session_keys(rows: &[SyncTimeSessionRow]) -> Vec<(String, String)> {
+    rows.iter()
+        .map(|row| ("time_sessions".to_string(), row.id.clone()))
+        .collect()
 }
 
 fn change_set_keys(changes: &SyncChangeSet) -> Vec<(String, String)> {
@@ -1349,6 +1433,7 @@ fn change_set_keys(changes: &SyncChangeSet) -> Vec<(String, String)> {
     for row in &changes.reminder_records {
         keys.push(("reminder_records".to_string(), row.id.clone()));
     }
+    keys.extend(session_keys(&changes.time_sessions));
     keys
 }
 
@@ -1518,7 +1603,7 @@ mod tests {
     }
 
     #[test]
-    fn change_set_keys_covers_all_three_tables() {
+    fn change_set_keys_covers_all_tables() {
         let set = SyncChangeSet {
             tasks: vec![SyncTaskRow {
                 id: "t1".into(),
@@ -1584,6 +1669,19 @@ mod tests {
                 updated_at: None,
                 deleted_at: None,
             }],
+            time_sessions: vec![SyncTimeSessionRow {
+                id: "s1".into(),
+                task_id: None,
+                description: String::new(),
+                kind: task_reminder_core::kinds::TimeSessionKind::Stopwatch,
+                started_at: "2026-11-30T09:00:00".into(),
+                ended_at: "2026-11-30T09:30:00".into(),
+                duration_seconds: 1800,
+                planned_seconds: None,
+                completed: true,
+                updated_at: None,
+                deleted_at: None,
+            }],
         };
 
         assert_eq!(
@@ -1592,6 +1690,7 @@ mod tests {
                 ("tasks".into(), "t1".into()),
                 ("recurring_tasks".into(), "r1".into()),
                 ("reminder_records".into(), "rec1".into()),
+                ("time_sessions".into(), "s1".into()),
             ]
         );
     }

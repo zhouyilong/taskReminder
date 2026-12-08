@@ -105,7 +105,12 @@ impl DbManager {
     pub fn purge_expired_tombstones(&self, retention_days: i64) -> Result<(), AppError> {
         let conn = self.get_conn()?;
         let cutoff = tombstone_cutoff(retention_days);
-        for table in ["tasks", "recurring_tasks", "reminder_records"] {
+        for table in [
+            "tasks",
+            "recurring_tasks",
+            "reminder_records",
+            "time_sessions",
+        ] {
             conn.execute(
                 &format!(
                     "DELETE FROM {} WHERE deleted_at IS NOT NULL AND deleted_at < ?",
