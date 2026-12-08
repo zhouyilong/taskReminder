@@ -11,6 +11,7 @@ const UPLOAD_FORM_OVERHEAD: usize = 128 * 1024;
 pub const DEFAULT_BUSINESS_TIMEZONE: Tz = chrono_tz::Asia::Shanghai;
 pub const DEFAULT_AUDIT_RETENTION_DAYS: i64 = 180;
 pub const DEFAULT_CHAT_RATE_LIMIT_PER_10S: usize = 20;
+pub const DEFAULT_REFRESH_TOKEN_REUSE_GRACE_HOURS: i64 = 24;
 
 fn env_bool(name: &str, default: bool) -> Result<bool, String> {
     match env::var(name) {
@@ -33,6 +34,9 @@ pub struct ServerConfig {
     pub init_admin_password: Option<String>,
     pub access_token_ttl_minutes: i64,
     pub refresh_token_ttl_days: i64,
+    /// 上一枚刷新令牌在新令牌被使用前仍可换取新令牌的时长（`REFRESH_TOKEN_REUSE_GRACE_HOURS`，
+    /// 默认 24，0 为关闭，v3.2.3）：客户端没收到轮换后的响应（网络中断、进程退出）时不会掉登录。
+    pub refresh_token_reuse_grace_hours: i64,
     pub updates_storage_dir: PathBuf,
     pub updates_max_upload_bytes: usize,
     pub release_upload_token: Option<String>,
@@ -82,6 +86,11 @@ impl ServerConfig {
             .filter(|value| !value.is_empty())
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from("/var/lib/task-reminder/updates"));
+        let refresh_token_reuse_grace_hours = env::var("REFRESH_TOKEN_REUSE_GRACE_HOURS")
+            .ok()
+            .and_then(|v| v.trim().parse::<i64>().ok())
+            .unwrap_or(DEFAULT_REFRESH_TOKEN_REUSE_GRACE_HOURS)
+            .clamp(0, 24 * 30);
         let updates_max_upload_bytes = env::var("UPDATES_MAX_UPLOAD_MB")
             .unwrap_or_else(|_| "100".to_string())
             .parse::<usize>()
@@ -129,6 +138,7 @@ impl ServerConfig {
             init_admin_password,
             access_token_ttl_minutes,
             refresh_token_ttl_days,
+            refresh_token_reuse_grace_hours,
             updates_storage_dir,
             updates_max_upload_bytes,
             release_upload_token,

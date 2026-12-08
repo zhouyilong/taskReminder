@@ -152,6 +152,14 @@ string_enum! {
 }
 
 impl RepeatMode {
+    /// 是否可以勾选“仅法定工作日生效”（v3.2.3）：工作日类模式本身已按工作日计算，不认识的模式不调度。
+    pub fn supports_workday_only(&self) -> bool {
+        !matches!(
+            self,
+            Self::Workday | Self::MonthlyLastWorkday | Self::Unknown(_)
+        )
+    }
+
     /// 兼容旧数据：不区分大小写，`INTERVAL` / `INTERVAL-RANGE` 视为区间间隔，空值视为区间间隔
     /// （V1.4.1 迁移的默认值）。其他不认识的值原样保留，不再回退为区间间隔。
     pub fn parse(value: &str) -> Self {

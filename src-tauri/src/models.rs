@@ -304,6 +304,9 @@ pub struct CloudStatus {
     /// 后台合并本地数据到云端的进度；未在合并时为 None。
     #[serde(default)]
     pub merge: Option<CloudMergeProgress>,
+    /// 登录失效的原因与时间（v3.2.3）：需要重新登录时说明原因，已登录时为空。
+    #[serde(default)]
+    pub auth_lost_reason: String,
 }
 
 /// 后台合并本地数据到云端的进度（`done` / `total` 为已上传 / 待上传行数）。
@@ -330,4 +333,31 @@ pub struct UiStatePayload {
     pub ui_scale: f64,
     pub theme: String,
     pub window_opacity: f64,
+}
+
+/// 本地接口（v3.2.3，AI 工具经 REST / MCP 访问待办）的本机设置，不同步。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalApiConfig {
+    pub enabled: bool,
+    pub port: u16,
+    /// 允许新建、修改、完成（关闭后只读）。
+    pub allow_write: bool,
+    /// 允许删除（删除只进回收站）。
+    pub allow_delete: bool,
+}
+
+impl LocalApiConfig {
+    pub const DEFAULT_PORT: u16 = 18630;
+}
+
+impl Default for LocalApiConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            port: Self::DEFAULT_PORT,
+            allow_write: true,
+            allow_delete: true,
+        }
+    }
 }

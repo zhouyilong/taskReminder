@@ -201,12 +201,17 @@ pub async fn refresh(
     let mut tx = state.pool.begin().await?;
     let row = sqlx::query(
         "SELECT s.id AS session_id, s.user_id, s.expires_at, s.revoked_at,
+                CAST(s.refresh_token_hash = ? AS SIGNED) AS is_current, s.rotated_at,
                 u.username, u.role, u.status
          FROM user_sessions s
          INNER JOIN users u ON u.id = s.user_id
-         WHERE s.refresh_token_hash = ?
+         WHERE s.refresh_token_hash = ? OR s.previous_refresh_token_hash = ?
+         ORDER BY is_current DESC
+         LIMIT 1
          FOR UPDATE",
     )
+    .bind(&token_hash)
+    .bind(&token_hash)
     .bind(&token_hash)
     .fetch_optional(&mut *tx)
     .await?
@@ -220,6 +225,9 @@ pub async fn refresh(
     let role_str: String = row.try_get("role")?;
     let status: i8 = row.try_get("status")?;
 
+    let is_current: bool = row.try_get::<i64, _>("is_current")? != 0;
+    let rotated_at: Option<NaiveDateTime> = row.try_get("rotated_at")?;
+
     let now = Utc::now().naive_utc();
     if status != 1 {
         return Err(ServerError::Unauthorized("该账号已被禁用".to_string()));
@@ -229,23 +237,52 @@ pub async fn refresh(
             "登录会话已失效，请重新登录".to_string(),
         ));
     }
+    if !is_current
+        && !previous_token_in_grace(
+            rotated_at,
+            now,
+            state.config.refresh_token_reuse_grace_hours,
+        )
+    {
+        return Err(ServerError::Unauthorized(
+            "刷新令牌无效，请重新登录".to_string(),
+        ));
+    }
 
-    // 轮换 Refresh Token，延长过期时间。
+    // 轮换 Refresh Token，延长过期时间。用当前令牌刷新时，它成为“上一枚”；用上一枚刷新（v3.2.3，
+    // 客户端没收到上次轮换的响应）时只替换当前令牌，上一枚与轮换时间保持不变。
     let next_refresh_token = generate_refresh_token();
     let next_refresh_hash = hash_refresh_token(&next_refresh_token);
     let next_expires_at = now + Duration::days(state.config.refresh_token_ttl_days);
 
-    sqlx::query(
-        "UPDATE user_sessions
-         SET refresh_token_hash = ?, expires_at = ?, last_used_at = ?
-         WHERE id = ?",
-    )
-    .bind(&next_refresh_hash)
-    .bind(next_expires_at)
-    .bind(now)
-    .bind(&session_id)
-    .execute(&mut *tx)
-    .await?;
+    if is_current {
+        sqlx::query(
+            "UPDATE user_sessions
+             SET previous_refresh_token_hash = refresh_token_hash, rotated_at = ?,
+                 refresh_token_hash = ?, expires_at = ?, last_used_at = ?
+             WHERE id = ?",
+        )
+        .bind(now)
+        .bind(&next_refresh_hash)
+        .bind(next_expires_at)
+        .bind(now)
+        .bind(&session_id)
+        .execute(&mut *tx)
+        .await?;
+    } else {
+        tracing::info!(session_id = %session_id, "上一枚刷新令牌在宽限期内重新换取");
+        sqlx::query(
+            "UPDATE user_sessions
+             SET refresh_token_hash = ?, expires_at = ?, last_used_at = ?
+             WHERE id = ?",
+        )
+        .bind(&next_refresh_hash)
+        .bind(next_expires_at)
+        .bind(now)
+        .bind(&session_id)
+        .execute(&mut *tx)
+        .await?;
+    }
 
     tx.commit().await?;
 
@@ -268,6 +305,15 @@ pub async fn refresh(
     }))
 }
 
+/// 上一枚刷新令牌是否仍在宽限期内（v3.2.3）。宽限期为 0 或没有轮换时间时不接受。
+fn previous_token_in_grace(
+    rotated_at: Option<NaiveDateTime>,
+    now: NaiveDateTime,
+    grace_hours: i64,
+) -> bool {
+    grace_hours > 0 && rotated_at.is_some_and(|at| now - at <= Duration::hours(grace_hours))
+}
+
 pub async fn logout(
     State(state): State<AppState>,
     auth: AuthUser,
@@ -285,9 +331,11 @@ pub async fn logout(
         if let Some(rt) = req.refresh_token.filter(|v| !v.trim().is_empty()) {
             let hash = hash_refresh_token(rt.trim());
             sqlx::query(
-                "UPDATE user_sessions SET revoked_at = ? WHERE refresh_token_hash = ? AND user_id = ?",
+                "UPDATE user_sessions SET revoked_at = ?
+                 WHERE (refresh_token_hash = ? OR previous_refresh_token_hash = ?) AND user_id = ?",
             )
             .bind(now)
+            .bind(&hash)
             .bind(&hash)
             .bind(&auth.user_id)
             .execute(&state.pool)

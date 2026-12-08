@@ -123,7 +123,7 @@
   const seed = rawSeed ? (rawSeed.withDefaults ? { ...defaultSeed(), ...rawSeed } : rawSeed) : defaultSeed();
   const state = {
     updater: {
-      revision: 0, phase: "idle", release: null, currentVersion: "3.2.2",
+      revision: 0, phase: "idle", release: null, currentVersion: "3.2.3",
       serverUrl: "https://updates.example.test", secureTransport: true, platformSupported: true,
       lastCheckAt: null, downloadedBytes: 0, error: null, ...(seed.updater ?? {})
     },
@@ -140,6 +140,12 @@
       focusMinutes: 25, shortBreakMinutes: 5, longBreakMinutes: 15, longBreakEvery: 4,
       autoStartBreak: true, autoStartFocus: false, restReminderMinutes: 60, breakEffect: true, notify: true,
       ...(seed.focusPrefs ?? {})
+    },
+    // 本地接口（v3.2.3）。
+    localApi: {
+      config: { enabled: false, port: 18630, allowWrite: true, allowDelete: true },
+      token: "trk_mocktoken0123456789abcdef",
+      calls: []
     },
     review: {
       prefs: { onFirstOpen: true, weekly: true, offworkTime: "", workdaysOnly: true, ...(seed.reviewPrefs ?? {}) },
@@ -386,6 +392,12 @@
       remainingSeconds: focus && focus.targetSeconds ? focus.targetSeconds - focus.elapsedBefore : null
     };
   };
+  const localApiStatus = () => {
+    const { config } = state.localApi;
+    const baseUrl = `http://127.0.0.1:${config.port}`;
+    return { ...config, running: config.enabled, error: null, baseUrl, mcpUrl: `${baseUrl}/mcp`, hasToken: true };
+  };
+
   const reviewStatus = () => ({
     prefs: { ...state.review.prefs },
     state: { ...state.review.state },
@@ -554,6 +566,19 @@
       item.deletedAt = now();
       return true;
     },
+    get_local_api_status: () => localApiStatus(),
+    save_local_api_config: ({ config }) => {
+      state.localApi.config = { ...config };
+      const status = localApiStatus();
+      emit("local-api-status", status);
+      return status;
+    },
+    reveal_local_api_token: () => state.localApi.token,
+    regenerate_local_api_token: () => {
+      state.localApi.token = `trk_regenerated${state.localApi.calls.length}`;
+      return state.localApi.token;
+    },
+    list_local_api_calls: () => state.localApi.calls,
     get_review_status: () => reviewStatus(),
     save_review_prefs: ({ prefs }) => {
       state.review.prefs = { ...prefs };
@@ -693,11 +718,12 @@
       pendingCount: state.cloud.pendingCount,
       lastSyncTime: state.cloud.lastSyncTime,
       error: state.cloud.error,
-      merge: state.cloud.merge ?? null
+      merge: state.cloud.merge ?? null,
+      authLostReason: state.cloud.authLostReason ?? ""
     }),
     cloud_test_connection: () => ({
       status: "ok",
-      version: "3.2.2",
+      version: "3.2.3",
       schemaVersion: "3.0.0",
       syncFeatures: ["task.reminderOffsets", "recurring.repeatOptions", "time.sessions"]
     }),
@@ -895,7 +921,7 @@
     list_backups: () => ({ backups: [], dir: "" }),
     create_backup_now: () => null,
     open_backup_dir: () => null,
-    "plugin:app|version": () => "3.2.2",
+    "plugin:app|version": () => "3.2.3",
     "plugin:app|name": () => "任务提醒",
     "plugin:event|listen": ({ event, handler }) => {
       const list = listeners.get(event) ?? [];
@@ -923,8 +949,8 @@
     acknowledge_updater_quit: () => null,
     admin_list_releases: () => state.releases,
     admin_pick_release_file: () => ({
-      path: "/mock/任务提醒_3.2.2_x64_zh-CN.msi",
-      fileName: "任务提醒_3.2.2_x64_zh-CN.msi", fileSize: 2048, guessedVersion: "3.2.2"
+      path: "/mock/任务提醒_3.2.3_x64_zh-CN.msi",
+      fileName: "任务提醒_3.2.3_x64_zh-CN.msi", fileSize: 2048, guessedVersion: "3.2.3"
     }),
     admin_upload_release: ({ upload }) => {
       const release = {

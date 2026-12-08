@@ -61,7 +61,7 @@ pub fn show_todo_sticky_window(
         existing
     } else {
         let window = WebviewWindowBuilder::new(app, TODO_STICKY_LABEL, todo_sticky_url())
-            .title("待办清单")
+            .title("便签集合")
             .inner_size(TODO_STICKY_WIDTH, TODO_STICKY_HEIGHT)
             .min_inner_size(TODO_STICKY_MIN_WIDTH, TODO_STICKY_MIN_HEIGHT)
             .resizable(true)

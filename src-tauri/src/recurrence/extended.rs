@@ -67,13 +67,19 @@ fn store_options(
         }
         keep.push(RepeatOptions::ADVANCE_DAYS);
     }
+    // 仅法定工作日（v3.2.3）：只认 true，支持的模式才保留。
+    let workday_only = options.get_bool(RepeatOptions::WORKDAY_ONLY);
+    options.set_bool(RepeatOptions::WORKDAY_ONLY, workday_only);
+    if task.repeat_mode.supports_workday_only() {
+        keep.push(RepeatOptions::WORKDAY_ONLY);
+    }
     options.retain_rule_keys(&keep);
     task.repeat_options = (!options.is_empty()).then_some(options);
     Ok(())
 }
 
 /// v3.2.0 之前的模式：删掉用不到的规则键（例如从“每年”改成“每天”），每月类保留提前提醒，
-/// 其他键原样保留。
+/// 支持的模式保留“仅法定工作日”，其他键原样保留。
 pub(super) fn sanitize_legacy_options(task: &mut RecurringTask) -> Result<(), AppError> {
     let options = options_of(task);
     store_options(task, options, &[])

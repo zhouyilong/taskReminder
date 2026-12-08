@@ -225,7 +225,7 @@ pub async fn admin_upload_release(
         if server != into_api(release_target(&state))? {
             return Err("更新服务地址已变更".to_string());
         }
-        let token = into_api(state.sync.refresh_token_now().await)?;
+        let token = into_api(state.sync.refresh_token_after_rejected(&token).await)?;
         response = into_api(send_upload(&app, &client, &server, &token, &upload).await)?;
     }
     into_api(parse_response(response).await)

@@ -1,5 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
+  LocalApiCall,
+  LocalApiConfig,
+  LocalApiStatus,
   FocusMode,
   FocusPrefs,
   FocusSnapshot,
@@ -586,5 +589,22 @@ export const api = {
   /** 记下看过的回顾：scope 为 day / week，key 为那一天或那一周周一的 YYYY-MM-DD。 */
   async markReviewShown(scope: "day" | "week", key: string): Promise<ReviewStatus> {
     return invoke("mark_review_shown", { scope, key });
+  },
+  // ---- 本地接口（v3.2.3，AI 工具经 REST / MCP 访问待办） ----
+  async getLocalApiStatus(): Promise<LocalApiStatus> {
+    return invoke("get_local_api_status");
+  },
+  /** 保存开关、端口与权限；开关或端口变化时后端重启服务。 */
+  async saveLocalApiConfig(config: LocalApiConfig): Promise<LocalApiStatus> {
+    return invoke("save_local_api_config", { config });
+  },
+  async revealLocalApiToken(): Promise<string> {
+    return invoke("reveal_local_api_token");
+  },
+  async regenerateLocalApiToken(): Promise<string> {
+    return invoke("regenerate_local_api_token");
+  },
+  async listLocalApiCalls(): Promise<LocalApiCall[]> {
+    return invoke("list_local_api_calls");
   }
 };

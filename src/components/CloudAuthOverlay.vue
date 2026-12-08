@@ -79,8 +79,8 @@
 
         <!-- 登录表单 -->
         <form v-else class="cloud-auth-form" @submit.prevent="handleLogin">
-          <div v-if="cloudStatus?.error && isAuthBlocking" class="cloud-banner is-warning">
-            {{ cloudStatus.error }}
+          <div v-if="authNotice && isAuthBlocking" class="cloud-banner is-warning">
+            {{ authNotice }}
           </div>
 
           <div class="cloud-field">
@@ -234,6 +234,12 @@ const defaultServerUrl = computed(
 const effectiveUrlDisplay = computed(
   () => serverUrlDraft.value.trim() || defaultServerUrl.value
 );
+// 需要重新登录的原因（v3.2.3）：优先显示刷新令牌被拒时记下的原因与时间。
+const authNotice = computed(() => {
+  const reason = cloudStatus.value?.authLostReason?.trim();
+  if (reason) return `登录已失效：${reason}`;
+  return cloudStatus.value?.error || "";
+});
 const insecureHttpWarning = computed(() => isInsecureRemoteUrl(effectiveUrlDisplay.value));
 
 watch(visible, open => {

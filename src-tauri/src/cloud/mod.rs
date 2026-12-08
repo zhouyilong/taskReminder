@@ -2,6 +2,7 @@
 
 mod chat;
 mod sse;
+mod token;
 
 pub use chat::ChatPreferences;
 
@@ -10,7 +11,7 @@ use std::sync::{
     atomic::{AtomicBool, AtomicU64, Ordering},
     Arc, Mutex,
 };
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use futures_util::StreamExt;
 use reqwest::{Method, StatusCode};
@@ -19,9 +20,9 @@ use task_reminder_core::kinds::AppMode;
 use task_reminder_core::protocol::{
     AdminCreateUserRequest, AdminResetPasswordRequest, AdminUpdateUserRequest, AdminUserSummary,
     ApiErrorBody, AuthTokenResponse, ChangePasswordRequest, HealthResponse, LoginRequest,
-    LogoutRequest, RefreshRequest, ServerTimeResponse, SyncChangeSet, SyncMergeSummary,
-    SyncPullResponse, SyncPushRequest, SyncPushResponse, SyncTimeSessionRow, UpdateProfileRequest,
-    UserInfo, SYNC_FEATURE_TIME_SESSIONS,
+    LogoutRequest, ServerTimeResponse, SyncChangeSet, SyncMergeSummary, SyncPullResponse,
+    SyncPushRequest, SyncPushResponse, SyncTimeSessionRow, UpdateProfileRequest, UserInfo,
+    SYNC_FEATURE_TIME_SESSIONS,
 };
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::Notify;
@@ -71,38 +72,6 @@ pub fn resolve_server_url(configured: &str) -> Result<String, AppError> {
         ));
     }
     Ok(trimmed.to_string())
-}
-
-#[derive(Clone, Debug, Default)]
-struct AccessTokenCache {
-    token: String,
-    expires_at: Option<Instant>,
-}
-
-impl AccessTokenCache {
-    fn valid_token(&self) -> Option<String> {
-        if self.token.is_empty() {
-            return None;
-        }
-        let exp = self.expires_at?;
-        // 提前 30 秒判定过期，主动刷新。
-        if exp > Instant::now() + Duration::from_secs(30) {
-            Some(self.token.clone())
-        } else {
-            None
-        }
-    }
-
-    fn set(&mut self, token: String, expires_in_seconds: i64) {
-        self.token = token;
-        let ttl = expires_in_seconds.max(60) as u64;
-        self.expires_at = Some(Instant::now() + Duration::from_secs(ttl));
-    }
-
-    fn clear(&mut self) {
-        self.token.clear();
-        self.expires_at = None;
-    }
 }
 
 #[derive(Clone, Debug)]
@@ -179,7 +148,7 @@ pub struct CloudSyncService {
     db: DbManager,
     client: reqwest::Client,
     sse_client: reqwest::Client,
-    access_token: Arc<Mutex<AccessTokenCache>>,
+    tokens: token::TokenManager,
     runtime: Arc<Mutex<CloudRuntime>>,
     push_notify: Arc<Notify>,
     sse_generation: Arc<AtomicU64>,
@@ -207,12 +176,13 @@ impl CloudSyncService {
             .tcp_keepalive(Duration::from_secs(30))
             .build()
             .expect("构建 SSE HTTP 客户端失败");
+        let tokens = token::TokenManager::new(db.clone(), client.clone());
         Self {
             app,
             db,
             client,
             sse_client,
-            access_token: Arc::new(Mutex::new(AccessTokenCache::default())),
+            tokens,
             runtime: Arc::new(Mutex::new(CloudRuntime::default())),
             push_notify: Arc::new(Notify::new()),
             sse_generation: Arc::new(AtomicU64::new(0)),
@@ -235,8 +205,7 @@ impl CloudSyncService {
                     let mut rt = self.runtime.lock().unwrap_or_else(|e| e.into_inner());
                     rt.last_sync_time = sync_state.last_sync_time;
                 }
-                let has_token = !self.db.load_refresh_token().unwrap_or_default().is_empty();
-                if has_token {
+                if self.has_refresh_token() {
                     self.set_runtime_state("syncing", None);
                     self.start_sse_loop();
                     let svc = self.clone();
@@ -292,8 +261,7 @@ impl CloudSyncService {
         let pending_count = self.db.pending_mutation_count().unwrap_or(0);
         let effective_url = resolve_server_url(&settings.cloud_server_url)
             .unwrap_or_else(|_| DEFAULT_SERVER_URL.to_string());
-        let logged_in = !settings.cloud_user_id.trim().is_empty()
-            && !self.db.load_refresh_token().unwrap_or_default().is_empty();
+        let logged_in = !settings.cloud_user_id.trim().is_empty() && self.has_refresh_token();
         let state = if settings.app_mode == AppMode::Local {
             "local".to_string()
         } else if !logged_in {
@@ -317,7 +285,21 @@ impl CloudSyncService {
             last_sync_time: rt.last_sync_time,
             error: rt.error,
             merge: rt.merge,
+            auth_lost_reason: if logged_in {
+                String::new()
+            } else {
+                self.db.cloud_auth_lost_reason().unwrap_or_default()
+            },
         })
+    }
+
+    /// 本机是否保存着刷新令牌。系统凭据库暂时读不到时按“有”处理（v3.2.3）：
+    /// 状态显示为离线并由 SSE 循环重试，而不是误判为未登录。
+    fn has_refresh_token(&self) -> bool {
+        self.db
+            .load_refresh_token()
+            .map(|token| !token.trim().is_empty())
+            .unwrap_or(true)
     }
 
     pub fn emit_status(&self) {
@@ -485,10 +467,10 @@ impl CloudSyncService {
         self.ensure_not_merging()?;
         let settings = self.db.load_settings()?;
         let user_id = settings.cloud_user_id.clone();
-        let refresh_token = self.db.load_refresh_token().unwrap_or_default();
-
         if let Ok(base) = resolve_server_url(&settings.cloud_server_url) {
             if let Ok(access) = self.ensure_access_token().await {
+                // 取访问令牌时可能刚轮换过刷新令牌，之后再读。
+                let refresh_token = self.db.load_refresh_token().unwrap_or_default();
                 let _ = self
                     .client
                     .post(format!("{}/api/v1/auth/logout", base))
@@ -506,11 +488,9 @@ impl CloudSyncService {
         }
 
         self.sse_generation.fetch_add(1, Ordering::SeqCst);
-        self.access_token
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clear();
+        self.tokens.clear_access();
         self.db.save_refresh_token("")?;
+        let _ = self.db.set_cloud_auth_lost_reason("");
         self.db.clear_cloud_account()?;
         if !user_id.trim().is_empty() {
             self.db.remove_account_cache(&user_id);
@@ -627,8 +607,7 @@ impl CloudSyncService {
     pub async fn preview_switch_to_cloud(&self) -> Result<SwitchToCloudPreview, AppError> {
         let settings = self.db.load_settings()?;
         let local_counts = DbManager::count_business_data_in(&self.db.local_db_path())?;
-        let logged_in = !settings.cloud_user_id.trim().is_empty()
-            && !self.db.load_refresh_token().unwrap_or_default().is_empty();
+        let logged_in = !settings.cloud_user_id.trim().is_empty() && self.has_refresh_token();
         let cross_account_warning = logged_in
             && !settings.last_merged_account_id.trim().is_empty()
             && settings.last_merged_account_id != settings.cloud_user_id;
@@ -994,7 +973,7 @@ impl CloudSyncService {
 
         if resp.status() == StatusCode::UNAUTHORIZED || resp.status() == StatusCode::FORBIDDEN {
             // 尝试刷新一次令牌，若刷新也失败则判定认证失效
-            let _ = self.refresh_token_now().await?;
+            let _ = self.refresh_token_after_rejected(&token).await?;
             return Ok(());
         }
         if !resp.status().is_success() {
@@ -1094,7 +1073,13 @@ impl CloudSyncService {
         }
     }
 
+    /// 退出（含安装更新）前尽量推送待同步改动。只用缓存中仍有效的访问令牌，不在这里刷新令牌（v3.2.3）：
+    /// 外层带超时，刷新请求被中途丢弃时服务端已轮换、本机却没保存新令牌，重启后就会掉登录。
+    /// 没推送的改动留在待推送队列，下次启动会推送。
     pub async fn push_before_exit(&self) -> Result<(), AppError> {
+        if self.tokens.cached().is_none() {
+            return Ok(());
+        }
         if self.db.is_cloud_active() {
             let _guard = self.sync_lock.lock().await;
             if self.db.is_cloud_active() {
@@ -1197,64 +1182,24 @@ impl CloudSyncService {
     // ---- 认证令牌刷新与重试封装 ----
 
     fn apply_auth_response(&self, auth: &AuthTokenResponse) -> Result<(), AppError> {
-        self.access_token
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .set(auth.access_token.clone(), auth.expires_in_seconds);
-        self.db.save_refresh_token(&auth.refresh_token)?;
-        self.db.save_cloud_account(
-            &auth.user.id,
-            &auth.user.username,
-            &auth.user.nickname,
-            auth.user.role.as_str(),
-            auth.user.must_change_password,
-        )?;
-        Ok(())
+        self.tokens.apply(auth)
     }
 
     pub(crate) async fn ensure_access_token(&self) -> Result<String, AppError> {
-        if let Some(token) = self
-            .access_token
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .valid_token()
-        {
+        if let Some(token) = self.tokens.cached() {
             return Ok(token);
         }
-        self.refresh_token_now().await
+        let base = self.server_base_url()?;
+        self.tokens.ensure(&base).await
     }
 
-    pub(crate) async fn refresh_token_now(&self) -> Result<String, AppError> {
-        let refresh_token = self.db.load_refresh_token()?;
-        if refresh_token.trim().is_empty() {
-            return Err(AppError::Auth(
-                "未登录或登录凭据已过期，请重新登录".to_string(),
-            ));
-        }
+    /// 服务端拒绝了 `rejected` 这个访问令牌：别的请求已换到新令牌时直接用，否则刷新（同一时间只刷新一次）。
+    pub(crate) async fn refresh_token_after_rejected(
+        &self,
+        rejected: &str,
+    ) -> Result<String, AppError> {
         let base = self.server_base_url()?;
-        let resp = self
-            .client
-            .post(format!("{}/api/v1/auth/refresh", base))
-            .json(&RefreshRequest { refresh_token })
-            .send()
-            .await
-            .map_err(|e| format_network_error("无法连接云端服务", &e))?;
-
-        if resp.status() == StatusCode::UNAUTHORIZED || resp.status() == StatusCode::FORBIDDEN {
-            self.access_token
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .clear();
-            let _ = self.db.save_refresh_token("");
-            let msg = extract_error_message(resp)
-                .await
-                .unwrap_or_else(|| "登录会话已失效，请重新登录".to_string());
-            return Err(AppError::Auth(msg));
-        }
-
-        let auth: AuthTokenResponse = parse_response(resp).await?;
-        self.apply_auth_response(&auth)?;
-        Ok(auth.access_token)
+        self.tokens.refresh_after_rejected(&base, rejected).await
     }
 
     pub(crate) async fn authed_json<B: Serialize, R: DeserializeOwned>(
@@ -1302,7 +1247,7 @@ impl CloudSyncService {
 
         if resp.status() == StatusCode::UNAUTHORIZED {
             // Access Token 失效：尝试用 Refresh Token 刷新一次并重发
-            let fresh = self.refresh_token_now().await?;
+            let fresh = self.refresh_token_after_rejected(&token).await?;
             let retry_resp = send_json_with_retry(
                 &self.client,
                 method,
@@ -1333,7 +1278,7 @@ impl CloudSyncService {
             .map_err(|e| format_network_error("网络请求失败", &e))?;
 
         let resp = if resp.status() == StatusCode::UNAUTHORIZED {
-            let fresh = self.refresh_token_now().await?;
+            let fresh = self.refresh_token_after_rejected(&token).await?;
             self.client
                 .request(method, &url)
                 .bearer_auth(&fresh)

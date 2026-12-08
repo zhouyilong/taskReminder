@@ -12,6 +12,7 @@ mod holiday_update;
 mod holidays;
 mod http;
 mod kinds;
+mod local_api;
 mod maintenance;
 mod models;
 mod notification_queue;
@@ -39,8 +40,8 @@ use tauri::Manager;
 
 use crate::cloud::CloudSyncService;
 use crate::commands::{
-    chat, cloud as cloud_cmd, data, focus as focus_cmd, notification, recurring,
-    review as review_cmd, settings, sticky, system, tasks, trash, updater as update_cmd,
+    chat, cloud as cloud_cmd, data, focus as focus_cmd, local_api as local_api_cmd, notification,
+    recurring, review as review_cmd, settings, sticky, system, tasks, trash, updater as update_cmd,
 };
 use crate::db::DbManager;
 use crate::errors::AppError;
@@ -191,7 +192,12 @@ fn main() {
             focus_cmd::delete_time_session,
             review_cmd::get_review_status,
             review_cmd::save_review_prefs,
-            review_cmd::mark_review_shown
+            review_cmd::mark_review_shown,
+            local_api_cmd::get_local_api_status,
+            local_api_cmd::save_local_api_config,
+            local_api_cmd::reveal_local_api_token,
+            local_api_cmd::regenerate_local_api_token,
+            local_api_cmd::list_local_api_calls
         ])
         .setup(|app| {
             let result: Result<(), AppError> = (|| {
@@ -266,6 +272,8 @@ fn main() {
 
                 let updater =
                     updater::UpdaterService::new(app_handle.clone(), db.clone(), &data_dir);
+                let local_api =
+                    local_api::LocalApiService::new(app_handle.clone(), db.clone(), &data_dir);
                 let state = AppState {
                     db,
                     scheduler,
@@ -273,11 +281,13 @@ fn main() {
                     focus,
                     review,
                     updater: updater.clone(),
+                    local_api: local_api.clone(),
                     instance_lock: Arc::new(Mutex::new(Some(instance_lock))),
                     ui_state: Arc::new(Mutex::new(None)),
                 };
                 app.manage(state);
                 updater.start();
+                local_api.start();
                 tray::request_refresh(app_handle);
                 // 快捷键被占用等失败不应阻止应用启动，设置界面可重新应用并查看原因。
                 if let Ok(settings) = db_for_restore.load_settings() {

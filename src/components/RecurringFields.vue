@@ -119,6 +119,13 @@
       <option v-for="days in advanceChoices" :key="days" :value="days">提前 {{ days }} 天</option>
     </select>
   </template>
+  <template v-if="workdayOnlyAvailable">
+    <label class="recurring-workday-only" :title="WORKDAY_ONLY_HINT">
+      <input type="checkbox" v-model="draft.workdayOnly" /> 仅法定工作日生效
+    </label>
+    <span v-if="draft.workdayOnly" class="field-hint">{{ workdayOnlyHint }}</span>
+    <span v-if="draft.workdayOnly && workdayWarning" class="field-hint is-warning">{{ workdayWarning }}</span>
+  </template>
   <span v-if="previewText" class="field-hint recurring-preview">接下来：{{ previewText }}</span>
   <span v-else-if="previewError" class="field-hint is-warning recurring-preview">{{ previewError }}</span>
 </template>
@@ -136,6 +143,7 @@ import {
   MAX_WEEK_INTERVAL,
   MIN_REPEAT_INTERVAL,
   advanceDayChoices,
+  draftWorkdayOnly,
   buildRecurringPayload,
   formatMonthEndWorkdayHint,
   formatTriggerPreview,
@@ -143,8 +151,10 @@ import {
   maxSolarDay,
   monthAnchorOptions,
   usesRepeatOptions,
+  supportsWorkdayOnly,
   validateRecurringDraft,
   weekAnchorOptions,
+  WORKDAY_ONLY_HINT,
   workdayDraftWarning,
   type RecurringDraft
 } from "../recurring";
@@ -159,6 +169,14 @@ const { holidayYears } = useAppData();
 const workdayHint = computed(() => formatWorkdayHint(holidayYears.value));
 const workdayWarning = computed(() => workdayDraftWarning(holidayYears.value));
 const monthEndHint = computed(() => formatMonthEndWorkdayHint(holidayYears.value));
+
+// 仅法定工作日（v3.2.3）：需要附加参数，云端服务端不支持时不显示。
+const workdayOnlyAvailable = computed(
+  () => props.repeatOptionsSupported && supportsWorkdayOnly(props.draft.mode)
+);
+const workdayOnlyHint = computed(() =>
+  props.draft.mode === "DAILY" ? `${WORKDAY_ONLY_HINT}（效果与“法定工作日”模式相同）` : WORKDAY_ONLY_HINT
+);
 
 const lunarHint = computed(() =>
   props.draft.lunarLeap ? "当年没有这个闰月时在同名月份提醒" : "小月没有三十时在廿九提醒"
@@ -192,7 +210,10 @@ const refreshPreview = async () => {
   const seq = ++previewSeq;
   previewText.value = "";
   previewError.value = "";
-  if (!usesRepeatOptions(props.draft.mode) || validateRecurringDraft(props.draft)) {
+  if (
+    !(usesRepeatOptions(props.draft.mode) || draftWorkdayOnly(props.draft)) ||
+    validateRecurringDraft(props.draft)
+  ) {
     return;
   }
   try {
@@ -224,5 +245,12 @@ onBeforeUnmount(() => {
 <style scoped>
 .recurring-preview {
   flex-basis: 100%;
+}
+
+.recurring-workday-only {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
 }
 </style>

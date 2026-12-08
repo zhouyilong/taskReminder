@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::cloud::ChatPreferences;
+use crate::models::LocalApiConfig;
 
 pub(super) fn normalize_sticky_note_opacity(opacity: Option<f64>) -> f64 {
     let value = opacity.filter(|v| v.is_finite()).unwrap_or(0.95);
@@ -470,6 +471,102 @@ impl DbManager {
                  cloud_user_role = '', cloud_must_change_password = 0
              WHERE id = 1",
             [],
+        )?;
+        Ok(())
+    }
+
+    /// 云端登录失效的原因（v3.2.3）：刷新令牌被服务端拒绝时写入，登录成功后清空。
+    pub fn cloud_auth_lost_reason(&self) -> Result<String, AppError> {
+        let conn = self.get_settings_conn()?;
+        Ok(conn.query_row(
+            "SELECT COALESCE(cloud_auth_lost_reason, '') FROM settings WHERE id = 1",
+            [],
+            |row| row.get(0),
+        )?)
+    }
+
+    pub fn set_cloud_auth_lost_reason(&self, reason: &str) -> Result<(), AppError> {
+        let conn = self.get_settings_conn()?;
+        conn.execute(
+            "UPDATE settings SET cloud_auth_lost_reason = ? WHERE id = 1",
+            [reason],
+        )?;
+        Ok(())
+    }
+
+    /// 本地接口（v3.2.3）的开关、端口与权限。
+    pub fn load_local_api_config(&self) -> Result<LocalApiConfig, AppError> {
+        let conn = self.get_settings_conn()?;
+        Ok(conn.query_row(
+            "SELECT local_api_enabled, local_api_port, local_api_allow_write, local_api_allow_delete
+             FROM settings WHERE id = 1",
+            [],
+            |row| {
+                Ok(LocalApiConfig {
+                    enabled: row.get::<_, i64>(0)? != 0,
+                    port: u16::try_from(row.get::<_, i64>(1)?).unwrap_or(LocalApiConfig::DEFAULT_PORT),
+                    allow_write: row.get::<_, i64>(2)? != 0,
+                    allow_delete: row.get::<_, i64>(3)? != 0,
+                })
+            },
+        )?)
+    }
+
+    pub fn save_local_api_config(&self, config: &LocalApiConfig) -> Result<(), AppError> {
+        let conn = self.get_settings_conn()?;
+        conn.execute(
+            "UPDATE settings
+             SET local_api_enabled = ?, local_api_port = ?, local_api_allow_write = ?,
+                 local_api_allow_delete = ?
+             WHERE id = 1",
+            params![
+                config.enabled as i64,
+                i64::from(config.port),
+                config.allow_write as i64,
+                config.allow_delete as i64
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// 本地接口访问令牌：Windows 存系统凭据管理器，其他平台或写入失败时存本机设置；没有时为空字符串。
+    pub fn load_local_api_token(&self) -> Result<String, AppError> {
+        let conn = self.get_settings_conn()?;
+        let (device_id, db_token): (String, String) = conn.query_row(
+            "SELECT webdav_device_id, COALESCE(local_api_token, '') FROM settings WHERE id = 1",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        if !db_token.is_empty() {
+            return Ok(db_token);
+        }
+        if let Some(store) = &self.secret_store {
+            return secrets::read_local_api_token(store.as_ref(), &device_id)
+                .map(Option::unwrap_or_default)
+                .map_err(|err| AppError::System(format!("无法读取系统凭据：{}", err)));
+        }
+        Ok(String::new())
+    }
+
+    pub fn save_local_api_token(&self, token: &str) -> Result<(), AppError> {
+        let conn = self.get_settings_conn()?;
+        let device_id: String = conn.query_row(
+            "SELECT webdav_device_id FROM settings WHERE id = 1",
+            [],
+            |row| row.get(0),
+        )?;
+        if let Some(store) = &self.secret_store {
+            match secrets::write_local_api_token(store.as_ref(), &device_id, token) {
+                Ok(()) => {
+                    conn.execute("UPDATE settings SET local_api_token = '' WHERE id = 1", [])?;
+                    return Ok(());
+                }
+                Err(err) => eprintln!("[secrets] 写入本地接口令牌失败，改存本地数据库: {}", err),
+            }
+        }
+        conn.execute(
+            "UPDATE settings SET local_api_token = ? WHERE id = 1",
+            [token],
         )?;
         Ok(())
     }

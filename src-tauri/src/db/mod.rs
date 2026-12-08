@@ -225,8 +225,10 @@ impl DbManager {
                         return Ok(token);
                     }
                     Err(err) => {
+                        // 读取失败不等于没有登录（v3.2.3）：返回错误，由调用方按“暂时不可用”处理，
+                        // 不能当成空令牌而显示“请登录”。
                         eprintln!("[secrets] 读取凭据库令牌失败: {}", err);
-                        return Ok(String::new());
+                        return Err(AppError::System(format!("无法读取系统凭据：{}", err)));
                     }
                 }
             }

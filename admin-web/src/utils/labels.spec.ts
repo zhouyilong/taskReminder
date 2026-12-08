@@ -19,6 +19,12 @@ describe("labels", () => {
     expect(describeRepeatRule({ ...base, repeatMode: "WEEKLY", scheduleWeekdays: 0b0000101 })).toBe("周一、三 09:30");
     expect(describeRepeatRule({ ...base, repeatMode: "WEEKLY", scheduleWeekday: 7 })).toBe("周日 09:30");
     expect(describeRepeatRule({ ...base, repeatMode: "MONTHLY", scheduleDay: 15 })).toBe("每月 15 日 09:30");
+    // v3.2.3：仅法定工作日。
+    expect(describeRepeatRule({ ...base, repeatOptions: '{"workdayOnly":true}' })).toBe("每天 09:30 · 仅工作日");
+    expect(
+      describeRepeatRule({ ...base, repeatMode: "MONTHLY", scheduleDay: 15, repeatOptions: '{"advanceDays":3,"workdayOnly":true}' })
+    ).toBe("每月 15 日 09:30（提前 3 天） · 仅工作日");
+    expect(describeRepeatRule({ ...base, repeatMode: "WORKDAY", repeatOptions: '{"workdayOnly":true}' })).toBe("法定工作日 09:30");
     expect(describeRepeatRule({ ...base, repeatMode: "INTERVAL_RANGE", startTime: "09:00" })).toBe(
       "每 60 分钟（09:00 - 23:59）"
     );

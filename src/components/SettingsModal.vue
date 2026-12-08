@@ -394,6 +394,7 @@
         </span>
       </div>
     </div>
+    <LocalApiSettings />
     <SoftwareUpdateSettings :app-version="appVersion" />
   </Modal>
 </template>
@@ -402,6 +403,7 @@
 import { computed, ref, watch } from "vue";
 import Modal from "./Modal.vue";
 import SoftwareUpdateSettings from "./SoftwareUpdateSettings.vue";
+import LocalApiSettings from "./LocalApiSettings.vue";
 import { api } from "../api";
 import { errorMessage, formatDateTime } from "../format";
 import { formatYearRange } from "../recurring";
