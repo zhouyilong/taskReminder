@@ -5,7 +5,7 @@ import { checkHolidays, parseHolidays } from "./holidays-check.mjs";
 const embedded = readFileSync(new URL("../src-tauri/data/holidays-cn.json", import.meta.url), "utf8");
 const json = value => JSON.stringify(value);
 const withYear = (year, value) => json({ ...JSON.parse(embedded), [year]: value });
-const year2027 = { off: ["2027-01-01", ["2027-02-06", "2027-02-12"]], work: ["2027-02-14"] };
+const futureYear = { off: ["2099-02-09", "2099-02-10"], work: ["2099-02-21"] };
 
 describe("parseHolidays", () => {
   it("accepts the embedded data and expands ranges", () => {
@@ -19,7 +19,7 @@ describe("parseHolidays", () => {
     expect(parseHolidays("{").errors[0]).toMatch("JSON");
     expect(parseHolidays("[]").errors).toEqual(["顶层应为对象"]);
     expect(parseHolidays(json({ _comment: "" })).errors).toEqual(["没有任何年份的数据"]);
-    expect(parseHolidays(json({ 1999: year2027 })).errors[0]).toMatch("年份无效");
+    expect(parseHolidays(json({ 1999: futureYear })).errors[0]).toMatch("年份无效");
     expect(parseHolidays(json({ 2027: { off: [], work: [] } })).errors).toEqual(["2027 年没有放假日"]);
     expect(parseHolidays(json({ 2027: { off: ["2027-02-30"] } })).errors[0]).toMatch("日期无效");
     expect(parseHolidays(json({ 2027: { off: [["2027-02-12", "2027-02-06"]] } })).errors[0]).toMatch("倒置");
@@ -33,9 +33,9 @@ describe("parseHolidays", () => {
 
 describe("checkHolidays", () => {
   it("allows appending a new year", () => {
-    const result = checkHolidays(withYear(2027, year2027), embedded);
+    const result = checkHolidays(withYear(2099, futureYear), embedded);
     expect(result.errors).toEqual([]);
-    expect(result.notes).toEqual(["新增年份：2027"]);
+    expect(result.notes).toEqual(["新增年份：2099"]);
   });
 
   it("only checks the format without a base", () => {

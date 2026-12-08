@@ -906,8 +906,8 @@
       state.cloud.users = state.cloud.users.filter(item => item.id !== userId);
       return null;
     },
-    get_holiday_years: () => [2025, 2026],
-    check_holiday_updates: () => ({ changed: false, years: [2025, 2026] }),
+    get_holiday_years: () => [2025, 2026, 2027],
+    check_holiday_updates: () => ({ changed: false, years: [2025, 2026, 2027] }),
     get_notification_queue: () => state.notificationQueue,
     ack_notification: ({ payload }) => {
       state.notificationQueue = state.notificationQueue.filter(item => item.recordId !== payload.recordId);

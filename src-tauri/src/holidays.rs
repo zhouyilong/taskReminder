@@ -266,6 +266,7 @@ mod tests {
         let calendar = HolidayCalendar::from_json(EMBEDDED_HOLIDAYS).unwrap();
         assert!(calendar.years.contains(&2025));
         assert!(calendar.years.contains(&2026));
+        assert!(calendar.years.contains(&2027));
     }
 
     #[test]
@@ -330,9 +331,9 @@ mod tests {
         serde_json::to_string(&root).unwrap()
     }
 
-    fn with_2027() -> String {
+    fn with_remote_year() -> String {
         embedded_plus(serde_json::json!({
-            "2027": { "off": ["2027-01-01", ["2027-02-06", "2027-02-12"]], "work": ["2027-02-20"] }
+            "2099": { "off": [["2099-02-09", "2099-02-15"]], "work": ["2099-02-21"] }
         }))
     }
 
@@ -345,11 +346,12 @@ mod tests {
     #[test]
     fn remote_data_only_adds_new_years() {
         let embedded = embedded_calendar();
-        let added = validate_remote(&with_2027(), &embedded, None).unwrap();
-        assert_eq!(added.years.iter().copied().collect::<Vec<_>>(), vec![2027]);
-        assert!(!added.is_workday(d("2027-02-08"))); // 周一，春节
-        assert!(added.is_workday(d("2027-02-20"))); // 周六，调休上班
-                                                    // 与内置数据相同：没有新年份，也不算错误。
+        let added = validate_remote(&with_remote_year(), &embedded, None).unwrap();
+        assert_eq!(added.years.iter().copied().collect::<Vec<_>>(), vec![2099]);
+        assert!(!added.is_workday(d("2099-02-09"))); // 周一放假
+        assert!(added.is_workday(d("2099-02-21"))); // 周六补班
+
+        // 与内置数据相同：没有新年份，也不算错误。
         assert!(validate_remote(EMBEDDED_HOLIDAYS, &embedded, None)
             .unwrap()
             .years
@@ -363,17 +365,17 @@ mod tests {
             .is_empty());
 
         // 已缓存的新年份不能消失或被删减。
-        let cached = validate_remote(&with_2027(), &embedded, None).unwrap();
+        let cached = validate_remote(&with_remote_year(), &embedded, None).unwrap();
         assert!(validate_remote(EMBEDDED_HOLIDAYS, &embedded, Some(&cached))
             .unwrap_err()
-            .contains("缺少已有年份 2027"));
-        let reduced = embedded_plus(serde_json::json!({ "2027": { "off": ["2027-01-01"] } }));
+            .contains("缺少已有年份 2099"));
+        let reduced = embedded_plus(serde_json::json!({ "2099": { "off": ["2099-02-09"] } }));
         assert!(validate_remote(&reduced, &embedded, Some(&cached))
             .unwrap_err()
-            .contains("2027"));
+            .contains("2099"));
 
         // 新年份没有放假日、年份越界、格式错误、空文件。
-        let empty_year = embedded_plus(serde_json::json!({ "2027": { "off": [], "work": [] } }));
+        let empty_year = embedded_plus(serde_json::json!({ "2099": { "off": [], "work": [] } }));
         assert!(validate_remote(&empty_year, &embedded, None).is_err());
         let far = embedded_plus(serde_json::json!({ "2999": { "off": ["2999-01-01"] } }));
         assert!(validate_remote(&far, &embedded, None)
@@ -386,27 +388,27 @@ mod tests {
     #[test]
     fn override_file_wins_over_remote_cache() {
         let dir = temp_dir();
-        std::fs::write(dir.join(REMOTE_CACHE_FILE_NAME), with_2027()).unwrap();
+        std::fs::write(dir.join(REMOTE_CACHE_FILE_NAME), with_remote_year()).unwrap();
         std::fs::write(
             dir.join(OVERRIDE_FILE_NAME),
-            r#"{"2027": {"off": ["2027-03-01"], "work": []}}"#,
+            r#"{"2099": {"off": ["2099-03-02"], "work": []}}"#,
         )
         .unwrap();
         let calendar = build_calendar(&dir);
-        assert!(!calendar.is_workday(d("2027-03-01")));
-        assert!(calendar.is_workday(d("2027-02-08"))); // 缓存中的 2027 被覆盖文件整体替换
+        assert!(!calendar.is_workday(d("2099-03-02")));
+        assert!(calendar.is_workday(d("2099-02-09"))); // 缓存中的 2099 被覆盖文件整体替换
         assert!(!calendar.is_workday(d("2026-10-01"))); // 其他年份不受影响
 
         // 缓存只补充新年份：缓存里改动过的内置年份不生效（更正随应用版本发布）。
         std::fs::remove_file(dir.join(OVERRIDE_FILE_NAME)).unwrap();
         let tampered = embedded_plus(serde_json::json!({
             "2026": { "off": ["2026-01-01"], "work": [] },
-            "2027": { "off": ["2027-01-01"] }
+            "2099": { "off": ["2099-02-09"] }
         }));
         std::fs::write(dir.join(REMOTE_CACHE_FILE_NAME), tampered).unwrap();
         let calendar = build_calendar(&dir);
         assert!(!calendar.is_workday(d("2026-10-01")));
-        assert!(!calendar.is_workday(d("2027-01-01")));
+        assert!(!calendar.is_workday(d("2099-02-09")));
 
         // 缓存损坏时忽略，退回内置数据。
         std::fs::write(dir.join(REMOTE_CACHE_FILE_NAME), "garbage").unwrap();
@@ -417,20 +419,20 @@ mod tests {
     #[test]
     fn apply_remote_writes_cache_and_reports_changes() {
         let dir = temp_dir();
-        assert!(apply_remote(&dir, &with_2027()).unwrap());
+        assert!(apply_remote(&dir, &with_remote_year()).unwrap());
         assert!(dir.join(REMOTE_CACHE_FILE_NAME).exists());
         assert!(!dir.join(format!("{}.tmp", REMOTE_CACHE_FILE_NAME)).exists());
-        assert!(covered_years().contains(&2027));
-        assert!(is_workday(d("2027-02-20")));
+        assert!(covered_years().contains(&2099));
+        assert!(is_workday(d("2099-02-21")));
         // 同样的数据再来一次：不写、不算变化。
-        assert!(!apply_remote(&dir, &with_2027()).unwrap());
+        assert!(!apply_remote(&dir, &with_remote_year()).unwrap());
         // 之后下载到比缓存少的文件（例如仓库回退到只有内置年份）会被拒绝，缓存不变。
         assert!(apply_remote(&dir, EMBEDDED_HOLIDAYS).is_err());
-        assert!(covered_years().contains(&2027));
+        assert!(covered_years().contains(&2099));
 
         // 恢复为内置数据，避免影响其他测试。
         load(&temp_dir());
-        assert!(!covered_years().contains(&2027));
+        assert!(!covered_years().contains(&2099));
         let _ = std::fs::remove_dir_all(dir);
     }
 }
