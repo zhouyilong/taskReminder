@@ -45,6 +45,29 @@ pub fn write_refresh_token(
     }
 }
 
+const KEY_LOCAL_API_TOKEN: &str = "local_api_token";
+
+/// 本地接口访问令牌（v3.2.3）；没有时为 None。
+pub fn read_local_api_token(
+    store: &dyn SecretStore,
+    scope: &str,
+) -> Result<Option<String>, String> {
+    store.get(&account(scope, KEY_LOCAL_API_TOKEN))
+}
+
+pub fn write_local_api_token(
+    store: &dyn SecretStore,
+    scope: &str,
+    token: &str,
+) -> Result<(), String> {
+    let name = account(scope, KEY_LOCAL_API_TOKEN);
+    if token.is_empty() {
+        store.delete(&name)
+    } else {
+        store.set(&name, token)
+    }
+}
+
 /// 清理 2.2.x 遗留的 WebDAV 凭据条目。
 pub fn cleanup_legacy_webdav_secrets(store: &dyn SecretStore, scope: &str) {
     for key in [LEGACY_KEY_WEBDAV_PASSWORD, LEGACY_KEY_SYNC_PASSPHRASE] {
@@ -237,6 +260,24 @@ mod tests {
         let db = open(&path, &store);
         assert_eq!(raw_token_columns(&path).1, STORAGE_KEYRING);
         assert_eq!(db.load_refresh_token().unwrap(), "rt-fb");
+        drop(db);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn keyring_read_failure_is_an_error_not_an_empty_token() {
+        let (path, dir) = temp_path("read-failure");
+        let store = Arc::new(MemoryStore::default());
+        let db = open(&path, &store);
+        db.save_refresh_token("rt-kept").unwrap();
+        drop(db);
+
+        // 重新打开后缓存为空，读取凭据库失败：返回错误而不是空字符串，令牌仍在凭据库中。
+        store.fail_get.store(true, Ordering::SeqCst);
+        let db = open(&path, &store);
+        assert!(db.load_refresh_token().is_err());
+        store.fail_get.store(false, Ordering::SeqCst);
+        assert_eq!(db.load_refresh_token().unwrap(), "rt-kept");
         drop(db);
         let _ = std::fs::remove_dir_all(dir);
     }

@@ -11,7 +11,7 @@
   - 全屏提醒效果：`attention.html` → `src/attention.ts` → `src/AttentionApp.vue`（每块屏幕一个透明、鼠标穿透、不可聚焦的置顶窗口，标签 `attention-<批次>-<序号>`，内容注入到 `window.__ATTENTION__`）。
   - 桌面便签：`sticky-note-item.html` → `src/stickyNoteItem.ts` → `src/StickyNoteItemApp.vue`（每张便签独立窗口，标签 `sticky-note-item-<编码后的 id>`）。
   - 快速添加：`quick-add.html` → `src/quickAdd.ts` → `src/QuickAddApp.vue`（标签 `quick-add`，由全局快捷键或托盘打开）。
-  - 待办清单便签：`sticky-todo-list.html` → `src/stickyTodoList.ts` → `src/StickyTodoListApp.vue`（单例窗口 `sticky-todo-list`，列出未完成待办，双击打开对应便签）。
+  - 便签集合（v3.2.3 前叫“待办清单便签”，内部标识沿用 `todo-sticky`）：`sticky-todo-list.html` → `src/stickyTodoList.ts` → `src/StickyTodoListApp.vue`（单例窗口 `sticky-todo-list`，列出未完成待办，双击打开对应便签）。
 - **`src/views/`**（Tab 定义在 `src/navigation.ts`，上次页签存 `localStorage.activeTab`）：
   - `TodayView`（今天时间线）、`CalendarView`（月/周视图，支持拖动改期）、`TasksView`（搜索、标签/项目/优先级筛选与排序）、`QuadrantView`（四象限，拖动修改优先级与加急）、`FocusView`（番茄钟、正计时与计时记录）、`CompletedView`、`RecurringView`、`StickiesView`（便签管理）、`RecordsView`、`StatsView`（统计）、`TrashView`（回收站）、`ChatView`（在线聊天，仅云端模式显示入口）。
 - **`src/composables/`**（模块级单例状态）：
@@ -19,12 +19,13 @@
 - **`src/components/`**（可复用组件）：
   - 外壳与全局弹窗：`AppTitlebar.vue`、`AppSidebar.vue`、`Modal.vue`、`SharedDialogs.vue`（`TaskEditModal`、`RecurringEditModal`、`RecurringTempModal`、详情、确认框、`ContextMenu`）、`SettingsModal.vue`、`DataModal.vue`、`SearchPalette.vue`（`Ctrl+K`）、`TagProjectManager.vue`。
   - 回顾：`ReviewModal.vue`（今日回顾 / 每周回顾卡片，v3.2.2）。
+  - 设置分组：`SoftwareUpdateSettings.vue`（软件更新）、`LocalApiSettings.vue`（AI 与本地接口，v3.2.3，改动立即保存）。
   - 云端与账号：`CloudAuthOverlay.vue`（云端登录拦截层）、`ModeSwitchModal.vue`（本地/云端切换与合并确认）、`AccountProfileModal.vue`（昵称与改密）、`AdminUsersModal.vue`（管理员账号管理）。
   - 聊天（v3.1.1）：`ChatThread.vue`、`ChatMessageContent.vue`、`ChatContactPicker.vue`、`ChatCreateGroupModal.vue`、`ChatGroupModal.vue`；样式在 `src/chat.css`（由 `App.vue` 引入）。
   - 业务控件：`MarkdownNoteEditor.vue`（Milkdown Crepe，`card`/`ghost` 两种样式，200ms 防抖，提交前必须先调 `flush()`；`focus()` 将光标移至末尾）、`RecurringFields.vue`、`RecurringEndFields.vue`、`WeekdayPicker.vue`、`TaskBadges.vue`、`TagInput.vue`、`PriorityPicker.vue`、`SmartParseHint.vue`、`ChecklistProgress.vue`、`TaskBatchBar.vue`、`ListBatchBar.vue`、`Pagination.vue`、`StatsBarChart.vue`。
 - **工具与纯函数模块**（含同名 `*.spec.ts` 单测）：
   - 接口与类型：`src/api.ts`（全部 Tauri `invoke` 封装）、`src/types.ts`。
-  - 业务纯函数：`timeline.ts`、`calendar.ts`、`tasks.ts`、`stickies.ts`、`stats.ts`、`recurring.ts`、`nlp.ts`、`search.ts`（多词为“且”，`#标签` / `@项目` 前缀匹配）、`due.ts`、`reorder.ts`、`selection.ts`、`records.ts`、`retention.ts`、`todoSticky.ts`、`pagination.ts`、`attentionEffect.ts`、`cloudMode.ts`、`syncStatus.ts`、`quietHours.ts`、`keyboard.ts`、`modalStack.ts`、`notificationSound.ts`、`chat.ts`、`quadrant.ts`、`focus.ts`、`review.ts`。
+  - 业务纯函数：`timeline.ts`、`calendar.ts`、`tasks.ts`、`stickies.ts`、`stats.ts`、`recurring.ts`、`nlp.ts`、`search.ts`（多词为“且”，`#标签` / `@项目` 前缀匹配）、`due.ts`、`reorder.ts`、`selection.ts`、`records.ts`、`retention.ts`、`todoSticky.ts`、`pagination.ts`、`attentionEffect.ts`、`cloudMode.ts`、`syncStatus.ts`、`quietHours.ts`、`keyboard.ts`、`modalStack.ts`、`notificationSound.ts`、`chat.ts`、`quadrant.ts`、`focus.ts`、`review.ts`、`localApi.ts`（本地接口接入配置文本）。
   - 编辑器与基础工具：`markdown.ts`、`markdownBaseline.ts`、`noteTextColor.ts`（便签文字颜色）、`stickyStrikeThrough.ts`（删除线移底）、`clipboard.ts`、`format.ts`、`weekdays.ts`、`shortcut.ts`、`safeStorage.ts`、`startupError.ts`、`update.ts`。
   - `src/styles.css`：全部窗口共用的全局样式表与主题设计令牌；组件私有样式写在 `.vue` 内。
 
@@ -45,15 +46,16 @@
 - 构建时 `VITE_API_BASE_URL` 指定接口前缀（默认 `/api/v1`，由 Nginx 反向代理）；后台登录的设备 ID 以 `web-console-` 开头（服务端据此审计后台登录）。
 
 ### 3. 桌面端后端（`src-tauri/`）
-- **入口与命令**：`main.rs`（插件、命令注册、启动初始化）、`state.rs`、`errors.rs`、`models.rs`（复导出 `task_reminder_core` 模型并补充本机 `AppSettings`）、`kinds.rs`、`commands/`（按业务拆分为 `tasks`、`recurring`、`notification`、`trash`、`settings`、`sticky`、`system`、`data`、`cloud`、`chat`、`focus`、`review`，公共 `ApiResult` 在 `commands/mod.rs`）。
+- **入口与命令**：`main.rs`（插件、命令注册、启动初始化）、`state.rs`、`errors.rs`、`models.rs`（复导出 `task_reminder_core` 模型并补充本机 `AppSettings`）、`kinds.rs`、`commands/`（按业务拆分为 `tasks`、`recurring`、`notification`、`trash`、`settings`、`sticky`、`system`、`data`、`cloud`、`chat`、`focus`、`review`、`local_api`，公共 `ApiResult` 在 `commands/mod.rs`）。
 - **数据库与本地合并**：
   - `db/`：`mod.rs`（双库句柄管理：本机设置固定在主库 `taskreminder.db`，业务库按模式切换至 `taskreminder.db` 或 `accounts/<user_id>.db`）、`tasks`、`recurring`、`records`、`sticky`、`settings`、`tombstones`、`import`、`labels`、`cloud_sync`、`time_sessions`、`migrations`、`tests`。
   - `src-tauri/migrations/`：SQLite 迁移脚本；新增后必须在 `db/migrations.rs` 的 `migration_scripts()` 中登记，新增同步列还须同步登记到 `sync_schema.rs` 的 `SYNC_TABLES`（单测会校验一致）。
   - `sync/`（`mod.rs`、`merge.rs`、`tests.rs`）：SQLite 行级 LWW 合并（供本地备份恢复与模式切换合并复用）；`sync_schema.rs` 定义同步表与列的前向兼容规则。
-- **云端同步引擎**：`cloud/mod.rs`（登录/续期、写穿防抖 Push、游标 Pull、SSE 实时通知、双模式切换合并、管理员账号接口）；`cloud/chat.rs`（聊天 REST 代理、`event: chat` 分发与新消息提醒）；`cloud/sse.rs`（事件流增量解析）；`http.rs`（统一的 `reqwest` + `rustls/ring` 客户端构造器）；`secrets.rs`（系统凭据库，存放云端 Refresh Token）。
+- **云端同步引擎**：`cloud/mod.rs`（登录、写穿防抖 Push、游标 Pull、SSE 实时通知、双模式切换合并、管理员账号接口）；`cloud/token.rs`（访问令牌缓存与刷新，v3.2.3）；`cloud/chat.rs`（聊天 REST 代理、`event: chat` 分发与新消息提醒）；`cloud/sse.rs`（事件流增量解析）；`http.rs`（统一的 `reqwest` + `rustls/ring` 客户端构造器）；`secrets.rs`（系统凭据库，存放云端 Refresh Token）。
 - **提醒、窗口与系统能力**：
   - `scheduler.rs`、`notification_queue.rs`、`attention.rs`、`recurrence.rs`、`quiet_hours.rs`、`time.rs`。
   - `focus.rs`（专注计时，v3.2.2）、`review.rs`（下班时间触发回顾，v3.2.2）。
+  - `local_api/`（本地接口，v3.2.3）：`mod.rs`（服务启停、令牌、最近调用与 `logs/local-api.log`）、`http.rs`（前置校验、REST、MCP）、`tools.rs`（工具定义、权限与执行，`Backend` 抽象便于单测）、`backend.rs`（调用界面同款 Tauri 命令）、`query.rs`（搜索、筛选、日程等纯函数）。
   - `windows/`（`mod.rs`、`sticky.rs`、`placement.rs`、`todo_sticky.rs`）、`quick_add.rs`、`tray.rs`、`shortcuts.rs`、`autostart.rs`、`single_instance.rs`、`paths.rs`、`backup.rs`、`maintenance.rs`。
   - `holidays.rs` / `holiday_update.rs` 与 `src-tauri/data/holidays-cn.json`（法定节假日与调休）。
 - **打包与资源**：
@@ -214,7 +216,7 @@
 - **旧客户端兼容**：`UserInfo.role` / `AdminUserSummary.role` 只输出 `admin` 或 `user`（`permissions::legacy_role`），真实角色走新增的 `roleKey`/`roleName`/`permissions` 字段；`PATCH /admin/users/{id}` 的旧字段 `role` 仅在与旧映射值不同时生效；`GET /admin/users` 不带 `page` 时保持返回数组。**不要给 `UserRole` 增加新变体**（旧客户端会反序列化失败）。
 - **后台写业务数据**（`routes/data.rs`）必须与同步一致：先 `SELECT sync_seq ... FOR UPDATE` 锁账号，每行分配新 `server_seq`，提交后 SSE 通知（`device_id = "web-admin"`）；`updated_at = max(业务时区当前时间, 现有比较时间 + 1 秒)`（`next_updated_at`，时区来自 `BUSINESS_TIMEZONE`）；编辑带 `expectedUpdatedAt` 乐观并发（不一致 409）；删除只写墓碑，永久删除写 `EXPIRED_TOMBSTONE_TIME`。行读写复用 `routes/sync.rs` 的 `fetch_existing_*` / `upsert_*_batch`。循环提醒只允许改描述、标签、暂停，不改重复规则与 `next_trigger`。
 - **审计**：后台写操作、数据查看（同一操作者对同一账号 30 分钟合并一条）与导出、后台登录（设备 ID 前缀 `web-console-`）与登录失败锁定均写 `audit_logs`（`audit::record`，失败只记日志不影响业务）；保留期 `AUDIT_RETENTION_DAYS`。
-- **新增服务端环境变量**：`ADMIN_DATA_ACCESS_ENABLED`（默认 `true`）、`BUSINESS_TIMEZONE`（默认 `Asia/Shanghai`）、`AUDIT_RETENTION_DAYS`（默认 180）、`TRUST_PROXY_HEADERS`（默认 `false`，仅经可信代理访问时开启）。集成测试构造 `ServerConfig` 时需补齐这些字段，构造状态用 `AppState::new`。
+- **新增服务端环境变量**：`REFRESH_TOKEN_REUSE_GRACE_HOURS`（默认 24，v3.2.3）、`ADMIN_DATA_ACCESS_ENABLED`（默认 `true`）、`BUSINESS_TIMEZONE`（默认 `Asia/Shanghai`）、`AUDIT_RETENTION_DAYS`（默认 180）、`TRUST_PROXY_HEADERS`（默认 `false`，仅经可信代理访问时开启）。集成测试构造 `ServerConfig` 时需补齐这些字段，构造状态用 `AppState::new`。
 
 ### 1. 双模式存储、云端同步与数据一致性
 - **双库隔离（v3.0.0）**：本机设备级设置（`settings` 表）始终存放在主库 `taskreminder.db`，不受模式与账号切换影响；业务库在本地模式指向 `taskreminder.db`，在云端模式热切换至 `accounts/<user_id>.db`。模式切换合并完成后，原 `taskreminder.db` 保留不动，并记录 `last_merged_account_id` 防止跨账号串号。
@@ -227,6 +229,7 @@
 - **云端同步状态码**：`src/syncStatus.ts` 统一映射云端状态码（`local` / `connected` / `syncing` / `offline` / `auth_required`），禁止按中文文案判断状态。
 - **后台合并（v3.0.6）**：本地数据合并到云端走 `start_cloud_merge`（`CloudSyncService::start_background_merge`），立即返回，结束时发出 `cloud-merge-finished`。第一阶段不持 `sync_lock`、不切换活动库，只把本地快照分批推送；第二阶段持锁用 `changed_sync_rows` 补推期间改动，再切到账号镜像库并拉取。进度经 `CloudStatus.merge` 下发；合并中 `switch_to_cloud` / `switch_to_local` / `logout` / `set_server_url` 一律拒绝（`ensure_not_merging`）。不合并的切换仍走同步命令 `switch_to_cloud`。
 - **左上角全局状态区**：`buildModeBadge` 统一生成徽标（合并进度 > 同步中 > 连接状态）；同步动效由 `useCloud` 的 `syncIndicator` 驱动（后端 `syncing` 状态或前端手动同步，最短展示 800ms），不要在各入口单独做同步动效。点击徽标的动作由 `ModeBadgeView.action` 决定（v3.2.1：云端已连接时立即同步，本地模式与需要登录时打开设置，离线时一键切回本地）。新版本提示只在标题栏版本号处（`src/update.ts` 的 `buildVersionBadge`），不再使用全局横幅。
+- **刷新令牌（v3.2.3）**：服务端每次刷新都轮换令牌，客户端一律经 `cloud/token.rs` 的 `TokenManager`：同一时间只刷新一次（排队者拿到锁后先看缓存）、刷新在独立任务里完成（调用方被取消也会保存新令牌）、被拒时只在本地令牌仍是发出去那枚时才清空并写 `settings.cloud_auth_lost_reason`。收到 401 后用 `refresh_token_after_rejected(被拒的访问令牌)`，不要自己发 `/auth/refresh`。退出前推送（`push_before_exit`）只用缓存中的访问令牌，不刷新。服务端 `user_sessions.previous_refresh_token_hash` 在新令牌被使用前、`REFRESH_TOKEN_REUSE_GRACE_HOURS`（默认 24，0 关闭）内仍可换取一次。`load_refresh_token` 读取凭据库失败时返回错误（按离线重试），不要当成未登录。
 - **凭据存放（`secrets.rs`）**：云端 Refresh Token 在 Windows 上存系统凭据管理器（服务名 `TaskReminderApp`，开发构建 `TaskReminderApp-dev`，条目名 `{设备 ID}:cloud_refresh_token`），`settings.secret_storage` 记为 `keyring`；其他平台或写入失败时回退至本地数据库（`db`）。测试中的 `DbManager::new` 不访问系统凭据库，需要时用 `DbManager::with_secret_store` 注入 `secrets::MemoryStore`。
 
 ### 2. 提醒调度、循环规则与节假日
@@ -238,6 +241,7 @@
 - **结束条件与临时提醒**：
   - 到达结束条件（`ends_on` / `remaining_count`）时，所有修改 `next_trigger` 的路径都必须调用 `apply_end_condition` 写入 `is_paused = 1`；剩余次数仅在 `advance_after_trigger` 真正触发时扣减，跳过本次不扣。
   - 临时提醒（`temp_trigger` / `temp_replaces`）仅经 `DbManager::set_recurring_temp` 写入；`update_recurring_task` 不改这两列且保存后须重新读库再计时；一条循环提醒同时最多一个临时提醒。
+- **仅法定工作日生效（v3.2.3）**：存在 `repeat_options.workdayOnly`（只认 `true`，`WORKDAY` / `MONTHLY_LAST_WORKDAY` 与不认识的模式会被清掉）。`compute_next_trigger` 统一包一层跳过非工作日（搜索上限 2 年，每年类 30 年，找不到即报错拒绝保存）；`should_trigger_now` 在这一次落在非工作日时返回 false 作兜底（旧版本设备写来的触发时间）；`refreshed_workday_trigger` 同样重算。前端用 `supportsWorkdayOnly` / `isWorkdayOnly`，规则说明追加“ · 仅工作日”（桌面、后端 `describe_rule`、后台三处一致）。
 - **Cron 表达式**：数据库保存原始输入，`recurrence::cron_schedule_expr` 仅在计算时将 5 段（0/7 = 周日）转换为 `cron` crate 的 6 段格式（数字周几转英文缩写）。
 - **法定节假日数据**：`src-tauri/data/holidays-cn.json` 同时作为客户端在线拉取源（jsDelivr / GitHub raw），**只允许追加新年份**；已有年份更正须在提交信息或 PR 标题含 `holidays-correction`，否则 CI `holidays` 任务失败。依赖节假日的模式（`WORKDAY`、`MONTHLY_LAST_WORKDAY`）在更新后经 `refreshed_workday_trigger` 重算。
 - **时间唯一入口**：全仓统一使用 `time::now()` / `time::now_string()` 及 `time.rs` 格式化函数，禁止在其他模块直接调用 `Local::now()`；测试中用 `time::fix_now(...)` 固定时间。
@@ -251,7 +255,7 @@
   - 默认尺寸定义在 `models::STICKY_NOTE_WIDTH` / `STICKY_NOTE_HEIGHT`（420 × 300），旧默认尺寸关闭态打开时自动升级（`is_legacy_sticky_size`）。
   - 默认颜色“绿色”仅为前端显示规则（`resolveStickyColor`），库里仍存空字符串。
 - **保存时机**：关闭/完成便签前经 `saveBeforeClose`（失焦让输入法上屏 → `flush()` 编辑器 → 立即保存）；窗口失焦/隐藏时立即保存。`save_sticky_note_content` / `update_sticky_note_title` 不改 `sticky_is_open`。
-- **待办清单便签（`sticky-todo-list`）**：窗口状态与颜色存本机 `settings.todo_sticky_state`（JSON）；双击打开便签；拖拽排序用鼠标事件实现（不要用 HTML5 原生拖放，会被 Windows WebView 文件拖放拦截）；加急存同步列 `tasks.urgent`（仅 `set_task_urgent` 写入）。
+- **便签集合（`sticky-todo-list`，界面名称 v3.2.3 起为“便签集合”）**：窗口状态与颜色存本机 `settings.todo_sticky_state`（JSON）；双击打开便签；拖拽排序用鼠标事件实现（不要用 HTML5 原生拖放，会被 Windows WebView 文件拖放拦截）；加急存同步列 `tasks.urgent`（仅 `set_task_urgent` 写入）。
 - **编辑器格式（v3.0.1）**：文字换色由 `src/noteTextColor.ts` 定义自定义 mark，删除线移底由 `src/stickyStrikeThrough.ts` 的 ProseMirror 插件维护；“一键复制”通过 `markdownToCopyText` 生成纯文本。
 
 ### 4. 待办、标签、列表与备份
@@ -275,7 +279,14 @@
 - **计时器在后端**（`focus.rs`）：状态推进全是纯函数（`advance` / `restore` 等），`FocusService` 按墙上时间唤醒（最长 60 秒心跳）。重启时距上次心跳超过 2 分钟视为在心跳时暂停。到点提示经 `AttentionPayload::for_focus` 播放全屏效果（类型 `FOCUS`，提示文字放 `hint`），不进提醒队列、不写提醒记录；勿扰时段内不提示，提示音由主窗口收到 `focus-alert` 后播放。
 - **回顾**：偏好与“已看过”存本机 `settings.review_prefs` / `review_state`；弹出哪一张由前端 `review.ts::pendingReview` 决定（上周 > 下班今日 > 昨日），后端 `review.rs` 只在下班时间到点显示主窗口并发 `review-due`。周回顾看过时同时记下昨天，同一天不再弹昨日回顾；没有内容时直接记为看过。
 
-### 7. 前端、托盘、快捷键与打包陷阱
+### 7. 本地接口与 MCP（v3.2.3）
+- **安全边界**：默认关闭，只绑定 `127.0.0.1`；`http::guard` 校验 `Host`（`127.0.0.1:端口` / `localhost:端口`）、拒绝任何带 `Origin` 的请求（防网页与 DNS 重绑定）、Bearer 令牌常量时间比较、每分钟认证失败超过 10 次返回 429；请求体上限 1 MiB。健康接口 `/api/v1/health` 不要令牌。
+- **写入路径**：工具一律经 `backend.rs` 调用界面所用的 Tauri 命令（`app.state::<AppState>()`），不要直接写库；写入成功后 `Backend::changed` 广播 `data-updated` 并刷新托盘。工具在 `spawn_blocking` 中执行。合并中（`is_merging`）写入返回 `busy`；便签窗口打开时不改正文（`sticky_open`）。
+- **工具与权限**：新增工具在 `tools.rs::tool_defs` 登记访问级别（`Read` / `Write` / `Delete`），`tools/list` 只列出当前权限允许的；“允许删除”依赖“允许修改”。修改类工具支持 `expectedUpdatedAt`（REST 用 `If-Match`），新建支持 `requestId`（REST 用 `Idempotency-Key`，内存缓存 10 分钟）。
+- **MCP**：无状态 Streamable HTTP 子集——`POST /mcp` 一次一条 JSON-RPC 消息，只回 JSON；通知回 202；`GET /mcp` 回 405；工具执行失败放在结果的 `isError`，未知工具 / 方法才用 JSON-RPC 错误。
+- **本机设置**：`settings.local_api_enabled` / `local_api_port` / `local_api_allow_write` / `local_api_allow_delete`；令牌经 `secrets` 存凭据库（键 `local_api_token`，失败时存 `settings.local_api_token`）。权限与令牌即时生效，开关与端口变化才重启服务。
+
+### 8. 前端、托盘、快捷键与打包陷阱
 - **Vue Proxy 与 Tauri 插件实例**：凡是 Tauri 插件返回、带 JS 私有字段（`#field`）的类实例（如 `Channel`、`Update`），一律使用 `shallowRef` 而非 `ref` 存储。
 - **`onMounted` 异常隔离**：多个相互独立的异步初始化操作必须分别用独立的 `try/catch` 包裹，避免单点失败阻断后续初始化。
 - **托盘与全局快捷键**：托盘刷新走 `tray::request_refresh`（后台线程，勿在持锁或主线程同步调菜单 API）；所有全局快捷键集中在 `shortcuts::apply_shortcuts` 统一注销后注册。

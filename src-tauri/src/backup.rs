@@ -214,10 +214,16 @@ fn every_weeks_days(mask: i64) -> String {
 
 /// 循环规则的中文描述，与前端 `formatRecurringRule` 一致；设置了提前提醒（v3.2.0）时附注“（提前 N 天）”。
 pub fn describe_rule(task: &RecurringTask) -> String {
-    let rule = describe_base_rule(task);
-    match option_u32(task, RepeatOptions::ADVANCE_DAYS) {
-        Some(days) if days > 0 => format!("{}（提前 {} 天）", rule, days),
-        _ => rule,
+    let base = describe_base_rule(task);
+    let rule = match option_u32(task, RepeatOptions::ADVANCE_DAYS) {
+        Some(days) if days > 0 => format!("{}（提前 {} 天）", base, days),
+        _ => base,
+    };
+    // 仅法定工作日（v3.2.3），与前端 formatRecurringRule 一致。
+    if crate::recurrence::is_workday_only(task) {
+        format!("{} · 仅工作日", rule)
+    } else {
+        rule
     }
 }
 

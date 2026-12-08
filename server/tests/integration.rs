@@ -5,6 +5,7 @@
 
 mod chat;
 mod console;
+mod refresh_grace;
 mod sync_compat;
 mod updates;
 
@@ -92,6 +93,7 @@ async fn setup_test_app() -> Option<TestApp> {
         init_admin_password: Some("AdminPass123!".to_string()),
         access_token_ttl_minutes: 30,
         refresh_token_ttl_days: 30,
+        refresh_token_reuse_grace_hours: 24,
         updates_storage_dir: storage.path().to_path_buf(),
         updates_max_upload_bytes: 20 * 1024 * 1024,
         release_upload_token: Some(updates::RELEASE_TOKEN.to_string()),

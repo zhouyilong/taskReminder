@@ -31,6 +31,8 @@ export interface RepeatOptions {
   interval?: number;
   /** 起始周的周一（YYYY-MM-DD）或起始月（YYYY-MM）。 */
   anchor?: string;
+  /** 仅法定工作日生效（v3.2.3）：落在非工作日的那一次跳过。 */
+  workdayOnly?: boolean;
   [key: string]: unknown;
 }
 
@@ -230,6 +232,8 @@ export interface CloudStatus {
   error?: string | null;
   /** 后台合并本地数据到云端的进度；未在合并时为空。 */
   merge?: CloudMergeProgress | null;
+  /** 登录失效的原因与时间（v3.2.3）；已登录时为空。 */
+  authLostReason?: string;
 }
 
 export interface CloudMergeProgress {
@@ -644,4 +648,34 @@ export interface ReviewStatus {
   state: ReviewState;
   todayIsWorkday: boolean;
   today: string;
+}
+
+/** 本地接口（v3.2.3）的本机设置。 */
+export interface LocalApiConfig {
+  enabled: boolean;
+  port: number;
+  /** 允许新建、修改、完成（关闭后只读）。 */
+  allowWrite: boolean;
+  /** 允许删除（删除只进回收站）。 */
+  allowDelete: boolean;
+}
+
+export interface LocalApiStatus extends LocalApiConfig {
+  running: boolean;
+  /** 无法启动的原因（如端口被占用）。 */
+  error?: string | null;
+  baseUrl: string;
+  mcpUrl: string;
+  hasToken: boolean;
+}
+
+/** 本地接口的一次调用（设置页“最近调用”）。 */
+export interface LocalApiCall {
+  time: string;
+  /** MCP 客户端名称，REST 调用为 “REST”。 */
+  client: string;
+  tool: string;
+  target: string;
+  ok: boolean;
+  error?: string | null;
 }

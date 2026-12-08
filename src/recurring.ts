@@ -53,7 +53,23 @@ export const MAX_WEEK_INTERVAL = 52;
 export const MAX_MONTH_INTERVAL = 12;
 
 /** 本版本按模式管理的附加参数键；其他键（更新版本加入的参数）原样带回。 */
-const RULE_OPTION_KEYS = ["month", "leap", "includeLeap", "interval", "anchor", "advanceDays", "sinceYear"];
+const RULE_OPTION_KEYS = ["month", "leap", "includeLeap", "interval", "anchor", "advanceDays", "sinceYear", "workdayOnly"];
+
+/**
+ * 可以勾选“仅法定工作日生效”（v3.2.3）的模式：除法定工作日、每月最后一个工作日（本身已按工作日计算）
+ * 外的全部已知模式，与后端 `RepeatMode::supports_workday_only` 一致。
+ */
+export const supportsWorkdayOnly = (mode?: string | null) =>
+  Boolean(mode) &&
+  mode !== "WORKDAY" &&
+  mode !== "MONTHLY_LAST_WORKDAY" &&
+  recurringModeOptions.some(option => option.value === mode);
+
+/** 循环提醒是否勾选了“仅法定工作日生效”且本模式支持。 */
+export const isWorkdayOnly = (task: Pick<RecurringTask, "repeatMode" | "repeatOptions">) =>
+  supportsWorkdayOnly(task.repeatMode) && task.repeatOptions?.workdayOnly === true;
+
+export const WORKDAY_ONLY_HINT = "遇法定节假日和周末跳过，调休上班日照常提醒";
 
 /** 提前提醒（v3.2.0）可选的天数。 */
 export const ADVANCE_DAY_OPTIONS = [1, 2, 3, 7, 14, 30];
@@ -238,11 +254,15 @@ const everyWeeksDays = (mask: number) =>
 
 const dash = (value: unknown) => (value === undefined || value === null || value === "" ? "-" : String(value));
 
-/** 规则说明；设置了提前提醒（v3.2.0）时附注“（提前 N 天）”，与后端 describe_rule 一致。 */
+/**
+ * 规则说明；设置了提前提醒（v3.2.0）时附注“（提前 N 天）”，仅法定工作日（v3.2.3）时追加“ · 仅工作日”，
+ * 与后端 describe_rule 一致。
+ */
 export const formatRecurringRule = (task: RecurringTask) => {
-  const rule = formatBaseRule(task);
+  const base = formatBaseRule(task);
   const advance = task.repeatOptions?.advanceDays;
-  return typeof advance === "number" && advance > 0 ? `${rule}（提前 ${advance} 天）` : rule;
+  const rule = typeof advance === "number" && advance > 0 ? `${base}（提前 ${advance} 天）` : base;
+  return isWorkdayOnly(task) ? `${rule} · 仅工作日` : rule;
 };
 
 const formatBaseRule = (task: RecurringTask) => {
@@ -289,6 +309,10 @@ const formatBaseRule = (task: RecurringTask) => {
 
 /** 依赖法定节假日数据的模式（法定工作日、每月最后一个工作日）。 */
 export const dependsOnHolidays = (mode?: string | null) => mode === "WORKDAY" || mode === "MONTHLY_LAST_WORKDAY";
+
+/** 循环提醒是否依赖法定节假日数据：工作日类模式，或勾选了“仅法定工作日生效”（v3.2.3）。 */
+export const taskDependsOnHolidays = (task: Pick<RecurringTask, "repeatMode" | "repeatOptions">) =>
+  dependsOnHolidays(task.repeatMode) || isWorkdayOnly(task);
 
 /** 节假日数据覆盖的年份范围，如“2025–2027 年”；为空时返回“暂无”。 */
 export const formatYearRange = (years: number[]) => {
@@ -341,11 +365,11 @@ const holidayWarningText = (year: number) => `${year} 年节假日安排尚未�
 
 /** 运行中的法定工作日提醒在下次触发后 30 天内遇到未内置的年份时返回提示文案。 */
 export const workdayHolidayWarning = (
-  task: Pick<RecurringTask, "repeatMode" | "isPaused" | "nextTrigger">,
+  task: Pick<RecurringTask, "repeatMode" | "isPaused" | "nextTrigger"> & Partial<Pick<RecurringTask, "repeatOptions">>,
   years: number[],
   now = new Date()
 ): string | null => {
-  if (!dependsOnHolidays(task.repeatMode) || task.isPaused) {
+  if (!taskDependsOnHolidays({ repeatMode: task.repeatMode, repeatOptions: task.repeatOptions }) || task.isPaused) {
     return null;
   }
   const next = task.nextTrigger ? new Date(task.nextTrigger) : now;
@@ -394,6 +418,8 @@ export interface RecurringDraft {
   advanceDays: number;
   /** 每年类的起始年份（v3.2.0），用于“第 N 周年”；null 为不填。 */
   sinceYear: number | null;
+  /** 仅法定工作日生效（v3.2.3）；切到不支持的模式时保留勾选，提交时不写入。 */
+  workdayOnly: boolean;
   /** 编辑时原有的附加参数：提交时保留其中本版本不管理的键。 */
   baseOptions: RepeatOptions | null;
 }
@@ -475,6 +501,7 @@ export const createRecurringDraft = (now = new Date()): RecurringDraft => ({
   monthAnchor: monthOf(now),
   advanceDays: 0,
   sinceYear: null,
+  workdayOnly: false,
   baseOptions: null,
 });
 
@@ -511,6 +538,7 @@ export const draftFromRecurringTask = (task: RecurringTask, now = new Date()): R
   monthAnchor: task.repeatMode === "EVERY_N_MONTHS" && anchor ? anchor : fresh.monthAnchor,
   advanceDays: optionNumber(options, "advanceDays") ?? 0,
   sinceYear: optionNumber(options, "sinceYear"),
+  workdayOnly: options.workdayOnly === true,
   baseOptions: task.repeatOptions ? { ...task.repeatOptions } : null,
   };
 };
@@ -549,8 +577,12 @@ const validateAdvance = (draft: RecurringDraft): string | null => {
   return draft.advanceDays > 0 && max > 0 && draft.advanceDays > max ? `提前天数最多 ${max} 天` : null;
 };
 
-/** 草稿是否用到附加参数（新模式或设置了提前提醒）。 */
-const needsRepeatOptions = (draft: RecurringDraft) => usesRepeatOptions(draft.mode) || effectiveAdvanceDays(draft) > 0;
+/** 草稿是否勾选了“仅法定工作日生效”且本模式支持（v3.2.3）。 */
+export const draftWorkdayOnly = (draft: RecurringDraft) => draft.workdayOnly && supportsWorkdayOnly(draft.mode);
+
+/** 草稿是否用到附加参数（新模式、设置了提前提醒或仅法定工作日）。 */
+const needsRepeatOptions = (draft: RecurringDraft) =>
+  usesRepeatOptions(draft.mode) || effectiveAdvanceDays(draft) > 0 || draftWorkdayOnly(draft);
 
 /** 保存前的校验：在草稿校验之外，云端服务端不支持附加参数时不能保存新模式。 */
 export const validateRecurringForSave = (draft: RecurringDraft, repeatOptionsSupported: boolean): string | null =>
@@ -656,6 +688,7 @@ const buildRepeatOptions = (draft: RecurringDraft): RepeatOptions | null => {
   }
   const advance = effectiveAdvanceDays(draft);
   if (advance) options.advanceDays = advance;
+  if (draftWorkdayOnly(draft)) options.workdayOnly = true;
   return Object.keys(options).length ? options : null;
 };
 

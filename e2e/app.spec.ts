@@ -592,12 +592,12 @@ test("待办右键加急与取消加急", async ({ app }) => {
   ]);
 });
 
-test("待办页打开待办清单便签", async ({ app }) => {
-  await app.locator(".task-toolbar").getByRole("button", { name: "清单便签" }).click();
+test("待办页打开便签集合", async ({ app }) => {
+  await app.locator(".task-toolbar").getByRole("button", { name: "便签集合" }).click();
   expect(await invokeCalls(app, "open_todo_sticky")).toHaveLength(1);
 });
 
-test("待办清单便签：列表、添加、完成、打开便签与锚定", async ({ todoSticky: page }) => {
+test("便签集合：列表、添加、完成、打开便签与锚定", async ({ todoSticky: page }) => {
   // 有时间的按先后（过期的在前），没有时间的在后。
   await expect(page.locator(".todo-sticky-text")).toHaveText(["预约牙医", "买菜", "写季度报告", "读书笔记"]);
   await expect(page.locator(".todo-sticky-row").first()).toHaveClass(/is-overdue/);
@@ -675,14 +675,14 @@ test("待办清单便签：列表、添加、完成、打开便签与锚定", as
   // 拖动不会打开便签。
   expect(await invokeCalls(page, "open_sticky_note")).toHaveLength(2);
 
-  // 清单颜色：默认即绿色（v2.2.7），选绿色不写库；换成其他颜色。
+  // 便签集合颜色：默认即绿色（v2.2.7），选绿色不写库；换成其他颜色。
   await expect(page.locator("html")).toHaveClass(/sticky-color-green/);
-  await page.getByTitle("清单颜色").click();
+  await page.getByTitle("便签集合颜色").click();
   const greenOption = page.locator(".todo-sticky-color-menu").getByTitle("绿色");
   await expect(greenOption).toHaveAttribute("aria-checked", "true");
   await greenOption.click();
   expect(await invokeCalls(page, "set_todo_sticky_color")).toHaveLength(0);
-  await page.getByTitle("清单颜色").click();
+  await page.getByTitle("便签集合颜色").click();
   await page.locator(".todo-sticky-color-menu").getByTitle("蓝色").click();
   await expect(page.locator("html")).toHaveClass(/sticky-color-blue/);
   await expect(page.locator("html")).not.toHaveClass(/sticky-color-green/);
@@ -690,13 +690,13 @@ test("待办清单便签：列表、添加、完成、打开便签与锚定", as
   expect(color.args).toEqual({ color: "blue" });
 
   // 锚定：只置顶，不锁定位置（v2.2.6 起标题栏仍可拖动）。
-  await page.getByTitle("锚定清单（置顶，仍可拖动）").click();
+  await page.getByTitle("锚定便签集合（置顶，仍可拖动）").click();
   await expect(page.locator(".todo-sticky-header")).toHaveClass(/paper-note-header-pinned/);
   await expect(page.locator(".todo-sticky-header")).toHaveAttribute("data-tauri-drag-region", "");
   const [pin] = await invokeCalls(page, "set_todo_sticky_pinned");
   expect(pin.args).toEqual({ pinned: true });
 
-  await page.getByTitle("关闭清单").click();
+  await page.getByTitle("关闭便签集合").click();
   expect(await invokeCalls(page, "close_todo_sticky")).toHaveLength(1);
 });
 
@@ -859,7 +859,7 @@ test("待办右键复制标题", async ({ app, context }) => {
   await expect.poll(() => app.evaluate(() => navigator.clipboard.readText())).toBe("写季度报告");
 });
 
-test("待办清单便签右键复制标题与打开便签", async ({ todoSticky: page, context }) => {
+test("便签集合右键复制标题与打开便签", async ({ todoSticky: page, context }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   const row = page.locator(".todo-sticky-row", { hasText: "买菜" });
   await row.click({ button: "right" });
@@ -878,7 +878,7 @@ test("待办清单便签右键复制标题与打开便签", async ({ todoSticky:
   expect(call.args.payload).toMatchObject({ taskId: "t-groceries", besideWindow: "sticky-todo-list" });
 });
 
-test("v3.2.1：便签改标题、标记完成后待办清单便签随之刷新", async ({ todoSticky: page }) => {
+test("v3.2.1：便签改标题、标记完成后便签集合随之刷新", async ({ todoSticky: page }) => {
   const invoke = (cmd: string, args: Record<string, unknown>) =>
     page.evaluate(
       ([name, payload]) =>

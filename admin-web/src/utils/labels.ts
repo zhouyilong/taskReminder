@@ -109,11 +109,20 @@ export interface RepeatRuleSource {
 
 const dash = (value: unknown) => (value === undefined || value === null || value === "" ? "-" : String(value));
 
-/** 重复规则的可读文案（与桌面端 formatRecurringRule 一致），设置了提前提醒时附注“（提前 N 天）”。 */
+/** 本身已按法定工作日计算、不显示“仅工作日”的模式。 */
+const WORKDAY_MODES = ["WORKDAY", "MONTHLY_LAST_WORKDAY"];
+
+/**
+ * 重复规则的可读文案（与桌面端 formatRecurringRule 一致）：设置了提前提醒时附注“（提前 N 天）”，
+ * 勾选了“仅法定工作日生效”（v3.2.3）时追加“ · 仅工作日”。
+ */
 export function describeRepeatRule(task: RepeatRuleSource): string {
-  const rule = describeBaseRule(task);
-  const advance = parseRepeatOptions(task.repeatOptions).advanceDays;
-  return typeof advance === "number" && advance > 0 ? `${rule}（提前 ${advance} 天）` : rule;
+  const base = describeBaseRule(task);
+  const options = parseRepeatOptions(task.repeatOptions);
+  const advance = options.advanceDays;
+  const rule = typeof advance === "number" && advance > 0 ? `${base}（提前 ${advance} 天）` : base;
+  const mode = task.repeatMode || "INTERVAL_RANGE";
+  return options.workdayOnly === true && !WORKDAY_MODES.includes(mode) ? `${rule} · 仅工作日` : rule;
 }
 
 function describeBaseRule(task: RepeatRuleSource): string {

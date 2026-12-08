@@ -19,7 +19,7 @@ services:
       retries: 10
 
   server:
-    image: ${SERVER_IMAGE:-ghcr.io/zhouyilong/task-reminder-server:3.2.2}
+    image: ${SERVER_IMAGE:-ghcr.io/zhouyilong/task-reminder-server:3.2.3}
     container_name: task-reminder-server
     restart: unless-stopped
     depends_on:
@@ -35,6 +35,7 @@ services:
       INIT_ADMIN_PASSWORD: ${INIT_ADMIN_PASSWORD:-}
       ACCESS_TOKEN_TTL_MINUTES: ${ACCESS_TOKEN_TTL_MINUTES:-30}
       REFRESH_TOKEN_TTL_DAYS: ${REFRESH_TOKEN_TTL_DAYS:-30}
+      REFRESH_TOKEN_REUSE_GRACE_HOURS: ${REFRESH_TOKEN_REUSE_GRACE_HOURS:-24}
       UPDATES_STORAGE_DIR: /var/lib/task-reminder/updates
       UPDATES_MAX_UPLOAD_MB: ${UPDATES_MAX_UPLOAD_MB:-100}
       RELEASE_UPLOAD_TOKEN: ${RELEASE_UPLOAD_TOKEN:-}

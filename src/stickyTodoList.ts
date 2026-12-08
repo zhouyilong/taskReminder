@@ -15,7 +15,7 @@ const bootstrap = async () => {
     const { default: StickyTodoListApp } = await import("./StickyTodoListApp.vue");
     createApp(StickyTodoListApp).mount("#sticky-todo-list");
   } catch (error) {
-    renderStartupError("#sticky-todo-list", "待办清单便签初始化失败", error);
+    renderStartupError("#sticky-todo-list", "便签集合初始化失败", error);
   }
 };
 

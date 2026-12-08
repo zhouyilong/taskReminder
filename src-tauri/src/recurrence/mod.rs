@@ -6,7 +6,7 @@ use cron::Schedule;
 use crate::errors::AppError;
 use crate::holidays;
 use crate::kinds::RepeatMode;
-use crate::models::RecurringTask;
+use crate::models::{RecurringTask, RepeatOptions};
 use crate::time;
 
 mod extended;
@@ -190,22 +190,69 @@ pub fn compute_next_trigger(
     sanitize_recurring_task(&mut normalized)?;
 
     let base = base.unwrap_or_else(time::now);
-    let next = match &normalized.repeat_mode {
-        RepeatMode::IntervalRange => compute_interval_next(&normalized, base)?,
-        RepeatMode::Daily => compute_daily_next(&normalized, base)?,
-        RepeatMode::Weekly => compute_weekly_next(&normalized, base)?,
-        RepeatMode::Monthly => compute_monthly_next(&normalized, base)?,
-        RepeatMode::Cron => compute_cron_next(&normalized, base)?,
-        RepeatMode::Workday => compute_workday_next(&normalized, base)?,
-        RepeatMode::MonthlyLastDay => compute_month_end_next(&normalized, base, false)?,
-        RepeatMode::MonthlyLastWorkday => compute_month_end_next(&normalized, base, true)?,
-        RepeatMode::Yearly => extended::compute_yearly_next(&normalized, base)?,
-        RepeatMode::LunarYearly => extended::compute_lunar_yearly_next(&normalized, base)?,
-        RepeatMode::EveryNWeeks => extended::compute_every_n_weeks_next(&normalized, base)?,
-        RepeatMode::EveryNMonths => extended::compute_every_n_months_next(&normalized, base)?,
-        RepeatMode::Unknown(mode) => return Err(unsupported_mode(mode)),
-    };
+    let mut next = compute_by_mode(&normalized, base)?;
+    if is_workday_only(&normalized) {
+        // 仅法定工作日（v3.2.3）：落在非工作日的那一次跳过，从当天结束后继续找。
+        let limit = base.date() + Duration::days(workday_search_days(&normalized.repeat_mode));
+        while !holidays::is_workday(next.date()) {
+            if next.date() > limit {
+                return Err(AppError::Invalid(NO_WORKDAY_OCCURRENCE.to_string()));
+            }
+            let day_end = NaiveDateTime::new(next.date(), end_of_day());
+            let candidate = compute_by_mode(&normalized, day_end.max(next))?;
+            if candidate <= next {
+                return Err(AppError::Invalid(NO_WORKDAY_OCCURRENCE.to_string()));
+            }
+            next = candidate;
+        }
+    }
     Ok(time::format_datetime(&next))
+}
+
+const NO_WORKDAY_OCCURRENCE: &str =
+    "该规则在可预见的时间内都不会落在法定工作日，请取消“仅法定工作日生效”或修改规则";
+
+/// 是否勾选了“仅法定工作日生效”且本模式支持（v3.2.3）。
+pub fn is_workday_only(task: &RecurringTask) -> bool {
+    task.repeat_mode.supports_workday_only()
+        && task
+            .repeat_options
+            .as_ref()
+            .is_some_and(|options| options.get_bool(RepeatOptions::WORKDAY_ONLY))
+}
+
+/// 找落在工作日的下一次时最多往后看多少天：每年类 30 年，其余 2 年。
+fn workday_search_days(mode: &RepeatMode) -> i64 {
+    match mode {
+        RepeatMode::Yearly | RepeatMode::LunarYearly => 30 * 366,
+        _ => 2 * 366,
+    }
+}
+
+fn end_of_day() -> NaiveTime {
+    NaiveTime::from_hms_opt(23, 59, 59).unwrap_or_default()
+}
+
+/// 按模式计算 `base` 之后的下一次（不考虑“仅法定工作日”）。
+fn compute_by_mode(
+    normalized: &RecurringTask,
+    base: NaiveDateTime,
+) -> Result<NaiveDateTime, AppError> {
+    Ok(match &normalized.repeat_mode {
+        RepeatMode::IntervalRange => compute_interval_next(normalized, base)?,
+        RepeatMode::Daily => compute_daily_next(normalized, base)?,
+        RepeatMode::Weekly => compute_weekly_next(normalized, base)?,
+        RepeatMode::Monthly => compute_monthly_next(normalized, base)?,
+        RepeatMode::Cron => compute_cron_next(normalized, base)?,
+        RepeatMode::Workday => compute_workday_next(normalized, base)?,
+        RepeatMode::MonthlyLastDay => compute_month_end_next(normalized, base, false)?,
+        RepeatMode::MonthlyLastWorkday => compute_month_end_next(normalized, base, true)?,
+        RepeatMode::Yearly => extended::compute_yearly_next(normalized, base)?,
+        RepeatMode::LunarYearly => extended::compute_lunar_yearly_next(normalized, base)?,
+        RepeatMode::EveryNWeeks => extended::compute_every_n_weeks_next(normalized, base)?,
+        RepeatMode::EveryNMonths => extended::compute_every_n_months_next(normalized, base)?,
+        RepeatMode::Unknown(mode) => return Err(unsupported_mode(mode)),
+    })
 }
 
 /// 结束日期（含当天）；没有设置或无法解析时返回 None。
@@ -406,7 +453,7 @@ pub fn next_alert_time(task: &RecurringTask) -> Option<NaiveDateTime> {
     [temp, regular, advance].into_iter().flatten().min()
 }
 
-/// 节假日数据更新后，“法定工作日”提醒的下次触发可能变化（例如新公布的调休上班日）。
+/// 节假日数据更新后，“法定工作日”与勾选了“仅法定工作日生效”的提醒的下次触发可能变化（例如新公布的调休上班日）。
 /// 返回需要改成的时间；不是运行中的法定工作日提醒、已经到点等待触发（交给巡检处理，
 /// 避免跳过一次提醒）或时间不变时返回 None。
 pub fn refreshed_workday_trigger(
@@ -416,7 +463,7 @@ pub fn refreshed_workday_trigger(
     let depends_on_holidays = matches!(
         task.repeat_mode,
         RepeatMode::Workday | RepeatMode::MonthlyLastWorkday
-    );
+    ) || is_workday_only(task);
     if task.is_paused || task.deleted_at.is_some() || !depends_on_holidays {
         return Ok(None);
     }
@@ -471,6 +518,14 @@ pub fn upcoming_triggers(
 pub fn should_trigger_now(task: &RecurringTask, now: NaiveDateTime) -> Result<bool, AppError> {
     let mut normalized = task.clone();
     sanitize_recurring_task(&mut normalized)?;
+    // 仅法定工作日（v3.2.3）：这一次落在非工作日时不提醒（例如旧版本设备写来的下次触发时间，
+    // 或节假日数据更新后还没重算）。调用方会重新计算下次触发。
+    if is_workday_only(&normalized) {
+        let occurrence = time::parse_datetime_any(&normalized.next_trigger).unwrap_or(now);
+        if !holidays::is_workday(occurrence.date()) {
+            return Ok(false);
+        }
+    }
     if normalized.repeat_mode != RepeatMode::IntervalRange {
         return Ok(true);
     }
@@ -1582,5 +1637,95 @@ mod tests {
         assert_eq!(with_temp_reminder(&t, times.clone(), until).0.len(), 3);
         t.temp_trigger = Some("2026-11-08T08:45:00".to_string());
         assert_eq!(with_temp_reminder(&t, times.clone(), until), (times, None));
+    }
+
+    fn workday_only(mut t: RecurringTask) -> RecurringTask {
+        let mut options = t.repeat_options.clone().unwrap_or_default();
+        options.set_bool(RepeatOptions::WORKDAY_ONLY, true);
+        t.repeat_options = Some(options);
+        t
+    }
+
+    #[test]
+    fn workday_only_skips_holidays_in_every_supported_mode() {
+        // 每天 + 仅工作日：与“法定工作日”模式一致（含调休上班的周日）。
+        let daily = workday_only(task(RepeatMode::Daily));
+        assert_eq!(next(&daily, "2026-09-18T10:00"), "2026-09-20T09:00:00");
+        assert_eq!(next(&daily, "2026-09-30T10:00"), "2026-10-08T09:00:00");
+
+        // 每周一、三、五：国庆期间的 2、5、7 日跳过。
+        let mut weekly = task(RepeatMode::Weekly);
+        weekly.schedule_weekdays = Some(weekday_bit(1) | weekday_bit(3) | weekday_bit(5));
+        let weekly = workday_only(weekly);
+        assert_eq!(next(&weekly, "2026-09-30T10:00"), "2026-10-09T09:00:00");
+
+        // 每月 1 号：10 月 1 日国庆、11 月 1 日周日都跳过。
+        let mut monthly = task(RepeatMode::Monthly);
+        monthly.schedule_day = Some(1);
+        let monthly = workday_only(monthly);
+        assert_eq!(next(&monthly, "2026-09-15T10:00"), "2026-12-01T09:00:00");
+
+        // 区间间隔：节假日整天不提醒，下一个工作日从开始时间起。
+        let mut interval = task(RepeatMode::IntervalRange);
+        interval.schedule_time = None;
+        interval.start_time = Some("09:00".to_string());
+        interval.end_time = Some("18:00".to_string());
+        let interval = workday_only(interval);
+        assert_eq!(next(&interval, "2026-09-30T17:30"), "2026-10-08T09:00:00");
+        assert_eq!(next(&interval, "2026-10-08T09:00"), "2026-10-08T10:00:00");
+
+        // Cron：每天 9 点，与每天一致。
+        let mut cron = task(RepeatMode::Cron);
+        cron.schedule_time = None;
+        cron.cron_expression = Some("0 9 * * *".to_string());
+        let cron = workday_only(cron);
+        assert_eq!(next(&cron, "2026-09-30T10:00"), "2026-10-08T09:00:00");
+
+        // 没勾选时照常落在节假日。
+        assert_eq!(
+            next(&task(RepeatMode::Daily), "2026-09-30T10:00"),
+            "2026-10-01T09:00:00"
+        );
+    }
+
+    #[test]
+    fn workday_only_rejects_rules_that_never_hit_a_workday() {
+        // 只有周日：2026 年之后没有调休数据（按周一至周五），两年内找不到工作日。
+        let mut t = task(RepeatMode::Weekly);
+        t.schedule_weekdays = Some(weekday_bit(7));
+        let t = workday_only(t);
+        let err = compute_next_trigger(&t, Some(dt("2026-11-01T10:00"))).unwrap_err();
+        assert!(err.to_string().contains("法定工作日"));
+    }
+
+    #[test]
+    fn workday_only_option_is_kept_only_where_supported() {
+        let mut daily = workday_only(task(RepeatMode::Daily));
+        sanitize_recurring_task(&mut daily).unwrap();
+        assert!(is_workday_only(&daily));
+
+        let mut workday = workday_only(task(RepeatMode::Workday));
+        sanitize_recurring_task(&mut workday).unwrap();
+        assert!(workday.repeat_options.is_none());
+
+        // 不是 true 的值去掉。
+        let mut odd = task(RepeatMode::Daily);
+        let mut options = RepeatOptions::default();
+        options
+            .0
+            .insert(RepeatOptions::WORKDAY_ONLY.to_string(), "yes".into());
+        odd.repeat_options = Some(options);
+        sanitize_recurring_task(&mut odd).unwrap();
+        assert!(odd.repeat_options.is_none());
+    }
+
+    #[test]
+    fn workday_only_does_not_fire_on_a_holiday_occurrence() {
+        let mut t = workday_only(task(RepeatMode::Daily));
+        // 旧版本设备把下次触发写成了国庆当天。
+        t.next_trigger = "2026-10-01T09:00:00".to_string();
+        assert!(!should_trigger_now(&t, dt("2026-10-01T09:00")).unwrap());
+        t.next_trigger = "2026-10-08T09:00:00".to_string();
+        assert!(should_trigger_now(&t, dt("2026-10-08T09:00")).unwrap());
     }
 }

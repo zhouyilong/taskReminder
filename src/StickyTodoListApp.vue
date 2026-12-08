@@ -16,7 +16,7 @@
         :class="{ 'paper-note-header-pinned': pinned }"
       >
         <div class="todo-sticky-heading" data-tauri-drag-region>
-          <span class="todo-sticky-title" data-tauri-drag-region>待办清单</span>
+          <span class="todo-sticky-title" data-tauri-drag-region>便签集合</span>
           <span class="todo-sticky-count" data-tauri-drag-region>{{ summary }}</span>
         </div>
         <div class="paper-note-actions">
@@ -25,7 +25,7 @@
               class="paper-note-action todo-sticky-color-trigger"
               :class="{ 'is-open': colorMenuOpen }"
               type="button"
-              title="清单颜色"
+              title="便签集合颜色"
               @mousedown.stop.prevent
               @click.stop="colorMenuOpen = !colorMenuOpen"
             >
@@ -51,7 +51,7 @@
             class="paper-note-action pin"
             :class="{ active: pinned }"
             type="button"
-            :title="pinned ? '取消锚定（取消置顶）' : '锚定清单（置顶，仍可拖动）'"
+            :title="pinned ? '取消锚定（取消置顶）' : '锚定便签集合（置顶，仍可拖动）'"
             @mousedown.stop.prevent
             @click.stop="togglePin"
           >
@@ -81,7 +81,7 @@
           <button
             class="paper-note-close"
             type="button"
-            title="关闭清单"
+            title="关闭便签集合"
             @mousedown.stop.prevent
             @click.stop="closeList"
           >

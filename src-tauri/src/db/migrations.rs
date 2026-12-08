@@ -242,6 +242,11 @@ pub(super) fn migration_scripts() -> Vec<MigrationScript> {
             description: "add time sessions, focus and review settings".to_string(),
             sql: include_str!("../../migrations/V3.2.2__add_focus_and_review.sql"),
         },
+        MigrationScript {
+            version: "3.2.3".to_string(),
+            description: "add local api settings and cloud auth lost reason".to_string(),
+            sql: include_str!("../../migrations/V3.2.3__add_local_api.sql"),
+        },
     ]
 }
 

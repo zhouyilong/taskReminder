@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  isWorkdayOnly,
+  supportsWorkdayOnly,
   formatWorkdayHint,
   formatYearRange,
   canSkipRecurring,
@@ -437,5 +439,47 @@ describe("v3.2.0 新重复规则", () => {
     expect(formatTriggerPreview(["2026-09-25T09:00:00", "2027-09-15T09:00:00"])).toBe(
       "2026-09-25 周五 09:00、2027-09-15 周三 09:00"
     );
+  });
+
+  it("仅法定工作日生效（v3.2.3）", () => {
+    expect(supportsWorkdayOnly("DAILY")).toBe(true);
+    expect(supportsWorkdayOnly("LUNAR_YEARLY")).toBe(true);
+    expect(supportsWorkdayOnly("WORKDAY")).toBe(false);
+    expect(supportsWorkdayOnly("MONTHLY_LAST_WORKDAY")).toBe(false);
+    expect(supportsWorkdayOnly("SOMETHING_NEW")).toBe(false);
+
+    // 勾选后写入附加参数，规则说明追加“仅工作日”，回填草稿时恢复勾选。
+    const draft = { ...createRecurringDraft(), mode: "WEEKLY" as const, workdayOnly: true };
+    const payload = buildRecurringPayload(draft);
+    expect(payload.repeatOptions).toEqual({ workdayOnly: true });
+    const task = {
+      id: "r1",
+      description: "站会",
+      repeatMode: "WEEKLY",
+      scheduleTime: "09:00",
+      scheduleWeekdays: 0b0010101,
+      intervalMinutes: 60,
+      isPaused: false,
+      nextTrigger: "2026-12-09T09:00:00",
+      repeatOptions: { workdayOnly: true, advanceDays: 0 },
+    } as never;
+    expect(isWorkdayOnly(task)).toBe(true);
+    expect(formatRecurringRule(task)).toBe("周一、三、五 09:00 · 仅工作日");
+    expect(draftFromRecurringTask(task).workdayOnly).toBe(true);
+
+    // 切到工作日类模式时不写入；取消勾选后去掉该键，其他未知键保留。
+    expect(buildRecurringPayload({ ...draft, mode: "WORKDAY" }).repeatOptions).toBeNull();
+    const edited = { ...draftFromRecurringTask({ ...(task as object), repeatOptions: { workdayOnly: true, future: 1 } } as never), workdayOnly: false };
+    expect(buildRecurringPayload(edited).repeatOptions).toEqual({ future: 1 });
+
+    // 依赖节假日数据：勾选后同样提示数据缺失。
+    const years = [2025, 2026];
+    expect(
+      workdayHolidayWarning({ repeatMode: "DAILY", isPaused: false, nextTrigger: "2026-12-20T09:00:00", repeatOptions: { workdayOnly: true } }, years, new Date(2026, 11, 20))
+    ).toContain("2027");
+
+    // 云端服务端不支持附加参数时不能保存。
+    expect(validateRecurringForSave(draft, false)).not.toBeNull();
+    expect(validateRecurringForSave(draft, true)).toBeNull();
   });
 });

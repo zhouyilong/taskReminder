@@ -1,6 +1,6 @@
 [package]
 name = "task_reminder_app"
-version = "3.2.2"
+version = "3.2.3"
 edition = "2021"
 
 [build-dependencies]
@@ -25,7 +25,10 @@ fs2 = "0.4"
 thiserror = "1.0"
 uuid = { version = "1", features = ["v4"] }
 dirs-next = "2.0"
-tokio = { version = "1", features = ["time", "sync", "fs", "io-util", "macros", "net"] }
+tokio = { version = "1", features = ["time", "sync", "fs", "io-util", "macros", "net", "rt"] }
+# 本地接口（v3.2.3）：127.0.0.1 上的 REST 与 MCP 服务。
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
+subtle = "2"
 cron = "0.17"
 sha2 = "0.10"
 tempfile = "3"
@@ -48,3 +51,7 @@ windows = { version = "0.52", features = ["UI_ViewManagement", "Win32_Foundation
 # 生产构建保留 custom-protocol，从打包后的前端资源加载。
 default = ["custom-protocol"]
 custom-protocol = ["tauri/custom-protocol"]
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }
+http-body-util = "0.1"

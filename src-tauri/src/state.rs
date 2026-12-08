@@ -15,6 +15,8 @@ pub struct AppState {
     pub focus: FocusService,
     pub review: ReviewService,
     pub updater: crate::updater::UpdaterService,
+    /// 本地接口（v3.2.3，AI 工具经 REST / MCP 访问待办）。
+    pub local_api: crate::local_api::LocalApiService,
     pub instance_lock: Arc<Mutex<Option<crate::single_instance::InstanceLock>>>,
     pub ui_state: Arc<Mutex<Option<UiStatePayload>>>,
 }

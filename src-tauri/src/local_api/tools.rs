@@ -1,0 +1,1482 @@
+//! 本地接口的工具：定义（MCP `tools/list`）、权限分类与执行。REST 路由也转换成同名工具调用。
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use chrono::{Datelike, NaiveDate};
+use serde_json::{json, Map, Value};
+
+use super::query::{self, ParsedQuery, StatusFilter, TaskFilter};
+use crate::kinds::{RepeatMode, TaskStatus};
+use crate::models::{LocalApiConfig, RecurringTask, RepeatOptions, Task};
+use crate::time;
+
+/// 工具执行失败。`code` 返回给调用方，REST 映射为对应的 HTTP 状态码。
+#[derive(Debug, Clone, PartialEq)]
+pub enum ToolError {
+    NotFound(String),
+    Conflict(String),
+    Invalid(String),
+    Forbidden(String),
+    Busy,
+    StickyOpen,
+    Internal(String),
+}
+
+impl ToolError {
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::NotFound(_) => "not_found",
+            Self::Conflict(_) => "conflict",
+            Self::Invalid(_) => "invalid",
+            Self::Forbidden(_) => "forbidden",
+            Self::Busy => "busy",
+            Self::StickyOpen => "sticky_open",
+            Self::Internal(_) => "internal",
+        }
+    }
+
+    pub fn http_status(&self) -> u16 {
+        match self {
+            Self::NotFound(_) => 404,
+            Self::Conflict(_) | Self::StickyOpen => 409,
+            Self::Invalid(_) => 400,
+            Self::Forbidden(_) => 403,
+            Self::Busy => 503,
+            Self::Internal(_) => 500,
+        }
+    }
+
+    pub fn message(&self) -> String {
+        match self {
+            Self::NotFound(msg)
+            | Self::Conflict(msg)
+            | Self::Invalid(msg)
+            | Self::Forbidden(msg)
+            | Self::Internal(msg) => msg.clone(),
+            Self::Busy => "正在切换模式或合并数据，请稍后重试".to_string(),
+            Self::StickyOpen => {
+                "这个待办的便签窗口正在编辑，不能修改正文；请关闭便签后重试，其他字段不受影响"
+                    .to_string()
+            }
+        }
+    }
+
+    pub fn to_json(&self) -> Value {
+        json!({ "code": self.code(), "message": self.message() })
+    }
+}
+
+impl From<String> for ToolError {
+    /// 应用命令返回的错误多为参数或状态不符（如“提醒时间需晚于当前时间”）。
+    fn from(message: String) -> Self {
+        Self::Invalid(message)
+    }
+}
+
+pub type ToolResult<T> = Result<T, ToolError>;
+
+/// 工具读写应用数据的入口。正式实现调用与界面相同的 Tauri 命令（见 `backend.rs`），测试用内存实现。
+pub trait Backend: Send + Sync {
+    /// 全部未删除的待办（含已完成）。
+    fn tasks(&self) -> ToolResult<Vec<Task>>;
+    /// 单个待办（含回收站中的）。
+    fn task(&self, id: &str) -> ToolResult<Option<Task>>;
+    /// 全部未删除的循环提醒。
+    fn recurring(&self) -> ToolResult<Vec<RecurringTask>>;
+    fn recurring_task(&self, id: &str) -> ToolResult<Option<RecurringTask>>;
+    /// 以下各项的 `payload` 与界面调用对应命令时的参数相同。
+    fn create_task(&self, payload: Value) -> ToolResult<Task>;
+    fn update_task(&self, payload: Value) -> ToolResult<()>;
+    fn set_urgent(&self, id: &str, urgent: bool) -> ToolResult<()>;
+    fn complete_task(&self, id: &str) -> ToolResult<()>;
+    fn reopen_task(&self, id: &str) -> ToolResult<()>;
+    fn delete_task(&self, id: &str) -> ToolResult<()>;
+    fn restore_task(&self, id: &str) -> ToolResult<()>;
+    fn create_recurring(&self, payload: Value) -> ToolResult<RecurringTask>;
+    fn update_recurring(&self, task: RecurringTask) -> ToolResult<()>;
+    fn pause_recurring(&self, id: &str) -> ToolResult<()>;
+    fn resume_recurring(&self, id: &str) -> ToolResult<()>;
+    fn delete_recurring(&self, id: &str) -> ToolResult<()>;
+    /// 正在合并或切换模式，暂不允许写入。
+    fn busy(&self) -> bool;
+    /// 这个待办的便签窗口是否打开着。
+    fn sticky_open(&self, id: &str) -> bool;
+    /// 写入成功后通知界面刷新。
+    fn changed(&self);
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Access {
+    Read,
+    Write,
+    Delete,
+}
+
+impl Access {
+    pub fn allowed(self, config: &LocalApiConfig) -> bool {
+        match self {
+            Access::Read => true,
+            Access::Write => config.allow_write,
+            Access::Delete => config.allow_write && config.allow_delete,
+        }
+    }
+}
+
+struct ToolDef {
+    name: &'static str,
+    title: &'static str,
+    description: &'static str,
+    access: Access,
+    schema: fn() -> Value,
+}
+
+const TIME_HINT: &str =
+    "本地时间 YYYY-MM-DDTHH:mm:ss（也接受带时区偏移的 ISO 8601，会换算成本地时间）";
+
+fn id_schema(what: &str) -> Value {
+    json!({
+        "type": "object",
+        "properties": { "id": { "type": "string", "description": what } },
+        "required": ["id"],
+        "additionalProperties": false
+    })
+}
+
+fn task_fields() -> Map<String, Value> {
+    json!({
+        "description": { "type": "string", "description": "标题（待办内容），最多 500 字" },
+        "stickyContent": { "type": "string", "description": "便签正文（Markdown），可写详细说明或勾选清单 - [ ]" },
+        "reminderTime": { "type": ["string", "null"], "description": format!("提醒时间，{}；null 清除", TIME_HINT) },
+        "dueAt": { "type": ["string", "null"], "description": format!("截止时间，{}；null 清除。修改截止时间不会自动移动提醒时间", TIME_HINT) },
+        "reminderOffsets": { "type": ["array", "null"], "items": { "type": "integer", "minimum": 0 }, "description": "多次提醒：截止前多少分钟各提醒一次（需同时有截止时间），如 [1440, 60, 0]" },
+        "tags": { "type": "array", "items": { "type": "string" }, "description": "标签（不带 #）；修改时为整体替换" },
+        "project": { "type": "string", "description": "项目名，空字符串为不属于任何项目" },
+        "priority": { "type": "integer", "minimum": 0, "maximum": 3, "description": "优先级：0 无、1 低、2 中、3 高（中、高视为“重要”）" },
+        "urgent": { "type": "boolean", "description": "是否加急（四象限中的“紧急”）" }
+    })
+    .as_object()
+    .cloned()
+    .unwrap_or_default()
+}
+
+fn recurring_fields() -> Map<String, Value> {
+    json!({
+        "description": { "type": "string", "description": "提醒内容" },
+        "repeatMode": {
+            "type": "string",
+            "enum": ["INTERVAL_RANGE", "DAILY", "WORKDAY", "WEEKLY", "MONTHLY", "MONTHLY_LAST_DAY", "MONTHLY_LAST_WORKDAY", "YEARLY", "LUNAR_YEARLY", "EVERY_N_WEEKS", "EVERY_N_MONTHS", "CRON"],
+            "description": "重复模式：INTERVAL_RANGE 时段内每隔 N 分钟；DAILY 每天；WORKDAY 中国法定工作日；WEEKLY 每周几；MONTHLY 每月几号；MONTHLY_LAST_DAY 每月最后一天；MONTHLY_LAST_WORKDAY 每月最后一个工作日；YEARLY 每年公历某月某日；LUNAR_YEARLY 每年农历某月某日；EVERY_N_WEEKS 每隔 N 周的周几；EVERY_N_MONTHS 每隔 N 个月的几号；CRON 5 段 Cron 表达式"
+        },
+        "scheduleTime": { "type": "string", "description": "触发时间 HH:mm（INTERVAL_RANGE、CRON 以外的模式必填）" },
+        "scheduleWeekdays": { "type": "array", "items": { "type": "integer", "minimum": 1, "maximum": 7 }, "description": "周几（1 = 周一 … 7 = 周日）：WEEKLY、EVERY_N_WEEKS" },
+        "scheduleDay": { "type": "integer", "minimum": 1, "maximum": 31, "description": "几号（MONTHLY、YEARLY、EVERY_N_MONTHS）或农历初几（LUNAR_YEARLY，1–30）" },
+        "month": { "type": "integer", "minimum": 1, "maximum": 12, "description": "月份：YEARLY、LUNAR_YEARLY" },
+        "interval": { "type": "integer", "minimum": 2, "description": "间隔：EVERY_N_WEEKS 为周数（2–52），EVERY_N_MONTHS 为月数（2–12）" },
+        "anchor": { "type": "string", "description": "起点：EVERY_N_WEEKS 为起始周的周一 YYYY-MM-DD，EVERY_N_MONTHS 为起始月 YYYY-MM；省略时从本周 / 本月起" },
+        "leap": { "type": "boolean", "description": "LUNAR_YEARLY：目标为农历闰月" },
+        "includeLeap": { "type": "boolean", "description": "LUNAR_YEARLY：闰月也提醒" },
+        "sinceYear": { "type": "integer", "description": "YEARLY、LUNAR_YEARLY：起始年份，用于显示“第 N 周年”" },
+        "advanceDays": { "type": ["integer", "null"], "description": "提前几天再提醒一次（每月类、每隔几周 / 几个月、每年类）" },
+        "workdayOnly": { "type": "boolean", "description": "仅法定工作日生效：落在法定节假日和周末的那一次跳过，调休上班日照常提醒（WORKDAY、MONTHLY_LAST_WORKDAY 以外的模式）" },
+        "intervalMinutes": { "type": "integer", "minimum": 1, "description": "INTERVAL_RANGE：间隔分钟数，默认 60" },
+        "startTime": { "type": ["string", "null"], "description": "INTERVAL_RANGE：每天开始时间 HH:mm" },
+        "endTime": { "type": ["string", "null"], "description": "INTERVAL_RANGE：每天结束时间 HH:mm" },
+        "cronExpression": { "type": "string", "description": "CRON：5 段表达式“分 时 日 月 周”，如 0 9 * * 1-5" },
+        "tags": { "type": "array", "items": { "type": "string" }, "description": "标签（不带 #）" },
+        "endsOn": { "type": ["string", "null"], "description": "结束日期 YYYY-MM-DD（含当天），null 为不限" },
+        "remainingCount": { "type": ["integer", "null"], "minimum": 0, "description": "还剩几次，null 为不限" }
+    })
+    .as_object()
+    .cloned()
+    .unwrap_or_default()
+}
+
+fn object_schema(properties: Map<String, Value>, required: &[&str]) -> Value {
+    json!({
+        "type": "object",
+        "properties": properties,
+        "required": required,
+        "additionalProperties": false
+    })
+}
+
+fn with(mut base: Map<String, Value>, extra: Value) -> Map<String, Value> {
+    if let Value::Object(extra) = extra {
+        base.extend(extra);
+    }
+    base
+}
+
+const REQUEST_ID: &str = "可选：客户端生成的唯一 ID。网络超时后用同一 ID 重试不会重复创建";
+const EXPECTED: &str =
+    "建议传入：读取时的 updatedAt。与当前值不一致时返回冲突，避免覆盖用户刚做的修改";
+
+fn tool_defs() -> Vec<ToolDef> {
+    vec![
+        ToolDef {
+            name: "list_tasks",
+            title: "查询待办",
+            description: "按状态、关键词、标签、项目、优先级、加急、时间范围查询待办，返回精简字段与总数（不含便签正文，需要时用 get_task）。",
+            access: Access::Read,
+            schema: || {
+                object_schema(
+                    json!({
+                        "status": { "type": "string", "enum": ["active", "completed", "all"], "description": "active 未完成（默认）、completed 已完成、all 全部" },
+                        "query": { "type": "string", "description": "关键词：多个词为“且”；#标签、@项目 为前缀匹配；其他词匹配标题、标签、项目、正文" },
+                        "tags": { "type": "array", "items": { "type": "string" }, "description": "必须全部带有的标签" },
+                        "project": { "type": "string", "description": "项目名（完全一致）" },
+                        "minPriority": { "type": "integer", "minimum": 0, "maximum": 3, "description": "最低优先级" },
+                        "urgent": { "type": "boolean", "description": "只看加急 / 只看不加急" },
+                        "dueFrom": { "type": "string", "description": format!("时间（截止时间优先，其次提醒时间）不早于，{}", TIME_HINT) },
+                        "dueTo": { "type": "string", "description": format!("时间不晚于，{}", TIME_HINT) },
+                        "limit": { "type": "integer", "minimum": 1, "maximum": 200, "description": "最多返回条数，默认 50" },
+                        "offset": { "type": "integer", "minimum": 0, "description": "跳过条数，用于翻页" }
+                    })
+                    .as_object()
+                    .cloned()
+                    .unwrap_or_default(),
+                    &[],
+                )
+            },
+        },
+        ToolDef {
+            name: "get_task",
+            title: "查看待办",
+            description: "查看一个待办的完整信息，包括便签正文（Markdown）、多次提醒与 updatedAt。",
+            access: Access::Read,
+            schema: || id_schema("待办 ID"),
+        },
+        ToolDef {
+            name: "list_recurring",
+            title: "查询循环提醒",
+            description: "列出循环提醒，含可读的规则说明（如“每周一、三 09:00 · 仅工作日”）与下次触发时间。",
+            access: Access::Read,
+            schema: || {
+                object_schema(
+                    json!({
+                        "query": { "type": "string", "description": "关键词（同 list_tasks）" },
+                        "includePaused": { "type": "boolean", "description": "是否包含已暂停的，默认 true" }
+                    })
+                    .as_object()
+                    .cloned()
+                    .unwrap_or_default(),
+                    &[],
+                )
+            },
+        },
+        ToolDef {
+            name: "get_recurring",
+            title: "查看循环提醒",
+            description: "查看一条循环提醒的完整规则。",
+            access: Access::Read,
+            schema: || id_schema("循环提醒 ID"),
+        },
+        ToolDef {
+            name: "get_agenda",
+            title: "查看日程",
+            description: "查看指定日期起若干天的日程：逾期未完成的待办、时间落在范围内的待办、循环提醒的预计触发时间。适合回答“今天 / 这周要做什么”。",
+            access: Access::Read,
+            schema: || {
+                object_schema(
+                    json!({
+                        "date": { "type": "string", "description": "起始日期 YYYY-MM-DD，默认今天" },
+                        "days": { "type": "integer", "minimum": 1, "maximum": 14, "description": "天数，默认 1" }
+                    })
+                    .as_object()
+                    .cloned()
+                    .unwrap_or_default(),
+                    &[],
+                )
+            },
+        },
+        ToolDef {
+            name: "list_labels",
+            title: "查看标签与项目",
+            description: "列出全部标签与项目，以及各自的未完成数量。新建待办前可先查看，沿用已有的标签和项目名。",
+            access: Access::Read,
+            schema: || object_schema(Map::new(), &[]),
+        },
+        ToolDef {
+            name: "create_task",
+            title: "新建待办",
+            description: "新建一个待办。设置提醒时间后会按时弹出提醒。",
+            access: Access::Write,
+            schema: || {
+                object_schema(
+                    with(task_fields(), json!({ "requestId": { "type": "string", "description": REQUEST_ID } })),
+                    &["description"],
+                )
+            },
+        },
+        ToolDef {
+            name: "update_task",
+            title: "修改待办",
+            description: "修改待办：只改传入的字段，省略的保持不变，传 null 清除。",
+            access: Access::Write,
+            schema: || {
+                object_schema(
+                    with(
+                        task_fields(),
+                        json!({
+                            "id": { "type": "string", "description": "待办 ID" },
+                            "expectedUpdatedAt": { "type": "string", "description": EXPECTED }
+                        }),
+                    ),
+                    &["id"],
+                )
+            },
+        },
+        ToolDef {
+            name: "complete_task",
+            title: "完成待办",
+            description: "把待办标记为已完成（与界面勾选相同：撤下提醒弹窗、收起便签）。",
+            access: Access::Write,
+            schema: || id_schema("待办 ID"),
+        },
+        ToolDef {
+            name: "reopen_task",
+            title: "取消完成",
+            description: "把已完成的待办改回未完成。",
+            access: Access::Write,
+            schema: || id_schema("待办 ID"),
+        },
+        ToolDef {
+            name: "restore_task",
+            title: "从回收站恢复待办",
+            description: "恢复已删除（在回收站中）的待办。",
+            access: Access::Write,
+            schema: || id_schema("待办 ID"),
+        },
+        ToolDef {
+            name: "create_recurring",
+            title: "新建循环提醒",
+            description: "新建循环提醒（每天、每周、每月、每年、农历、法定工作日、Cron 等）。参数无效时返回原因，可据此修正后重试。",
+            access: Access::Write,
+            schema: || {
+                object_schema(
+                    with(recurring_fields(), json!({ "requestId": { "type": "string", "description": REQUEST_ID } })),
+                    &["description", "repeatMode"],
+                )
+            },
+        },
+        ToolDef {
+            name: "update_recurring",
+            title: "修改循环提醒",
+            description: "修改循环提醒：只改传入的字段（含重复规则），改规则后重新计算下次触发。暂停与继续请用 pause_recurring / resume_recurring。",
+            access: Access::Write,
+            schema: || {
+                object_schema(
+                    with(
+                        recurring_fields(),
+                        json!({
+                            "id": { "type": "string", "description": "循环提醒 ID" },
+                            "expectedUpdatedAt": { "type": "string", "description": EXPECTED }
+                        }),
+                    ),
+                    &["id"],
+                )
+            },
+        },
+        ToolDef {
+            name: "pause_recurring",
+            title: "暂停循环提醒",
+            description: "暂停一条循环提醒。",
+            access: Access::Write,
+            schema: || id_schema("循环提醒 ID"),
+        },
+        ToolDef {
+            name: "resume_recurring",
+            title: "继续循环提醒",
+            description: "继续已暂停的循环提醒，从现在起重新计算下次触发。",
+            access: Access::Write,
+            schema: || id_schema("循环提醒 ID"),
+        },
+        ToolDef {
+            name: "delete_task",
+            title: "删除待办",
+            description: "删除待办（移到回收站，保留期内可用 restore_task 恢复）。删除前请先向用户确认。",
+            access: Access::Delete,
+            schema: || id_schema("待办 ID"),
+        },
+        ToolDef {
+            name: "delete_recurring",
+            title: "删除循环提醒",
+            description: "删除循环提醒（移到回收站）。删除前请先向用户确认。",
+            access: Access::Delete,
+            schema: || id_schema("循环提醒 ID"),
+        },
+    ]
+}
+
+/// 工具的访问级别；不存在的工具为 None。
+pub fn access_of(name: &str) -> Option<Access> {
+    tool_defs()
+        .into_iter()
+        .find(|def| def.name == name)
+        .map(|def| def.access)
+}
+
+/// MCP `tools/list`：只列出当前权限允许的工具。
+pub fn definitions(config: &LocalApiConfig) -> Vec<Value> {
+    tool_defs()
+        .into_iter()
+        .filter(|def| def.access.allowed(config))
+        .map(|def| {
+            json!({
+                "name": def.name,
+                "title": def.title,
+                "description": def.description,
+                "inputSchema": (def.schema)(),
+                "annotations": {
+                    "title": def.title,
+                    "readOnlyHint": def.access == Access::Read,
+                    "destructiveHint": def.access == Access::Delete,
+                    "idempotentHint": def.access != Access::Write,
+                    "openWorldHint": false
+                }
+            })
+        })
+        .collect()
+}
+
+const IDEMPOTENCY_TTL: Duration = Duration::from_secs(10 * 60);
+const IDEMPOTENCY_MAX: usize = 1000;
+
+/// 执行工具调用：权限检查、参数解析、防重复创建，写入成功后通知界面刷新。
+#[derive(Clone)]
+pub struct Dispatcher {
+    backend: Arc<dyn Backend>,
+    created: Arc<Mutex<HashMap<String, (Instant, Value)>>>,
+}
+
+impl Dispatcher {
+    pub fn new(backend: Arc<dyn Backend>) -> Self {
+        Self {
+            backend,
+            created: Arc::default(),
+        }
+    }
+
+    pub fn call(&self, config: &LocalApiConfig, name: &str, args: Value) -> ToolResult<Value> {
+        let access = access_of(name)
+            .ok_or_else(|| ToolError::NotFound(format!("没有这个工具：{}", name)))?;
+        if !access.allowed(config) {
+            return Err(ToolError::Forbidden(match access {
+                Access::Delete => "已在“设置 → AI 与本地接口”中关闭了“允许删除”".to_string(),
+                _ => "已在“设置 → AI 与本地接口”中关闭了“允许修改”，目前只能查询".to_string(),
+            }));
+        }
+        let args = match args {
+            Value::Object(map) => map,
+            Value::Null => Map::new(),
+            _ => return Err(ToolError::Invalid("参数必须是对象".to_string())),
+        };
+        if access != Access::Read && self.backend.busy() {
+            return Err(ToolError::Busy);
+        }
+        let request_key = request_id(&args).map(|id| format!("{}:{}", name, id));
+        if let Some(key) = &request_key {
+            if let Some(value) = self.cached(key) {
+                return Ok(value);
+            }
+        }
+        let result = self.run(name, &args)?;
+        if access != Access::Read {
+            self.backend.changed();
+        }
+        if let Some(key) = request_key {
+            self.remember(key, result.clone());
+        }
+        Ok(result)
+    }
+
+    fn cached(&self, key: &str) -> Option<Value> {
+        let mut created = self.created.lock().unwrap_or_else(|e| e.into_inner());
+        created.retain(|_, (at, _)| at.elapsed() < IDEMPOTENCY_TTL);
+        created.get(key).map(|(_, value)| value.clone())
+    }
+
+    fn remember(&self, key: String, value: Value) {
+        let mut created = self.created.lock().unwrap_or_else(|e| e.into_inner());
+        if created.len() >= IDEMPOTENCY_MAX {
+            if let Some(oldest) = created
+                .iter()
+                .min_by_key(|(_, (at, _))| *at)
+                .map(|(key, _)| key.clone())
+            {
+                created.remove(&oldest);
+            }
+        }
+        created.insert(key, (Instant::now(), value));
+    }
+
+    fn run(&self, name: &str, args: &Map<String, Value>) -> ToolResult<Value> {
+        let b = self.backend.as_ref();
+        match name {
+            "list_tasks" => list_tasks(b, args),
+            "get_task" => Ok(query::task_json(&existing_task(b, args)?, true)),
+            "list_recurring" => list_recurring(b, args),
+            "get_recurring" => Ok(query::recurring_json(&existing_recurring(b, args)?)),
+            "get_agenda" => get_agenda(b, args),
+            "list_labels" => Ok(query::labels(&b.tasks()?, &b.recurring()?)),
+            "create_task" => create_task(b, args),
+            "update_task" => update_task(b, args),
+            "complete_task" => {
+                let task = live_task(b, args)?;
+                if task.status != TaskStatus::Completed {
+                    b.complete_task(&task.id)?;
+                }
+                refreshed_task(b, &task.id)
+            }
+            "reopen_task" => {
+                let task = live_task(b, args)?;
+                if task.status == TaskStatus::Completed {
+                    b.reopen_task(&task.id)?;
+                }
+                refreshed_task(b, &task.id)
+            }
+            "delete_task" => {
+                let task = live_task(b, args)?;
+                b.delete_task(&task.id)?;
+                Ok(json!({ "id": task.id, "deleted": true, "description": task.description }))
+            }
+            "restore_task" => {
+                let task = existing_task(b, args)?;
+                if task.deleted_at.is_none() {
+                    return Err(ToolError::Invalid("这个待办不在回收站中".to_string()));
+                }
+                b.restore_task(&task.id)?;
+                refreshed_task(b, &task.id)
+            }
+            "create_recurring" => create_recurring(b, args),
+            "update_recurring" => update_recurring(b, args),
+            "pause_recurring" => {
+                let task = live_recurring(b, args)?;
+                if !task.is_paused {
+                    b.pause_recurring(&task.id)?;
+                }
+                refreshed_recurring(b, &task.id)
+            }
+            "resume_recurring" => {
+                let task = live_recurring(b, args)?;
+                if task.is_paused {
+                    b.resume_recurring(&task.id)?;
+                }
+                refreshed_recurring(b, &task.id)
+            }
+            "delete_recurring" => {
+                let task = live_recurring(b, args)?;
+                b.delete_recurring(&task.id)?;
+                Ok(json!({ "id": task.id, "deleted": true, "description": task.description }))
+            }
+            _ => Err(ToolError::NotFound(format!("没有这个工具：{}", name))),
+        }
+    }
+}
+
+fn request_id(args: &Map<String, Value>) -> Option<String> {
+    args.get("requestId")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .map(|id| id.chars().take(200).collect())
+}
+
+// ---- 参数读取 ----
+
+fn opt_str<'a>(args: &'a Map<String, Value>, key: &str) -> ToolResult<Option<&'a str>> {
+    match args.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(value)) => Ok(Some(value.as_str())),
+        Some(_) => Err(ToolError::Invalid(format!("{} 必须是字符串", key))),
+    }
+}
+
+fn opt_i64(args: &Map<String, Value>, key: &str) -> ToolResult<Option<i64>> {
+    match args.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(value) => value
+            .as_i64()
+            .or_else(|| value.as_str().and_then(|text| text.trim().parse().ok()))
+            .map(Some)
+            .ok_or_else(|| ToolError::Invalid(format!("{} 必须是整数", key))),
+    }
+}
+
+fn opt_bool(args: &Map<String, Value>, key: &str) -> ToolResult<Option<bool>> {
+    match args.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Bool(value)) => Ok(Some(*value)),
+        Some(Value::String(text)) if text == "true" || text == "1" => Ok(Some(true)),
+        Some(Value::String(text)) if text == "false" || text == "0" => Ok(Some(false)),
+        Some(_) => Err(ToolError::Invalid(format!("{} 必须是 true 或 false", key))),
+    }
+}
+
+fn opt_strings(args: &Map<String, Value>, key: &str) -> ToolResult<Option<Vec<String>>> {
+    match args.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Array(items)) => items
+            .iter()
+            .map(|item| {
+                item.as_str()
+                    .map(|text| text.trim().to_string())
+                    .ok_or_else(|| ToolError::Invalid(format!("{} 只能包含字符串", key)))
+            })
+            .collect::<ToolResult<Vec<_>>>()
+            .map(Some),
+        // REST 查询参数：逗号分隔。
+        Some(Value::String(text)) => Ok(Some(
+            text.split(',')
+                .map(|part| part.trim().to_string())
+                .filter(|part| !part.is_empty())
+                .collect(),
+        )),
+        Some(_) => Err(ToolError::Invalid(format!("{} 必须是字符串数组", key))),
+    }
+}
+
+fn required_id(args: &Map<String, Value>) -> ToolResult<&str> {
+    opt_str(args, "id")?
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .ok_or_else(|| ToolError::Invalid("缺少 id".to_string()))
+}
+
+/// 时间字段：本地时间或带偏移的 ISO 8601，统一成 `YYYY-MM-DDTHH:mm:ss`；null / 空字符串为 None。
+fn opt_time(args: &Map<String, Value>, key: &str) -> ToolResult<Option<String>> {
+    match opt_str(args, key)?.map(str::trim) {
+        None | Some("") => Ok(None),
+        Some(raw) => query::parse_input_datetime(raw)
+            .map(|value| Some(time::format_datetime(&value)))
+            .ok_or_else(|| {
+                ToolError::Invalid(format!("{} 格式无效：{}（应为 {}）", key, raw, TIME_HINT))
+            }),
+    }
+}
+
+fn check_text(value: &str, field: &str, max: usize) -> ToolResult<()> {
+    if value.chars().count() > max {
+        return Err(ToolError::Invalid(format!("{} 不能超过 {} 字", field, max)));
+    }
+    Ok(())
+}
+
+// ---- 读取 ----
+
+fn existing_task(b: &dyn Backend, args: &Map<String, Value>) -> ToolResult<Task> {
+    let id = required_id(args)?;
+    b.task(id)?
+        .ok_or_else(|| ToolError::NotFound(format!("找不到待办 {}", id)))
+}
+
+/// 未删除的待办。
+fn live_task(b: &dyn Backend, args: &Map<String, Value>) -> ToolResult<Task> {
+    let task = existing_task(b, args)?;
+    if task.deleted_at.is_some() {
+        return Err(ToolError::NotFound(format!(
+            "待办 {} 已删除（在回收站中，可用 restore_task 恢复）",
+            task.id
+        )));
+    }
+    Ok(task)
+}
+
+fn refreshed_task(b: &dyn Backend, id: &str) -> ToolResult<Value> {
+    let task = b
+        .task(id)?
+        .ok_or_else(|| ToolError::NotFound(format!("找不到待办 {}", id)))?;
+    Ok(query::task_json(&task, true))
+}
+
+fn existing_recurring(b: &dyn Backend, args: &Map<String, Value>) -> ToolResult<RecurringTask> {
+    let id = required_id(args)?;
+    b.recurring_task(id)?
+        .ok_or_else(|| ToolError::NotFound(format!("找不到循环提醒 {}", id)))
+}
+
+fn live_recurring(b: &dyn Backend, args: &Map<String, Value>) -> ToolResult<RecurringTask> {
+    let task = existing_recurring(b, args)?;
+    if task.deleted_at.is_some() {
+        return Err(ToolError::NotFound(format!("循环提醒 {} 已删除", task.id)));
+    }
+    Ok(task)
+}
+
+fn refreshed_recurring(b: &dyn Backend, id: &str) -> ToolResult<Value> {
+    let task = b
+        .recurring_task(id)?
+        .ok_or_else(|| ToolError::NotFound(format!("找不到循环提醒 {}", id)))?;
+    Ok(query::recurring_json(&task))
+}
+
+fn list_tasks(b: &dyn Backend, args: &Map<String, Value>) -> ToolResult<Value> {
+    let status = match opt_str(args, "status")? {
+        None => StatusFilter::Active,
+        Some(value) => StatusFilter::parse(value).ok_or_else(|| {
+            ToolError::Invalid("status 只能为 active、completed 或 all".to_string())
+        })?,
+    };
+    let filter = TaskFilter {
+        status,
+        query: opt_str(args, "query")?
+            .filter(|text| !text.trim().is_empty())
+            .map(ParsedQuery::parse),
+        tags: opt_strings(args, "tags")?.unwrap_or_default(),
+        project: opt_str(args, "project")?.map(str::to_string),
+        min_priority: opt_i64(args, "minPriority")?,
+        urgent: opt_bool(args, "urgent")?,
+        due_from: opt_time(args, "dueFrom")?
+            .as_deref()
+            .and_then(time::parse_datetime_any),
+        due_to: opt_time(args, "dueTo")?
+            .as_deref()
+            .and_then(time::parse_datetime_any),
+    };
+    let limit = opt_i64(args, "limit")?.unwrap_or(50).clamp(1, 200) as usize;
+    let offset = opt_i64(args, "offset")?.unwrap_or(0).max(0) as usize;
+    let mut tasks: Vec<Task> = b
+        .tasks()?
+        .into_iter()
+        .filter(|task| filter.matches(task))
+        .collect();
+    query::sort_tasks(&mut tasks);
+    let total = tasks.len();
+    let items: Vec<Value> = tasks
+        .iter()
+        .skip(offset)
+        .take(limit)
+        .map(|task| query::task_json(task, false))
+        .collect();
+    Ok(json!({ "total": total, "offset": offset, "limit": limit, "items": items }))
+}
+
+fn list_recurring(b: &dyn Backend, args: &Map<String, Value>) -> ToolResult<Value> {
+    let query = opt_str(args, "query")?
+        .filter(|text| !text.trim().is_empty())
+        .map(ParsedQuery::parse);
+    let include_paused = opt_bool(args, "includePaused")?.unwrap_or(true);
+    let mut items: Vec<RecurringTask> = b
+        .recurring()?
+        .into_iter()
+        .filter(|task| task.deleted_at.is_none())
+        .filter(|task| include_paused || !task.is_paused)
+        .filter(|task| {
+            query
+                .as_ref()
+                .is_none_or(|query| query.matches(&[&task.description], &task.tags, ""))
+        })
+        .collect();
+    items.sort_by(|a, b| {
+        a.is_paused
+            .cmp(&b.is_paused)
+            .then(a.next_trigger.cmp(&b.next_trigger))
+    });
+    Ok(json!({
+        "total": items.len(),
+        "items": items.iter().map(query::recurring_json).collect::<Vec<_>>(),
+    }))
+}
+
+fn get_agenda(b: &dyn Backend, args: &Map<String, Value>) -> ToolResult<Value> {
+    let now = time::now();
+    let date = match opt_str(args, "date")? {
+        None => now.date(),
+        Some(raw) => query::parse_input_date(raw)
+            .ok_or_else(|| ToolError::Invalid("date 格式应为 YYYY-MM-DD".to_string()))?,
+    };
+    let days = opt_i64(args, "days")?.unwrap_or(1).clamp(1, 14);
+    Ok(query::agenda(&b.tasks()?, &b.recurring()?, date, days, now))
+}
+
+// ---- 待办写入 ----
+
+fn task_meta_fields(args: &Map<String, Value>, payload: &mut Map<String, Value>) -> ToolResult<()> {
+    if let Some(tags) = opt_strings(args, "tags")? {
+        payload.insert("tags".into(), json!(tags));
+    }
+    if let Some(priority) = opt_i64(args, "priority")? {
+        if !(0..=3).contains(&priority) {
+            return Err(ToolError::Invalid("priority 只能为 0 到 3".to_string()));
+        }
+        payload.insert("priority".into(), json!(priority));
+    }
+    if let Some(project) = opt_str(args, "project")? {
+        payload.insert("project".into(), json!(project.trim()));
+    }
+    Ok(())
+}
+
+fn offsets_arg(args: &Map<String, Value>) -> ToolResult<Option<Value>> {
+    match args.get("reminderOffsets") {
+        None => Ok(None),
+        Some(Value::Null) => Ok(Some(Value::Null)),
+        Some(Value::Array(items)) => {
+            let values = items
+                .iter()
+                .map(|item| {
+                    item.as_i64()
+                        .filter(|minutes| *minutes >= 0)
+                        .ok_or_else(|| {
+                            ToolError::Invalid("reminderOffsets 只能是非负整数（分钟）".to_string())
+                        })
+                })
+                .collect::<ToolResult<Vec<_>>>()?;
+            Ok(Some(json!(values)))
+        }
+        Some(_) => Err(ToolError::Invalid(
+            "reminderOffsets 必须是整数数组".to_string(),
+        )),
+    }
+}
+
+fn create_task(b: &dyn Backend, args: &Map<String, Value>) -> ToolResult<Value> {
+    let description = opt_str(args, "description")?.unwrap_or_default().trim();
+    if description.is_empty() {
+        return Err(ToolError::Invalid("description 不能为空".to_string()));
+    }
+    check_text(description, "description", 500)?;
+    let note = opt_str(args, "stickyContent")?.unwrap_or_default();
+    check_text(note, "stickyContent", 100_000)?;
+    let mut payload = Map::new();
+    payload.insert("description".into(), json!(description));
+    if !note.trim().is_empty() {
+        payload.insert("stickyContent".into(), json!(note));
+    }
+    payload.insert(
+        "reminderTime".into(),
+        json!(opt_time(args, "reminderTime")?),
+    );
+    payload.insert("dueAt".into(), json!(opt_time(args, "dueAt")?));
+    if let Some(Value::Array(offsets)) = offsets_arg(args)? {
+        payload.insert("reminderOffsets".into(), Value::Array(offsets));
+    }
+    task_meta_fields(args, &mut payload)?;
+    let task = b.create_task(Value::Object(payload))?;
+    if opt_bool(args, "urgent")? == Some(true) {
+        b.set_urgent(&task.id, true)?;
+    }
+    refreshed_task(b, &task.id)
+}
+
+fn update_task(b: &dyn Backend, args: &Map<String, Value>) -> ToolResult<Value> {
+    let current = live_task(b, args)?;
+    if let Some(expected) = opt_str(args, "expectedUpdatedAt")? {
+        if !query::same_instant(current.updated_at.as_deref(), expected) {
+            return Err(ToolError::Conflict(format!(
+                "待办已被修改（当前 updatedAt 为 {}），请重新读取后再改",
+                current.updated_at.as_deref().unwrap_or("空")
+            )));
+        }
+    }
+    let note = opt_str(args, "stickyContent")?;
+    if let Some(note) = note {
+        check_text(note, "stickyContent", 100_000)?;
+        if b.sticky_open(&current.id) {
+            return Err(ToolError::StickyOpen);
+        }
+    }
+    let description = match opt_str(args, "description")?.map(str::trim) {
+        Some("") => return Err(ToolError::Invalid("description 不能为空".to_string())),
+        Some(text) => {
+            check_text(text, "description", 500)?;
+            text.to_string()
+        }
+        None => current.description.clone(),
+    };
+    let mut payload = Map::new();
+    payload.insert("id".into(), json!(current.id));
+    payload.insert("description".into(), json!(description));
+    payload.insert(
+        "stickyContent".into(),
+        json!(note.map(str::to_string).or(current.sticky_content.clone())),
+    );
+    let reminder = if args.contains_key("reminderTime") {
+        opt_time(args, "reminderTime")?
+    } else {
+        current.reminder_time.clone()
+    };
+    payload.insert("reminderTime".into(), json!(reminder));
+    // 命令的 tags / priority 要一起给（省略时两者都保留）。
+    payload.insert("tags".into(), json!(current.tags));
+    payload.insert("priority".into(), json!(current.priority));
+    task_meta_fields(args, &mut payload)?;
+    if args.contains_key("dueAt") {
+        payload.insert("dueAt".into(), json!(opt_time(args, "dueAt")?));
+    }
+    if let Some(offsets) = offsets_arg(args)? {
+        payload.insert("reminderOffsets".into(), offsets);
+    }
+    b.update_task(Value::Object(payload))?;
+    if let Some(urgent) = opt_bool(args, "urgent")? {
+        if urgent != current.urgent {
+            b.set_urgent(&current.id, urgent)?;
+        }
+    }
+    refreshed_task(b, &current.id)
+}
+
+// ---- 循环提醒写入 ----
+
+fn parse_mode(raw: &str) -> ToolResult<RepeatMode> {
+    let mode = RepeatMode::parse(raw);
+    if !mode.is_known() {
+        return Err(ToolError::Invalid(format!("不支持的 repeatMode：{}", raw)));
+    }
+    Ok(mode)
+}
+
+fn weekdays_arg(args: &Map<String, Value>) -> ToolResult<Option<i64>> {
+    match args.get("scheduleWeekdays") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Array(items)) => {
+            let days = items
+                .iter()
+                .map(|item| {
+                    item.as_i64().ok_or_else(|| {
+                        ToolError::Invalid("scheduleWeekdays 只能是 1–7 的整数".to_string())
+                    })
+                })
+                .collect::<ToolResult<Vec<_>>>()?;
+            query::mask_of_weekdays(&days).map(Some).ok_or_else(|| {
+                ToolError::Invalid("scheduleWeekdays 只能是 1–7 的整数，且至少一天".to_string())
+            })
+        }
+        Some(_) => Err(ToolError::Invalid(
+            "scheduleWeekdays 必须是整数数组".to_string(),
+        )),
+    }
+}
+
+fn first_weekday(mask: i64) -> Option<i64> {
+    (1..=7).find(|day| mask & crate::recurrence::weekday_bit(*day) != 0)
+}
+
+/// 每隔几周 / 几个月缺少起点时，从本周（周一）/ 本月起。
+fn default_anchor(mode: &RepeatMode, options: &mut Map<String, Value>) {
+    if options.contains_key(RepeatOptions::ANCHOR) {
+        return;
+    }
+    let today = time::now().date();
+    let anchor = match mode {
+        RepeatMode::EveryNWeeks => {
+            let monday =
+                today - chrono::Duration::days(i64::from(today.weekday().num_days_from_monday()));
+            monday.format("%Y-%m-%d").to_string()
+        }
+        RepeatMode::EveryNMonths => NaiveDate::from_ymd_opt(today.year(), today.month(), 1)
+            .map(|first| first.format("%Y-%m").to_string())
+            .unwrap_or_default(),
+        _ => return,
+    };
+    options.insert(RepeatOptions::ANCHOR.to_string(), json!(anchor));
+}
+
+fn create_recurring(b: &dyn Backend, args: &Map<String, Value>) -> ToolResult<Value> {
+    let description = opt_str(args, "description")?.unwrap_or_default().trim();
+    if description.is_empty() {
+        return Err(ToolError::Invalid("description 不能为空".to_string()));
+    }
+    check_text(description, "description", 500)?;
+    let mode_raw = opt_str(args, "repeatMode")?
+        .ok_or_else(|| ToolError::Invalid("缺少 repeatMode".to_string()))?;
+    let mode = parse_mode(mode_raw)?;
+    let mask = weekdays_arg(args)?;
+    let mut options = query::merge_repeat_options(None, args);
+    default_anchor(&mode, &mut options);
+    let payload = json!({
+        "description": description,
+        "intervalMinutes": opt_i64(args, "intervalMinutes")?.unwrap_or(60),
+        "startTime": opt_str(args, "startTime")?,
+        "endTime": opt_str(args, "endTime")?,
+        "repeatMode": mode.as_str(),
+        "scheduleTime": opt_str(args, "scheduleTime")?,
+        "scheduleWeekday": mask.and_then(first_weekday),
+        "scheduleWeekdays": mask,
+        "scheduleDay": opt_i64(args, "scheduleDay")?,
+        "cronExpression": opt_str(args, "cronExpression")?,
+        "tags": opt_strings(args, "tags")?.unwrap_or_default(),
+        "endsOn": opt_str(args, "endsOn")?,
+        "remainingCount": opt_i64(args, "remainingCount")?,
+        "repeatOptions": if options.is_empty() { Value::Null } else { Value::Object(options) },
+    });
+    let task = b.create_recurring(payload)?;
+    refreshed_recurring(b, &task.id)
+}
+
+fn update_recurring(b: &dyn Backend, args: &Map<String, Value>) -> ToolResult<Value> {
+    let current = live_recurring(b, args)?;
+    if let Some(expected) = opt_str(args, "expectedUpdatedAt")? {
+        if !query::same_instant(current.updated_at.as_deref(), expected) {
+            return Err(ToolError::Conflict(format!(
+                "循环提醒已被修改（当前 updatedAt 为 {}），请重新读取后再改",
+                current.updated_at.as_deref().unwrap_or("空")
+            )));
+        }
+    }
+    let mut task = current.clone();
+    if let Some(text) = opt_str(args, "description")?.map(str::trim) {
+        if text.is_empty() {
+            return Err(ToolError::Invalid("description 不能为空".to_string()));
+        }
+        check_text(text, "description", 500)?;
+        task.description = text.to_string();
+    }
+    if let Some(raw) = opt_str(args, "repeatMode")? {
+        task.repeat_mode = parse_mode(raw)?;
+    }
+    if args.contains_key("scheduleTime") {
+        task.schedule_time = opt_str(args, "scheduleTime")?.map(str::to_string);
+    }
+    if let Some(mask) = weekdays_arg(args)? {
+        task.schedule_weekdays = Some(mask);
+        task.schedule_weekday = first_weekday(mask);
+    }
+    if args.contains_key("scheduleDay") {
+        task.schedule_day = opt_i64(args, "scheduleDay")?;
+    }
+    if let Some(minutes) = opt_i64(args, "intervalMinutes")? {
+        task.interval_minutes = minutes.max(1);
+    }
+    if args.contains_key("startTime") {
+        task.start_time = opt_str(args, "startTime")?.map(str::to_string);
+    }
+    if args.contains_key("endTime") {
+        task.end_time = opt_str(args, "endTime")?.map(str::to_string);
+    }
+    if args.contains_key("cronExpression") {
+        task.cron_expression = opt_str(args, "cronExpression")?.map(str::to_string);
+    }
+    if let Some(tags) = opt_strings(args, "tags")? {
+        task.tags = crate::models::normalize_tags(&tags);
+    }
+    if args.contains_key("endsOn") {
+        task.ends_on = opt_str(args, "endsOn")?.map(str::to_string);
+    }
+    if args.contains_key("remainingCount") {
+        task.remaining_count = opt_i64(args, "remainingCount")?;
+    }
+    let mut options = query::merge_repeat_options(current.repeat_options.as_ref(), args);
+    default_anchor(&task.repeat_mode, &mut options);
+    task.repeat_options = (!options.is_empty()).then_some(RepeatOptions(options));
+    b.update_recurring(task)?;
+    refreshed_recurring(b, &current.id)
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::kinds::TaskType;
+
+    /// 内存中的后端：记录收到的命令参数，按参数修改数据。
+    #[derive(Default)]
+    pub struct MemoryBackend {
+        pub tasks: Mutex<Vec<Task>>,
+        pub recurring: Mutex<Vec<RecurringTask>>,
+        pub calls: Mutex<Vec<(String, Value)>>,
+        pub busy: std::sync::atomic::AtomicBool,
+        pub sticky_open: Mutex<Vec<String>>,
+        pub changes: std::sync::atomic::AtomicUsize,
+    }
+
+    pub fn sample_task(id: &str, description: &str) -> Task {
+        Task {
+            id: id.to_string(),
+            description: description.to_string(),
+            sticky_content: None,
+            task_type: TaskType::OneTime,
+            status: TaskStatus::Pending,
+            created_at: "2026-12-01T08:00:00".to_string(),
+            completed_at: None,
+            reminder_time: None,
+            updated_at: Some("2026-12-01T08:00:00".to_string()),
+            deleted_at: None,
+            tags: Vec::new(),
+            priority: 0,
+            due_at: None,
+            sticky_color: String::new(),
+            sort_order: None,
+            project: String::new(),
+            urgent: false,
+            reminder_offsets: None,
+        }
+    }
+
+    impl MemoryBackend {
+        fn log(&self, name: &str, value: Value) {
+            self.calls.lock().unwrap().push((name.to_string(), value));
+        }
+
+        pub fn calls_named(&self, name: &str) -> Vec<Value> {
+            self.calls
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|(call, _)| call == name)
+                .map(|(_, value)| value.clone())
+                .collect()
+        }
+
+        fn edit(&self, id: &str, f: impl FnOnce(&mut Task)) -> ToolResult<()> {
+            let mut tasks = self.tasks.lock().unwrap();
+            let task = tasks
+                .iter_mut()
+                .find(|task| task.id == id)
+                .ok_or_else(|| ToolError::NotFound(id.to_string()))?;
+            f(task);
+            task.updated_at = Some("2026-12-08T10:00:00".to_string());
+            Ok(())
+        }
+    }
+
+    impl Backend for MemoryBackend {
+        fn tasks(&self) -> ToolResult<Vec<Task>> {
+            Ok(self
+                .tasks
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|task| task.deleted_at.is_none())
+                .cloned()
+                .collect())
+        }
+        fn task(&self, id: &str) -> ToolResult<Option<Task>> {
+            Ok(self
+                .tasks
+                .lock()
+                .unwrap()
+                .iter()
+                .find(|task| task.id == id)
+                .cloned())
+        }
+        fn recurring(&self) -> ToolResult<Vec<RecurringTask>> {
+            Ok(self.recurring.lock().unwrap().clone())
+        }
+        fn recurring_task(&self, id: &str) -> ToolResult<Option<RecurringTask>> {
+            Ok(self
+                .recurring
+                .lock()
+                .unwrap()
+                .iter()
+                .find(|task| task.id == id)
+                .cloned())
+        }
+        fn create_task(&self, payload: Value) -> ToolResult<Task> {
+            self.log("create_task", payload.clone());
+            let id = format!("t{}", self.tasks.lock().unwrap().len() + 1);
+            let mut task = sample_task(&id, payload["description"].as_str().unwrap());
+            task.reminder_time = payload["reminderTime"].as_str().map(str::to_string);
+            self.tasks.lock().unwrap().push(task.clone());
+            Ok(task)
+        }
+        fn update_task(&self, payload: Value) -> ToolResult<()> {
+            self.log("update_task", payload.clone());
+            let id = payload["id"].as_str().unwrap().to_string();
+            self.edit(&id, |task| {
+                task.description = payload["description"].as_str().unwrap().to_string();
+                task.reminder_time = payload["reminderTime"].as_str().map(str::to_string);
+            })
+        }
+        fn set_urgent(&self, id: &str, urgent: bool) -> ToolResult<()> {
+            self.log("set_urgent", json!({ "id": id, "urgent": urgent }));
+            self.edit(id, |task| task.urgent = urgent)
+        }
+        fn complete_task(&self, id: &str) -> ToolResult<()> {
+            self.log("complete_task", json!(id));
+            self.edit(id, |task| task.status = TaskStatus::Completed)
+        }
+        fn reopen_task(&self, id: &str) -> ToolResult<()> {
+            self.log("reopen_task", json!(id));
+            self.edit(id, |task| task.status = TaskStatus::Pending)
+        }
+        fn delete_task(&self, id: &str) -> ToolResult<()> {
+            self.log("delete_task", json!(id));
+            self.edit(id, |task| {
+                task.deleted_at = Some("2026-12-08T10:00:00".to_string())
+            })
+        }
+        fn restore_task(&self, id: &str) -> ToolResult<()> {
+            self.log("restore_task", json!(id));
+            self.edit(id, |task| task.deleted_at = None)
+        }
+        fn create_recurring(&self, payload: Value) -> ToolResult<RecurringTask> {
+            self.log("create_recurring", payload);
+            Err(ToolError::Invalid("内存后端不建循环提醒".to_string()))
+        }
+        fn update_recurring(&self, task: RecurringTask) -> ToolResult<()> {
+            self.log("update_recurring", json!(task.id));
+            Ok(())
+        }
+        fn pause_recurring(&self, id: &str) -> ToolResult<()> {
+            self.log("pause_recurring", json!(id));
+            Ok(())
+        }
+        fn resume_recurring(&self, id: &str) -> ToolResult<()> {
+            self.log("resume_recurring", json!(id));
+            Ok(())
+        }
+        fn delete_recurring(&self, id: &str) -> ToolResult<()> {
+            self.log("delete_recurring", json!(id));
+            Ok(())
+        }
+        fn busy(&self) -> bool {
+            self.busy.load(std::sync::atomic::Ordering::SeqCst)
+        }
+        fn sticky_open(&self, id: &str) -> bool {
+            self.sticky_open
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|open| open == id)
+        }
+        fn changed(&self) {
+            self.changes
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    pub fn dispatcher() -> (Dispatcher, Arc<MemoryBackend>) {
+        let backend = Arc::new(MemoryBackend::default());
+        backend
+            .tasks
+            .lock()
+            .unwrap()
+            .push(sample_task("a", "写周报"));
+        (Dispatcher::new(backend.clone()), backend)
+    }
+
+    fn config() -> LocalApiConfig {
+        LocalApiConfig {
+            enabled: true,
+            ..LocalApiConfig::default()
+        }
+    }
+
+    #[test]
+    fn definitions_follow_permissions() {
+        let all = definitions(&config());
+        assert_eq!(all.len(), tool_defs().len());
+        let read_only = definitions(&LocalApiConfig {
+            allow_write: false,
+            ..config()
+        });
+        assert!(read_only
+            .iter()
+            .all(|tool| tool["annotations"]["readOnlyHint"] == true));
+        let no_delete = definitions(&LocalApiConfig {
+            allow_delete: false,
+            ..config()
+        });
+        assert!(no_delete
+            .iter()
+            .all(|tool| tool["annotations"]["destructiveHint"] == false));
+        assert!(no_delete.iter().any(|tool| tool["name"] == "create_task"));
+    }
+
+    #[test]
+    fn permissions_and_busy_are_enforced() {
+        let (dispatcher, backend) = dispatcher();
+        let read_only = LocalApiConfig {
+            allow_write: false,
+            ..config()
+        };
+        let err = dispatcher
+            .call(&read_only, "complete_task", json!({ "id": "a" }))
+            .unwrap_err();
+        assert_eq!(err.code(), "forbidden");
+        let no_delete = LocalApiConfig {
+            allow_delete: false,
+            ..config()
+        };
+        assert_eq!(
+            dispatcher
+                .call(&no_delete, "delete_task", json!({ "id": "a" }))
+                .unwrap_err()
+                .code(),
+            "forbidden"
+        );
+        assert!(dispatcher.call(&read_only, "list_tasks", json!({})).is_ok());
+
+        backend
+            .busy
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(
+            dispatcher
+                .call(&config(), "complete_task", json!({ "id": "a" }))
+                .unwrap_err(),
+            ToolError::Busy
+        );
+        assert!(dispatcher
+            .call(&config(), "get_task", json!({ "id": "a" }))
+            .is_ok());
+        assert_eq!(
+            dispatcher
+                .call(&config(), "nope", json!({}))
+                .unwrap_err()
+                .code(),
+            "not_found"
+        );
+    }
+
+    #[test]
+    fn create_task_normalizes_times_and_is_idempotent() {
+        let (dispatcher, backend) = dispatcher();
+        let args = json!({
+            "description": " 评审 ",
+            "reminderTime": "2099-12-08 15:00",
+            "tags": ["工作"],
+            "priority": 3,
+            "urgent": true,
+            "requestId": "req-1"
+        });
+        let first = dispatcher
+            .call(&config(), "create_task", args.clone())
+            .unwrap();
+        assert_eq!(first["description"], "评审");
+        assert_eq!(first["urgent"], true);
+        let created = backend.calls_named("create_task");
+        assert_eq!(created[0]["reminderTime"], "2099-12-08T15:00:00");
+        assert_eq!(created[0]["priority"], 3);
+        // 同一 requestId 重试：不再创建。
+        let again = dispatcher.call(&config(), "create_task", args).unwrap();
+        assert_eq!(again["id"], first["id"]);
+        assert_eq!(backend.calls_named("create_task").len(), 1);
+        assert_eq!(backend.changes.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+        let err = dispatcher
+            .call(
+                &config(),
+                "create_task",
+                json!({ "description": "x", "dueAt": "下周" }),
+            )
+            .unwrap_err();
+        assert_eq!(err.code(), "invalid");
+        assert!(dispatcher
+            .call(&config(), "create_task", json!({ "description": "  " }))
+            .is_err());
+    }
+
+    #[test]
+    fn update_task_merges_fields_and_checks_conflicts() {
+        let (dispatcher, backend) = dispatcher();
+        {
+            let mut tasks = backend.tasks.lock().unwrap();
+            tasks[0].reminder_time = Some("2099-01-01T09:00:00".into());
+            tasks[0].tags = vec!["工作".into()];
+            tasks[0].priority = 2;
+        }
+        let err = dispatcher
+            .call(&config(), "update_task", json!({ "id": "a", "description": "新", "expectedUpdatedAt": "2026-11-30T00:00:00" }))
+            .unwrap_err();
+        assert_eq!(err.code(), "conflict");
+
+        let updated = dispatcher
+            .call(&config(), "update_task", json!({ "id": "a", "description": "改标题", "expectedUpdatedAt": "2026-12-01T08:00:00" }))
+            .unwrap();
+        assert_eq!(updated["description"], "改标题");
+        let payload = &backend.calls_named("update_task")[0];
+        // 没传的字段沿用当前值，没传截止时间与提醒点时不带这两个键（命令按“保留”处理）。
+        assert_eq!(payload["reminderTime"], "2099-01-01T09:00:00");
+        assert_eq!(payload["tags"], json!(["工作"]));
+        assert_eq!(payload["priority"], 2);
+        assert!(payload.get("dueAt").is_none() && payload.get("reminderOffsets").is_none());
+
+        dispatcher
+            .call(
+                &config(),
+                "update_task",
+                json!({ "id": "a", "reminderTime": null, "dueAt": null }),
+            )
+            .unwrap();
+        let payload = &backend.calls_named("update_task")[1];
+        assert_eq!(payload["reminderTime"], Value::Null);
+        assert_eq!(payload["dueAt"], Value::Null);
+
+        backend.sticky_open.lock().unwrap().push("a".into());
+        let err = dispatcher
+            .call(
+                &config(),
+                "update_task",
+                json!({ "id": "a", "stickyContent": "x" }),
+            )
+            .unwrap_err();
+        assert_eq!(err, ToolError::StickyOpen);
+        assert!(dispatcher
+            .call(
+                &config(),
+                "update_task",
+                json!({ "id": "a", "priority": 1 })
+            )
+            .is_ok());
+    }
+
+    #[test]
+    fn complete_delete_and_restore_flow() {
+        let (dispatcher, backend) = dispatcher();
+        let done = dispatcher
+            .call(&config(), "complete_task", json!({ "id": "a" }))
+            .unwrap();
+        assert_eq!(done["status"], "completed");
+        // 已完成再完成：不重复调用命令。
+        dispatcher
+            .call(&config(), "complete_task", json!({ "id": "a" }))
+            .unwrap();
+        assert_eq!(backend.calls_named("complete_task").len(), 1);
+        dispatcher
+            .call(&config(), "delete_task", json!({ "id": "a" }))
+            .unwrap();
+        assert_eq!(
+            dispatcher
+                .call(&config(), "complete_task", json!({ "id": "a" }))
+                .unwrap_err()
+                .code(),
+            "not_found"
+        );
+        let listed = dispatcher
+            .call(&config(), "list_tasks", json!({ "status": "all" }))
+            .unwrap();
+        assert_eq!(listed["total"], 0);
+        let restored = dispatcher
+            .call(&config(), "restore_task", json!({ "id": "a" }))
+            .unwrap();
+        assert!(restored.get("deletedAt").is_none());
+        assert_eq!(
+            dispatcher
+                .call(&config(), "restore_task", json!({ "id": "a" }))
+                .unwrap_err()
+                .code(),
+            "invalid"
+        );
+    }
+
+    #[test]
+    fn list_tasks_validates_arguments() {
+        let (dispatcher, _) = dispatcher();
+        assert_eq!(
+            dispatcher
+                .call(&config(), "list_tasks", json!({ "status": "x" }))
+                .unwrap_err()
+                .code(),
+            "invalid"
+        );
+        assert_eq!(
+            dispatcher
+                .call(&config(), "list_tasks", json!("bad"))
+                .unwrap_err()
+                .code(),
+            "invalid"
+        );
+        let value = dispatcher
+            .call(
+                &config(),
+                "list_tasks",
+                json!({ "query": "周报", "limit": "5" }),
+            )
+            .unwrap();
+        assert_eq!(value["total"], 1);
+        assert_eq!(value["limit"], 5);
+        assert!(value["items"][0].get("stickyContent").is_none());
+    }
+}
