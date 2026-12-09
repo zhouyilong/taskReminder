@@ -43,6 +43,9 @@ pub struct Task {
     /// 有值时 `reminder_time` 是“下一个待触发的提醒点”；为空时沿用单一的 `reminder_time`。
     #[serde(default)]
     pub reminder_offsets: Option<Vec<i64>>,
+    /// 记事便签（v3.2.5）：不是待办，不进入便签集合、待办、今天与四象限，只在便签页和桌面上。
+    #[serde(default)]
+    pub is_note: bool,
 }
 
 /// 一个待办最多几个提醒点（v3.2.0）。
@@ -421,6 +424,12 @@ pub struct StickyNote {
     /// 便签颜色（v2.1），空字符串为默认颜色。
     #[serde(default)]
     pub color: String,
+    /// 截止时间（v3.2.5 起在便签窗口显示）。
+    #[serde(default)]
+    pub due_at: Option<String>,
+    /// 记事便签（v3.2.5），不进入便签集合。
+    #[serde(default)]
+    pub is_note: bool,
 }
 
 #[cfg(test)]

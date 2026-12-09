@@ -42,7 +42,7 @@
 ### 2.1 云端 Web 管理后台（`admin-web/`，v3.1.0）
 - pnpm workspace 成员，Vue 3 + Vite + vue-router（hash 路由、`base: "./"`），无第三方 UI 库；由维护者构建后自行用 Nginx 部署到**不对外公开的私密机器**（参考配置见 `admin-web/README.md`）。
 - **与客户端、服务端镜像完全解耦**：桌面端不得出现任何指向后台的入口、链接或地址；`server/Dockerfile` 与镜像工作流不构建、不托管后台。
-- 结构：`src/api/`（`client.ts` 统一请求、401 自动续期；`endpoints.ts` 全部接口）、`src/composables/`（`useAuth` 令牌只存内存 + 刷新令牌存 `sessionStorage`、`usePagedList`、`useSelection`、`useBatchAction`、`useConfirm`、`useToast`、`useTheme`）、`src/views/`（概览、账号、账号详情、角色、数据维护、更新包、审计、个人中心、登录、强制改密）、`src/components/data/`（待办、循环提醒、提醒记录、回收站面板）、`src/utils/`（纯函数 + `*.spec.ts`）。
+- 结构：`src/api/`（`client.ts` 统一请求、401 自动续期、`authorizedFetch` 读原始流；`endpoints.ts` 全部接口）、`src/composables/`（`useAuth` 令牌只存内存 + 刷新令牌存 `sessionStorage`、`usePagedList`、`useSelection`、`useBatchAction`、`useConfirm`、`useToast`、`useTheme`、`useChatConsole`）、`src/views/`（概览、账号、账号详情、角色、数据维护、更新包、审计、在线聊天（v3.2.5，以当前账号收发 + 事件调试面板）、个人中心、登录、强制改密）、`src/components/data/`（待办、循环提醒、提醒记录、回收站面板）、`src/utils/`（纯函数 + `*.spec.ts`）。
 - 设计令牌维护在 `admin-web/src/styles/tokens.css`，命名与取值同 `src/styles.css`（改桌面端令牌时同步）。
 - 构建时 `VITE_API_BASE_URL` 指定接口前缀（默认 `/api/v1`，由 Nginx 反向代理）；后台登录的设备 ID 以 `web-console-` 开头（服务端据此审计后台登录）。
 
@@ -230,8 +230,9 @@
 - **云端同步状态码**：`src/syncStatus.ts` 统一映射云端状态码（`local` / `connected` / `syncing` / `offline` / `auth_required`），禁止按中文文案判断状态。
 - **后台合并（v3.0.6）**：本地数据合并到云端走 `start_cloud_merge`（`CloudSyncService::start_background_merge`），立即返回，结束时发出 `cloud-merge-finished`。第一阶段不持 `sync_lock`、不切换活动库，只把本地快照分批推送；第二阶段持锁用 `changed_sync_rows` 补推期间改动，再切到账号镜像库并拉取。进度经 `CloudStatus.merge` 下发；合并中 `switch_to_cloud` / `switch_to_local` / `logout` / `set_server_url` 一律拒绝（`ensure_not_merging`）。不合并的切换仍走同步命令 `switch_to_cloud`。
 - **左上角全局状态区**：`buildModeBadge` 统一生成徽标（合并进度 > 同步中 > 连接状态）；同步动效由 `useCloud` 的 `syncIndicator` 驱动（后端 `syncing` 状态或前端手动同步，最短展示 800ms），不要在各入口单独做同步动效。点击徽标的动作由 `ModeBadgeView.action` 决定（云端已连接时立即同步，本地模式与需要登录时打开设置，离线时立即重连（v3.2.4 起，此前为一键切回本地））。新版本提示只在标题栏版本号处（`src/update.ts` 的 `buildVersionBadge`），不再使用全局横幅。
-- **离线自动恢复（v3.2.4）**：`sync_now_async` 失败（非认证错误）后经 `schedule_sync_retry` 退避重试（5、10、20、40、60 秒），成功即复位；SSE 读流 60 秒（`SSE_IDLE_TIMEOUT`，服务端心跳 20 秒）无数据判定断线；重连退避 2–15 秒，等待可被 `reconnect_notify` 唤醒；`spawn_wake_watcher` 发现墙上时间跳变（休眠唤醒）时 `reconnect_now(true)` 重建连接。被新连接取代的旧 SSE 循环不得再改状态（先比对 `sse_generation`）。前端网络恢复 / 窗口激活时调 `cloud_reconnect(force=false)`（只在离线时生效），离线时点徽标是“立即重连”（`ModeBadgeAction = "reconnect"`）；`CloudStatus.retryAt` 为下次自动重连的 Unix 毫秒。
+- **离线自动恢复（v3.2.4）**：`sync_now_async` 失败（非认证错误）后经 `schedule_sync_retry` 退避重试（5、10、20、40、60 秒），成功即复位；SSE 读流 45 秒（`SSE_IDLE_TIMEOUT`，v3.2.5 起，服务端心跳 20 秒）无数据判定断线；重连退避 2–15 秒，等待可被 `reconnect_notify` 唤醒；`spawn_wake_watcher` 发现墙上时间跳变（休眠唤醒）时 `reconnect_now(true)` 重建连接。被新连接取代的旧 SSE 循环不得再改状态（先比对 `sse_generation`）。前端网络恢复 / 窗口激活时调 `cloud_reconnect(force=false)`（只在离线时生效），离线时点徽标是“立即重连”（`ModeBadgeAction = "reconnect"`）；`CloudStatus.retryAt` 为下次自动重连的 Unix 毫秒。
 - **刷新令牌（v3.2.3）**：服务端每次刷新都轮换令牌，客户端一律经 `cloud/token.rs` 的 `TokenManager`：同一时间只刷新一次（排队者拿到锁后先看缓存）、刷新在独立任务里完成（调用方被取消也会保存新令牌）、被拒时只在本地令牌仍是发出去那枚时才清空并写 `settings.cloud_auth_lost_reason`。收到 401 后用 `refresh_token_after_rejected(被拒的访问令牌)`，不要自己发 `/auth/refresh`。退出前推送（`push_before_exit`）只用缓存中的访问令牌，不刷新。服务端 `user_sessions.previous_refresh_token_hash` 在新令牌被使用前、`REFRESH_TOKEN_REUSE_GRACE_HOURS`（默认 24，0 关闭）内仍可换取一次。`load_refresh_token` 读取凭据库失败时返回错误（按离线重试），不要当成未登录。
+- **网络代理与 HTTP 客户端（v3.2.5）**：所有客户端经 `http.rs` 构建；本机设置 `settings.network_proxy_mode`（`none` 直连，默认 / `system` 跟随系统）在启动时先于任何客户端经 `http::set_proxy_mode` 生效。reqwest 只在**构建时**读取系统代理（环境变量、Windows 注册表手动代理，不支持 PAC），云端服务的客户端是 `http::SharedClient`，SSE 断线、`reconnect_now(force)`、改代理设置时 `rebuild_clients()` 重建；不要再把 `reqwest::Client` 长期存起来。SSE 读流循环中触发的同步一律 `spawn_event_sync()`（`Coalescer` 合并），不要在读流里 `await` 同步。
 - **凭据存放（`secrets.rs`）**：云端 Refresh Token 在 Windows 上存系统凭据管理器（服务名 `TaskReminderApp`，开发构建 `TaskReminderApp-dev`，条目名 `{设备 ID}:cloud_refresh_token`），`settings.secret_storage` 记为 `keyring`；其他平台或写入失败时回退至本地数据库（`db`）。测试中的 `DbManager::new` 不访问系统凭据库，需要时用 `DbManager::with_secret_store` 注入 `secrets::MemoryStore`。
 
 ### 2. 提醒调度、循环规则与节假日
@@ -257,6 +258,7 @@
   - 默认尺寸定义在 `models::STICKY_NOTE_WIDTH` / `STICKY_NOTE_HEIGHT`（420 × 300），旧默认尺寸关闭态打开时自动升级（`is_legacy_sticky_size`）。
   - 默认颜色“绿色”仅为前端显示规则（`resolveStickyColor`），库里仍存空字符串。
 - **保存时机**：关闭/完成便签前经 `saveBeforeClose`（失焦让输入法上屏 → `flush()` 编辑器 → 立即保存）；窗口失焦/隐藏时立即保存。`save_sticky_note_content` / `update_sticky_note_title` 不改 `sticky_is_open`。
+- **记事便签（v3.2.5）**：同步列 `tasks.is_note`（1 = 记事、NULL = 待办，读写都规范成这两种，0 与 NULL 不算变化），协议 `SyncTaskRow.is_note: Presence<bool>`，只经 `set_task_note` / `create_sticky_note(isNote)` 写入。记事不进入便签集合（`todoStickyItems`）与 `useAppData().tasks`（待办、今天、四象限、日历、统计）；需要包含记事时用 `activeTasks`（搜索、标签管理、便签页）。便签集合输入框没写时间时截止时间默认 17:30（`defaultTodoDue`）；便签上清除截止时间走 `update_sticky_note_due`（同时清除多次提醒点）。
 - **便签集合（`sticky-todo-list`，界面名称 v3.2.3 起为“便签集合”）**：窗口状态与颜色存本机 `settings.todo_sticky_state`（JSON）；双击打开便签；拖拽排序用鼠标事件实现（不要用 HTML5 原生拖放，会被 Windows WebView 文件拖放拦截）；加急存同步列 `tasks.urgent`（仅 `set_task_urgent` 写入）。
 - **编辑器格式（v3.0.1）**：文字换色由 `src/noteTextColor.ts` 定义自定义 mark，删除线移底由 `src/stickyStrikeThrough.ts` 的 ProseMirror 插件维护；“一键复制”通过 `markdownToCopyText` 生成纯文本。
 
@@ -273,6 +275,7 @@
 - **事件流**：`/api/v1/sync/events` 上聊天用独立事件名 `chat`，旧客户端自动忽略；客户端按字节缓冲、整行解码（中文可能跨网络分块）。
 - **客户端提醒（v3.2.4）**：是否提醒由后端 `alert_for` 判定（本人与系统消息、免打扰、勿扰时段、正在查看的会话一律不提醒）；合并与节流统一在 `chat_alert::ChatAlertCenter`：按会话合并成提醒弹窗窗口里的“新消息”卡片（`scheduler::show_chat_popup`，不抢焦点；有待处理提醒时提醒优先，`publish_queue` 在卡片还在时不隐藏窗口），用户“忽略”后冷却 2 分钟，提示音全局 10 秒、系统通知全局 60 秒最多一次（系统通知跟随 `native_notification_enabled`），主窗口在前台时只响提示音。有未查看的新消息时托盘图标闪动（独立线程调 `tray::set_flash_frame`，停止后 `tray::restore_icon`）；打开会话、上报已读、其他设备读过 / 清空都会经 `chat_alert_mark_seen` 移除。聊天**仍不得**播全屏效果、写提醒记录或参与“再次提醒”。
 - **删除与历史（v3.2.4）**：“删除”只对本人（`chat_message_hidden`），“清空聊天记录”推进 `chat_members.cleared_before_id`；所有按会话取消息的查询都要经 `messages.rs::visible_messages` 过滤，会话摘要的最后一条也要跳过（`previous_visible`）。新事件 `messages_hidden` / `conversation_cleared` 只发本人。健康接口 `chatFeatures`（`chat.hide`、`chat.search`）决定客户端是否显示删除与搜索。客户端每个会话内存中最多 200 条（`capMessages`），`hasNewer` 表示正在看历史上下文（`aroundId`），此时实时消息不追加。
+- **请求与稳定性（v3.2.5）**：聊天 REST 经 `chat_json`（网络瞬断重试 2 次，发送依赖 `clientMsgId` 幂等）；会产生副作用的建群用 `chat_json_once`。离线时前端仍允许发送，失败项在连接恢复后自动重发一次；聊天页可见时每 30 秒按 `afterId` 兜底补拉当前会话。SSE 无数据 45 秒判定断线。
 - **渲染安全**：消息正文只经 `parseMessageSegments` 分段后用文本节点渲染，禁止 `v-html`；链接经 `chat_open_link`（仅 `http(s)`）交给系统浏览器，不要用会让应用窗口跳转的链接。
 
 ### 6. 四象限、专注计时与回顾（v3.2.2）

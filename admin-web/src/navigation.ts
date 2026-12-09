@@ -14,5 +14,6 @@ export const NAV_ITEMS: NavItem[] = [
   { name: "roles", label: "角色管理", icon: "roles", permission: PERM.usersView },
   { name: "data", label: "数据维护", icon: "data", permission: PERM.dataView },
   { name: "releases", label: "更新包", icon: "releases", permission: PERM.releasesManage },
-  { name: "audit", label: "审计日志", icon: "audit", permission: PERM.auditView }
+  { name: "audit", label: "审计日志", icon: "audit", permission: PERM.auditView },
+  { name: "chat", label: "在线聊天", icon: "chat", permission: PERM.consoleAccess }
 ];

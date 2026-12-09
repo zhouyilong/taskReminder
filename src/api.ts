@@ -1,6 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
   LocalApiCall,
+  NetworkStatus,
+  ProxyMode,
   LocalApiConfig,
   LocalApiStatus,
   FocusMode,
@@ -172,6 +174,10 @@ export const api = {
   async setTaskUrgent(id: string, urgent: boolean): Promise<boolean> {
     return invoke("set_task_urgent", { id, urgent });
   },
+  /** 转为记事便签或待办（v3.2.5），返回是否有改动。 */
+  async setTaskNote(id: string, isNote: boolean): Promise<boolean> {
+    return invoke("set_task_note", { id, isNote });
+  },
   async deleteTask(id: string): Promise<void> {
     return invoke("delete_task", { id });
   },
@@ -296,6 +302,8 @@ export const api = {
     defaultX?: number | null;
     defaultY?: number | null;
     besideWindow?: string;
+    /** 新建记事便签（v3.2.5）；省略时从某张便签旁新建则沿用它的类型。 */
+    isNote?: boolean;
   }): Promise<StickyNote> {
     return invoke("create_sticky_note", { payload });
   },
@@ -316,6 +324,10 @@ export const api = {
     reminderTime?: string | null;
   }): Promise<void> {
     return invoke("update_sticky_note_reminder", { payload });
+  },
+  /** 在便签上修改或清除截止时间（v3.2.5）。 */
+  async updateStickyNoteDue(payload: { taskId: string; dueAt: string | null }): Promise<void> {
+    return invoke("update_sticky_note_due", { payload });
   },
   async moveStickyNote(payload: {
     taskId: string;
@@ -491,6 +503,13 @@ export const api = {
   /** 立即重连云端（v3.2.4）；`force` 为假时只在离线时重连。 */
   async cloudReconnect(force = true): Promise<CloudStatus> {
     return invoke("cloud_reconnect", { force });
+  },
+  /** 网络代理模式与访问云端时实际使用的代理（v3.2.5）。 */
+  async getNetworkStatus(): Promise<NetworkStatus> {
+    return invoke("get_network_status");
+  },
+  async setNetworkProxyMode(mode: ProxyMode): Promise<NetworkStatus> {
+    return invoke("set_network_proxy_mode", { mode });
   },
   async chatCheckAvailability(): Promise<ChatServerInfo> {
     return invoke("chat_check_availability");

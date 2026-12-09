@@ -243,3 +243,77 @@ export interface ApiErrorBody {
   code: string;
   message: string;
 }
+
+// ---------- 在线聊天（v3.2.5 后台聊天页，与 task_reminder_core::chat 一致） ----------
+export type ChatConversationKind = "direct" | "group" | "channel";
+export type ChatMessageType = "text" | "system";
+
+export interface ChatContact {
+  id: string;
+  username: string;
+  nickname: string;
+  online: boolean;
+  lastActiveAt: string | null;
+}
+
+export interface ChatReplyPreview {
+  id: number;
+  senderId: string | null;
+  senderName: string;
+  content: string;
+  recalled: boolean;
+}
+
+export interface ChatMessage {
+  id: number;
+  conversationId: string;
+  senderId: string | null;
+  senderName: string;
+  msgType: ChatMessageType;
+  content: string;
+  replyToId: number | null;
+  replyTo: ChatReplyPreview | null;
+  clientMsgId: string | null;
+  createdAt: string;
+  recalledAt: string | null;
+  recalledBy: string | null;
+}
+
+export interface ChatConversation {
+  id: string;
+  kind: ChatConversationKind;
+  name: string;
+  ownerId: string | null;
+  peer: ChatContact | null;
+  memberCount: number;
+  lastMessage: ChatMessage | null;
+  lastMessageAt: string | null;
+  unreadCount: number;
+  lastReadMsgId: number;
+  muted: boolean;
+  myRole: "owner" | "member";
+  createdAt: string;
+}
+
+export interface ChatMessagePage {
+  messages: ChatMessage[];
+  hasMore: boolean;
+  hasNewer?: boolean;
+}
+
+export interface HealthInfo {
+  status: string;
+  version: string;
+  chatEnabled?: boolean;
+  chatFeatures?: string[];
+}
+
+/** SSE `event: chat` 的载荷（只列出后台页用到的字段）。 */
+export type ChatEvent =
+  | { type: "message_created"; conversationId: string; message: ChatMessage }
+  | { type: "message_recalled"; conversationId: string; messageId: number; recalledBy: string; recalledAt: string }
+  | { type: "conversation_updated"; conversationId: string; change: string }
+  | { type: "conversation_read"; conversationId: string; userId: string; lastReadMsgId: number }
+  | { type: "presence_changed"; userId: string; online: boolean }
+  | { type: "messages_hidden"; conversationId: string; messageIds: number[] }
+  | { type: "conversation_cleared"; conversationId: string; clearedBeforeId: number };

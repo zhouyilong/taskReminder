@@ -31,8 +31,8 @@ impl DbManager {
             tx.execute(
                 "INSERT INTO tasks (id, description, sticky_content, type, status, created_at, completed_at,
                                     reminder_time, updated_at, deleted_at, tags, priority,
-                                    due_at, sticky_color, sort_order, project, urgent, reminder_offsets)
-                 VALUES (?1, ?2, ?3, 'ONE_TIME', ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
+                                    due_at, sticky_color, sort_order, project, urgent, reminder_offsets, is_note)
+                 VALUES (?1, ?2, ?3, 'ONE_TIME', ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)
                  ON CONFLICT(id) DO UPDATE SET
                     description = excluded.description, sticky_content = excluded.sticky_content,
                     status = excluded.status, created_at = excluded.created_at,
@@ -41,7 +41,8 @@ impl DbManager {
                     tags = excluded.tags, priority = excluded.priority,
                     due_at = excluded.due_at, sticky_color = excluded.sticky_color,
                     sort_order = excluded.sort_order, project = excluded.project,
-                    urgent = excluded.urgent, reminder_offsets = excluded.reminder_offsets",
+                    urgent = excluded.urgent, reminder_offsets = excluded.reminder_offsets,
+                    is_note = excluded.is_note",
                 params![
                     task.id,
                     task.description.trim(),
@@ -60,6 +61,7 @@ impl DbManager {
                     crate::models::normalize_project(&task.project),
                     i64::from(task.urgent),
                     reminder_offsets_to_db(task.reminder_offsets.as_deref()),
+                    task.is_note.then_some(1i64),
                 ],
             )?;
             self.mark_pending(&tx, "tasks", &task.id)?;

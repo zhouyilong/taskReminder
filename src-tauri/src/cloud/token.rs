@@ -50,13 +50,13 @@ impl AccessTokenCache {
 #[derive(Clone)]
 pub(crate) struct TokenManager {
     db: DbManager,
-    client: reqwest::Client,
+    client: crate::http::SharedClient,
     cache: Arc<Mutex<AccessTokenCache>>,
     refresh_lock: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl TokenManager {
-    pub fn new(db: DbManager, client: reqwest::Client) -> Self {
+    pub fn new(db: DbManager, client: crate::http::SharedClient) -> Self {
         Self {
             db,
             client,
@@ -138,6 +138,7 @@ impl TokenManager {
         }
         let resp = self
             .client
+            .get()
             .post(format!("{}/api/v1/auth/refresh", base))
             .json(&RefreshRequest {
                 refresh_token: sent.clone(),
@@ -231,10 +232,12 @@ mod tests {
     }
 
     fn manager(db: &DbManager) -> TokenManager {
-        let client = http::async_client_builder()
-            .timeout(Duration::from_secs(5))
-            .build()
-            .unwrap();
+        let client = http::SharedClient::new(|| {
+            http::async_client_builder()
+                .timeout(Duration::from_secs(5))
+                .build()
+                .unwrap()
+        });
         TokenManager::new(db.clone(), client)
     }
 

@@ -122,8 +122,10 @@
   const rawSeed = window.__TAURI_MOCK_SEED__;
   const seed = rawSeed ? (rawSeed.withDefaults ? { ...defaultSeed(), ...rawSeed } : rawSeed) : defaultSeed();
   const state = {
+    // 网络代理（v3.2.5）。
+    network: { proxyMode: "none", effectiveProxy: null, serverUrl: "https://cloud.example.test", ...(seed.network ?? {}) },
     updater: {
-      revision: 0, phase: "idle", release: null, currentVersion: "3.2.4",
+      revision: 0, phase: "idle", release: null, currentVersion: "3.2.5",
       serverUrl: "https://updates.example.test", secureTransport: true, platformSupported: true,
       lastCheckAt: null, downloadedBytes: 0, error: null, ...(seed.updater ?? {})
     },
@@ -373,6 +375,8 @@
     updatedAt: item.updatedAt ?? item.createdAt,
     reminderTime: item.reminderTime ?? null,
     color: item.stickyColor ?? "",
+    dueAt: item.dueAt ?? null,
+    isNote: !!item.isNote,
     visible: !!item.stickyIsOpen
   });
   const emit = (event, payload) => {
@@ -519,6 +523,28 @@
       if (!item || Boolean(item.urgent) === urgent) return false;
       item.urgent = urgent;
       return true;
+    },
+    // 转为记事便签（v3.2.5）。
+    set_task_note: ({ id, isNote }) => {
+      const item = findTask(id);
+      if (!item || Boolean(item.isNote) === isNote) return false;
+      item.isNote = isNote;
+      touch(item);
+      return true;
+    },
+    update_sticky_note_due: ({ payload }) => {
+      const item = findTask(payload.taskId);
+      if (item) {
+        item.dueAt = payload.dueAt;
+        touch(item);
+      }
+    },
+    // 网络代理（v3.2.5）。
+    get_network_status: () => ({ ...state.network }),
+    set_network_proxy_mode: ({ mode }) => {
+      state.network.proxyMode = mode;
+      state.network.effectiveProxy = mode === "none" ? null : "http://127.0.0.1:7890";
+      return { ...state.network };
     },
     // 四象限拖动（v3.2.2）。
     set_task_quadrant: ({ id, priority, urgent }) => {
@@ -729,9 +755,9 @@
     }),
     cloud_test_connection: () => ({
       status: "ok",
-      version: "3.2.4",
+      version: "3.2.5",
       schemaVersion: "3.0.0",
-      syncFeatures: ["task.reminderOffsets", "recurring.repeatOptions", "time.sessions"]
+      syncFeatures: ["task.reminderOffsets", "recurring.repeatOptions", "time.sessions", "task.note"]
     }),
     cloud_set_server_url: ({ serverUrl }) => {
       state.settings.cloudServerUrl = serverUrl || "";
@@ -933,7 +959,7 @@
     list_backups: () => ({ backups: [], dir: "" }),
     create_backup_now: () => null,
     open_backup_dir: () => null,
-    "plugin:app|version": () => "3.2.4",
+    "plugin:app|version": () => "3.2.5",
     "plugin:app|name": () => "任务提醒",
     "plugin:event|listen": ({ event, handler }) => {
       const list = listeners.get(event) ?? [];
@@ -961,8 +987,8 @@
     acknowledge_updater_quit: () => null,
     admin_list_releases: () => state.releases,
     admin_pick_release_file: () => ({
-      path: "/mock/任务提醒_3.2.4_x64_zh-CN.msi",
-      fileName: "任务提醒_3.2.4_x64_zh-CN.msi", fileSize: 2048, guessedVersion: "3.2.4"
+      path: "/mock/任务提醒_3.2.5_x64_zh-CN.msi",
+      fileName: "任务提醒_3.2.5_x64_zh-CN.msi", fileSize: 2048, guessedVersion: "3.2.5"
     }),
     admin_upload_release: ({ upload }) => {
       const release = {
@@ -1112,6 +1138,8 @@
     "batch_update_tasks",
     "set_task_order",
     "set_task_urgent",
+    "set_task_note",
+    "update_sticky_note_due",
     "set_task_quadrant",
     "delete_time_session",
     "set_sticky_note_color",

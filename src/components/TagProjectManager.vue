@@ -64,11 +64,11 @@ import { useLabelManager, type LabelChange } from "../composables/useLabelManage
 
 type LabelKind = LabelChange["kind"];
 
-const { tasks, completedTasks, recurringTasks, refreshAll } = useAppData();
+const { activeTasks, completedTasks, recurringTasks, refreshAll } = useAppData();
 const { confirmAction } = useDialogs();
 const { labelManagerOpen, lastChange } = useLabelManager();
 
-const usage = computed(() => collectLabelUsage(tasks.value, completedTasks.value, recurringTasks.value));
+const usage = computed(() => collectLabelUsage(activeTasks.value, completedTasks.value, recurringTasks.value));
 
 const sections = computed(() => [
   {

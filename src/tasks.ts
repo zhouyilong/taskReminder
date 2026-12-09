@@ -10,6 +10,9 @@ export const PRIORITY_OPTIONS = [
   { value: 3, label: "高", short: "高" },
 ] as const;
 
+/** 是待办而不是记事便签（v3.2.5）：记事不进入便签集合、待办、今天与四象限。 */
+export const isTodo = (task: Pick<Task, "isNote">) => !task.isNote;
+
 export const priorityOf = (task: Pick<Task, "priority">) => Math.min(3, Math.max(0, task.priority ?? 0));
 
 export const priorityLabel = (value: number) => PRIORITY_OPTIONS.find(item => item.value === value)?.label ?? "无";

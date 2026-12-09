@@ -59,6 +59,8 @@ export interface Task {
   dueAt?: string | null;
   /** 便签颜色（v2.1），空为默认颜色。 */
   stickyColor?: string;
+  /** 记事便签（v3.2.5）：不是待办，不进入便签集合、待办、今天与四象限。 */
+  isNote?: boolean;
   /** 手动排序位置（v2.1），越小越靠前。 */
   sortOrder?: number | null;
   /** 项目（v2.2），空为未分组。 */
@@ -137,6 +139,10 @@ export interface StickyNote {
   reminderTime?: string | null;
   /** 便签颜色（v2.1），空为默认颜色。 */
   color?: string;
+  /** 截止时间（v3.2.5 起在便签窗口显示）。 */
+  dueAt?: string | null;
+  /** 记事便签（v3.2.5）。 */
+  isNote?: boolean;
 }
 
 /** 便签管理列表的一行：便签加上窗口此刻是否可见。 */
@@ -714,4 +720,14 @@ export interface LocalApiCall {
   target: string;
   ok: boolean;
   error?: string | null;
+}
+
+/** 网络代理模式（v3.2.5）：跟随系统 / 不使用代理。 */
+export type ProxyMode = "system" | "none";
+
+export interface NetworkStatus {
+  proxyMode: ProxyMode;
+  /** 访问云端服务时实际使用的代理（如 `http://127.0.0.1:7890`），直连为 null。 */
+  effectiveProxy: string | null;
+  serverUrl: string;
 }

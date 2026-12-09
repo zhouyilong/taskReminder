@@ -15,7 +15,7 @@
       </div>
     </div>
 
-    <div v-if="!online" class="chat-banner" role="status">云端已离线，正在重连，暂不可发送消息</div>
+    <div v-if="!online" class="chat-banner" role="status">云端连接中断，正在重连；消息仍可发送，失败的会在恢复后自动重发</div>
 
     <div v-if="available !== true" class="table-card chat-placeholder">
       <div class="table-empty">

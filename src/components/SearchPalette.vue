@@ -103,7 +103,7 @@ import { useSearchPalette } from "../composables/useSearchPalette";
 const emit = defineEmits<{ (e: "navigate", tab: TabKey): void }>();
 
 const { searchOpen, closeSearch } = useSearchPalette();
-const { tasks, recurringTasks, completedTasks } = useAppData();
+const { activeTasks, recurringTasks, completedTasks } = useAppData();
 const { openTaskEditor, openRecurringEditor } = useDialogs();
 const { openTaskDetail, openTaskStickyNote } = useItemActions();
 
@@ -113,7 +113,7 @@ const inputRef = ref<HTMLInputElement | null>(null);
 const resultsRef = ref<HTMLElement | null>(null);
 
 const groups = computed(() =>
-  searchAll({ tasks: tasks.value, recurringTasks: recurringTasks.value, completedTasks: completedTasks.value }, query.value)
+  searchAll({ tasks: activeTasks.value, recurringTasks: recurringTasks.value, completedTasks: completedTasks.value }, query.value)
 );
 const hits = computed(() => flattenHits(groups.value));
 const indexOf = (hit: SearchHit) => hits.value.indexOf(hit);
@@ -174,7 +174,8 @@ const handleKeydown = (event: KeyboardEvent) => {
 const openHit = (hit: SearchHit) => {
   closeSearch();
   if (hit.kind === "task") {
-    emit("navigate", "tasks");
+    // 记事便签（v3.2.5）不在待办页，跳到便签页。
+    emit("navigate", hit.item.isNote ? "stickies" : "tasks");
     openTaskEditor(hit.item);
   } else if (hit.kind === "recurring") {
     emit("navigate", "recurring");

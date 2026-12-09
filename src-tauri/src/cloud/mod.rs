@@ -57,7 +57,7 @@ const SYNC_BATCH_MAX_BYTES: usize = 1024 * 1024;
 /// 幂等同步请求遇到瞬时网络错误时的最大重试次数。
 const SYNC_MAX_RETRIES: usize = 2;
 /// 服务端每 20 秒发一次 SSE 心跳；超过这么久没收到任何数据就判定连接已断（v3.2.4）。
-const SSE_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
+const SSE_IDLE_TIMEOUT: Duration = Duration::from_secs(45);
 /// SSE 断线重连的退避区间（秒）。
 const SSE_BACKOFF_MIN_SECS: u64 = 2;
 const SSE_BACKOFF_MAX_SECS: u64 = 15;
@@ -182,8 +182,9 @@ pub struct SwitchToLocalResult {
 pub struct CloudSyncService {
     app: AppHandle,
     db: DbManager,
-    client: reqwest::Client,
-    sse_client: reqwest::Client,
+    /// REST 请求与 SSE 长连接的客户端；断线重连、改代理设置时重建（v3.2.5）。
+    client: http::SharedClient,
+    sse_client: http::SharedClient,
     tokens: token::TokenManager,
     runtime: Arc<Mutex<CloudRuntime>>,
     push_notify: Arc<Notify>,
@@ -198,6 +199,38 @@ pub struct CloudSyncService {
     /// 唤醒正在退避等待的 SSE 重连与同步重试（“立即重连”、网络恢复、休眠唤醒，v3.2.4）。
     reconnect_notify: Arc<Notify>,
     sync_retry: Arc<Mutex<SyncRetry>>,
+    /// SSE 事件触发的同步在后台合并执行（v3.2.5），读流不必等同步结束。
+    event_sync: Arc<Coalescer>,
+}
+
+/// 合并重复的后台任务：执行期间再次请求只记一次，结束后补跑一轮。
+#[derive(Default)]
+struct Coalescer {
+    running: AtomicBool,
+    again: AtomicBool,
+}
+
+impl Coalescer {
+    /// 申请执行：已有一轮在跑时只记下“还要再来一次”并返回 false。
+    fn begin(&self) -> bool {
+        if self.running.swap(true, Ordering::SeqCst) {
+            self.again.store(true, Ordering::SeqCst);
+            // 正在跑的那一轮可能刚好结束：抢到执行权就由自己来跑。
+            return !self.running.swap(true, Ordering::SeqCst);
+        }
+        self.again.store(false, Ordering::SeqCst);
+        true
+    }
+
+    /// 一轮结束：期间有新的请求时返回 true（继续持有执行权再跑一轮）。
+    fn finish(&self) -> bool {
+        if self.again.swap(false, Ordering::SeqCst) {
+            return true;
+        }
+        self.running.store(false, Ordering::SeqCst);
+        // 释放之后才到的请求：抢回执行权补跑。
+        self.again.swap(false, Ordering::SeqCst) && !self.running.swap(true, Ordering::SeqCst)
+    }
 }
 
 /// 服务端地址与它声明的同步能力。
@@ -205,18 +238,22 @@ type ServerFeatures = (String, Vec<String>);
 
 impl CloudSyncService {
     pub fn new(app: AppHandle, db: DbManager) -> Self {
-        let client = http::async_client_builder()
-            .connect_timeout(Duration::from_secs(15))
-            .timeout(DEFAULT_REQUEST_TIMEOUT)
-            .pool_idle_timeout(Duration::from_secs(30))
-            .tcp_keepalive(Duration::from_secs(30))
-            .build()
-            .expect("构建 HTTP 客户端失败");
-        let sse_client = http::async_client_builder()
-            .connect_timeout(Duration::from_secs(15))
-            .tcp_keepalive(Duration::from_secs(30))
-            .build()
-            .expect("构建 SSE HTTP 客户端失败");
+        let client = http::SharedClient::new(|| {
+            http::async_client_builder()
+                .connect_timeout(Duration::from_secs(15))
+                .timeout(DEFAULT_REQUEST_TIMEOUT)
+                .pool_idle_timeout(Duration::from_secs(30))
+                .tcp_keepalive(Duration::from_secs(30))
+                .build()
+                .expect("构建 HTTP 客户端失败")
+        });
+        let sse_client = http::SharedClient::new(|| {
+            http::async_client_builder()
+                .connect_timeout(Duration::from_secs(15))
+                .tcp_keepalive(Duration::from_secs(30))
+                .build()
+                .expect("构建 SSE HTTP 客户端失败")
+        });
         let tokens = token::TokenManager::new(db.clone(), client.clone());
         Self {
             app,
@@ -234,6 +271,7 @@ impl CloudSyncService {
             server_features: Arc::default(),
             reconnect_notify: Arc::new(Notify::new()),
             sync_retry: Arc::default(),
+            event_sync: Arc::default(),
         }
     }
 
@@ -377,6 +415,29 @@ impl CloudSyncService {
             .retry_at = delay.map(unix_millis_after);
     }
 
+    /// 重建 HTTP 客户端（v3.2.5）：重新读取代理设置并丢弃连接池。
+    pub fn rebuild_clients(&self) {
+        self.client.rebuild();
+        self.sse_client.rebuild();
+    }
+
+    /// 设置页显示的网络状态：代理模式与访问云端服务时实际使用的代理。
+    pub fn network_status(&self) -> Result<http::NetworkStatus, AppError> {
+        let settings = self.db.load_settings()?;
+        let url = resolve_server_url(&settings.cloud_server_url)
+            .unwrap_or_else(|_| DEFAULT_SERVER_URL.to_string());
+        Ok(http::network_status(&url))
+    }
+
+    /// 修改网络代理模式：立即生效（重建客户端并重连）。
+    pub fn set_proxy_mode(&self, mode: http::ProxyMode) -> Result<http::NetworkStatus, AppError> {
+        self.db.save_network_proxy_mode(mode)?;
+        http::set_proxy_mode(mode);
+        self.rebuild_clients();
+        self.reconnect_now(true)?;
+        self.network_status()
+    }
+
     /// 立即重连（v3.2.4）：徽标或设置中的“立即重连”、网络恢复、窗口激活、休眠唤醒时调用。
     /// `force` 为真时无论当前状态都重建 SSE 连接（连接可能已假死）；否则只在离线时重连。
     pub fn reconnect_now(&self, force: bool) -> Result<(), AppError> {
@@ -396,6 +457,8 @@ impl CloudSyncService {
         if !force && state != "offline" {
             return Ok(());
         }
+        // 连接池里的连接可能已失效（休眠唤醒、换了网络），系统代理也可能变了：换新客户端。
+        self.rebuild_clients();
         self.sync_retry
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -491,6 +554,7 @@ impl CloudSyncService {
         let base = resolve_server_url(url)?;
         let resp = self
             .client
+            .get()
             .get(format!("{}/api/v1/health", base))
             .send()
             .await
@@ -578,6 +642,7 @@ impl CloudSyncService {
         };
         let resp = self
             .client
+            .get()
             .post(format!("{}/api/v1/auth/login", base))
             .json(&req)
             .send()
@@ -619,6 +684,7 @@ impl CloudSyncService {
                 let refresh_token = self.db.load_refresh_token().unwrap_or_default();
                 let _ = self
                     .client
+                    .get()
                     .post(format!("{}/api/v1/auth/logout", base))
                     .bearer_auth(access)
                     .json(&LogoutRequest {
@@ -1099,6 +1165,8 @@ impl CloudSyncService {
                     }
                     Err(err) => {
                         let delay = Duration::from_secs(backoff_secs);
+                        // 下次重连用新客户端：跟上系统代理的变化，也不再复用可能已失效的连接。
+                        svc.rebuild_clients();
                         svc.set_runtime_state("offline", Some(err.to_string()));
                         svc.set_retry_at(Some(delay));
                         svc.emit_status();
@@ -1121,6 +1189,7 @@ impl CloudSyncService {
 
         let resp = self
             .sse_client
+            .get()
             .get(format!("{}/api/v1/sync/events", base))
             .bearer_auth(&token)
             .header(reqwest::header::ACCEPT, "text/event-stream")
@@ -1140,10 +1209,8 @@ impl CloudSyncService {
             )));
         }
 
-        // 重连成功后立即补推并拉取断网期间遗漏的增量
-        if let Err(err) = self.sync_now_async().await {
-            eprintln!("[cloud] SSE 重连补同步失败: {}", err);
-        }
+        // 重连成功后立即补推并拉取断网期间遗漏的增量（后台执行，不耽误读取聊天等实时事件）
+        self.spawn_event_sync();
 
         let mut stream = resp.bytes_stream();
         let mut parser = sse::SseParser::default();
@@ -1188,11 +1255,30 @@ impl CloudSyncService {
                     false
                 };
                 if should_pull {
-                    let _ = self.sync_now_async().await;
+                    self.spawn_event_sync();
                 }
             }
         }
         Err(AppError::Sync("SSE 连接已关闭，正在重连".to_string()))
+    }
+
+    /// SSE 事件触发的同步：在后台执行并合并重复请求（v3.2.5）。此前读流循环会等同步结束，
+    /// 同步慢时聊天事件积压，表现为“消息过一会儿才一起到”。
+    fn spawn_event_sync(&self) {
+        if !self.event_sync.begin() {
+            return;
+        }
+        let svc = self.clone();
+        tauri::async_runtime::spawn(async move {
+            loop {
+                if let Err(err) = svc.sync_now_async().await {
+                    eprintln!("[cloud] 事件触发的同步失败: {}", err);
+                }
+                if !svc.event_sync.finish() {
+                    break;
+                }
+            }
+        });
     }
 
     pub async fn sync_now_async(&self) -> Result<(), AppError> {
@@ -1334,6 +1420,7 @@ impl CloudSyncService {
         let t0 = time::unix_millis();
         let Ok(resp) = self
             .client
+            .get()
             .get(format!("{}/api/v1/time", base))
             .send()
             .await
@@ -1404,7 +1491,7 @@ impl CloudSyncService {
         let token = self.ensure_access_token().await?;
 
         let resp = send_json_with_retry(
-            &self.client,
+            &self.client.get(),
             method.clone(),
             &url,
             &token,
@@ -1418,7 +1505,7 @@ impl CloudSyncService {
             // Access Token 失效：尝试用 Refresh Token 刷新一次并重发
             let fresh = self.refresh_token_after_rejected(&token).await?;
             let retry_resp = send_json_with_retry(
-                &self.client,
+                &self.client.get(),
                 method,
                 &url,
                 &fresh,
@@ -1440,6 +1527,7 @@ impl CloudSyncService {
 
         let resp = self
             .client
+            .get()
             .request(method.clone(), &url)
             .bearer_auth(&token)
             .send()
@@ -1449,6 +1537,7 @@ impl CloudSyncService {
         let resp = if resp.status() == StatusCode::UNAUTHORIZED {
             let fresh = self.refresh_token_after_rejected(&token).await?;
             self.client
+                .get()
                 .request(method, &url)
                 .bearer_auth(&fresh)
                 .send()
@@ -1685,6 +1774,18 @@ mod tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
 
+    #[test]
+    fn coalescer_runs_once_more_for_requests_during_a_run() {
+        let c = Coalescer::default();
+        assert!(c.begin(), "空闲时直接执行");
+        assert!(!c.begin(), "执行中再次请求只记下");
+        assert!(!c.begin());
+        assert!(c.finish(), "期间有请求：再跑一轮");
+        assert!(!c.finish(), "没有新请求：结束");
+        assert!(c.begin(), "结束后可再次执行");
+        assert!(!c.finish());
+    }
+
     #[derive(Debug)]
     struct InnerErr(&'static str);
     impl std::fmt::Display for InnerErr {
@@ -1761,6 +1862,7 @@ mod tests {
                 project: String::new(),
                 urgent: false,
                 reminder_offsets: Default::default(),
+                is_note: Default::default(),
             }],
             recurring_tasks: vec![SyncRecurringTaskRow {
                 id: "r1".into(),

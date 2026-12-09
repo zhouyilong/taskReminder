@@ -70,6 +70,19 @@ server {
         add_header Cache-Control "public, immutable";
     }
 
+    # 在线聊天页（v3.2.5）的实时事件流：关闭缓冲，长连接不超时（服务端每 20 秒发心跳）
+    location = /api/v1/sync/events {
+        proxy_pass https://task.example.com;
+        proxy_set_header Host task.example.com;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_buffering off;
+        proxy_cache off;
+        proxy_read_timeout 1h;
+    }
+
     # 反向代理云端服务接口（同源访问，无需跨域）
     location /api/ {
         proxy_pass https://task.example.com;     # 云端服务地址

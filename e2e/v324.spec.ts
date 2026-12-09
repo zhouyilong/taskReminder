@@ -25,7 +25,7 @@ test("设置中查看更新日志，可切换版本", async ({ app }) => {
   await app.getByRole("button", { name: "设置", exact: true }).click();
   await app.locator("#software-update-settings").getByRole("button", { name: "查看更新日志" }).click();
   const modal = app.locator(".modal", { hasText: "更新日志" });
-  await expect(modal.locator(".changelog-title")).toHaveText("v3.2.4");
+  await expect(modal.locator(".changelog-title")).toHaveText("v3.2.5");
   await expect(modal.locator(".changelog-version.active")).toContainText("当前");
   await modal.locator(".changelog-version", { hasText: "v3.1.1" }).click();
   await expect(modal.locator(".changelog-title")).toHaveText("v3.1.1");
@@ -37,10 +37,10 @@ test("升级后标题栏提示本版本更新内容，看过后不再提示", as
   const hint = page.locator(".app-version-news");
   await expect(hint).toHaveText("新");
   await hint.click();
-  await expect(page.locator(".modal .changelog-title")).toHaveText("v3.2.4");
+  await expect(page.locator(".modal .changelog-title")).toHaveText("v3.2.5");
   await page.locator(".modal").getByRole("button", { name: "关闭" }).click();
   await expect(hint).toHaveCount(0);
-  expect(await page.evaluate(() => localStorage.getItem("changelogLastSeenVersion"))).toBe("3.2.4");
+  expect(await page.evaluate(() => localStorage.getItem("changelogLastSeenVersion"))).toBe("3.2.5");
 });
 
 test("离线时点击左上角徽标立即重连", async ({ page }) => {

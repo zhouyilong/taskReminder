@@ -81,9 +81,23 @@ pub(crate) fn task_from_row(
             project: row.try_get("project")?,
             urgent: urgent != 0,
             reminder_offsets: Presence::from_option(row.try_get("reminder_offsets")?),
+            is_note: note_from_db(row.try_get("is_note")?),
         },
         server_seq,
     ))
+}
+
+/// 记事标记只有“是”与 NULL 两种规范形式，0 与 NULL 都按待办处理，避免比较时把两者当成变化。
+fn note_from_db(value: Option<i8>) -> Presence<bool> {
+    if value.is_some_and(|v| v != 0) {
+        Presence::Value(true)
+    } else {
+        Presence::Null
+    }
+}
+
+fn note_to_db(row: &SyncTaskRow) -> Option<i8> {
+    row.note_flag().then_some(1)
 }
 
 pub(crate) fn recurring_from_row(
@@ -184,7 +198,7 @@ pub(crate) const SELECT_TASK_COLS: &str =
     "id, description, type, status, created_at, completed_at, reminder_time,
     updated_at, deleted_at, sticky_content, sticky_pos_x, sticky_pos_y, sticky_is_open,
     sticky_width, sticky_height, tags, priority, due_at, sticky_color, sort_order,
-    project, urgent, reminder_offsets, server_seq";
+    project, urgent, reminder_offsets, is_note, server_seq";
 
 pub(crate) const SELECT_RECURRING_COLS: &str =
     "id, description, type, status, created_at, completed_at,
@@ -438,7 +452,7 @@ pub(crate) async fn upsert_tasks_batch(
                 user_id, id, description, type, status, created_at, completed_at, reminder_time,
                 updated_at, deleted_at, sticky_content, sticky_pos_x, sticky_pos_y, sticky_is_open,
                 sticky_width, sticky_height, tags, priority, due_at, sticky_color, sort_order,
-                project, urgent, reminder_offsets, server_seq
+                project, urgent, reminder_offsets, is_note, server_seq
             ) ",
         );
         qb.push_values(batch, |mut b, (row, seq)| {
@@ -466,6 +480,7 @@ pub(crate) async fn upsert_tasks_batch(
                 .push_bind(&row.project)
                 .push_bind(if row.urgent { 1i8 } else { 0i8 })
                 .push_bind(row.reminder_offsets.to_option())
+                .push_bind(note_to_db(row))
                 .push_bind(*seq);
         });
         qb.push(
@@ -492,6 +507,7 @@ pub(crate) async fn upsert_tasks_batch(
                 project = VALUES(project),
                 urgent = VALUES(urgent),
                 reminder_offsets = VALUES(reminder_offsets),
+                is_note = VALUES(is_note),
                 server_seq = VALUES(server_seq)",
         );
         qb.build().execute(&mut **tx).await?;

@@ -119,6 +119,20 @@
       <div v-if="serverHint" class="form-row compact" style="margin-top: 4px;">
         <span class="field-hint" :class="{ 'is-error': serverHintError }">{{ serverHint }}</span>
       </div>
+      <!-- 网络代理（v3.2.5） -->
+      <div class="form-row compact" style="margin-top: 8px;">
+        <label>网络代理</label>
+        <select
+          class="select"
+          :value="networkStatus?.proxyMode ?? 'none'"
+          :disabled="proxySaving"
+          @change="handleProxyModeChange(($event.target as HTMLSelectElement).value as ProxyMode)"
+        >
+          <option value="none">不使用代理（直连）</option>
+          <option value="system">跟随系统代理</option>
+        </select>
+        <span class="field-hint">{{ proxyHint }}</span>
+      </div>
     </div>
 
     <div class="modal-section">
@@ -414,7 +428,7 @@ import { useAppData } from "../composables/useAppData";
 import { useCloud } from "../composables/useCloud";
 import { useSettings } from "../composables/useSettings";
 import { useReview } from "../composables/useReview";
-import type { ReviewPrefs } from "../types";
+import type { NetworkStatus, ProxyMode, ReviewPrefs } from "../types";
 import { useUiPrefs } from "../composables/useUiPrefs";
 import { useUpdater } from "../composables/useUpdater";
 import { formatMergeProgress, isInsecureRemoteUrl } from "../cloudMode";
@@ -477,6 +491,34 @@ const insecureServerWarning = computed(() =>
   isInsecureRemoteUrl(serverUrlInput.value.trim() || defaultServerUrl.value)
 );
 
+// 网络代理（v3.2.5）：默认不使用代理；跟随系统时读取环境变量与系统“手动代理”设置（不支持 PAC 脚本），改了立即生效。
+const networkStatus = ref<NetworkStatus | null>(null);
+const proxySaving = ref(false);
+const proxyHint = computed(() => {
+  const status = networkStatus.value;
+  if (!status) return "";
+  if (status.proxyMode === "none") return "云端同步、聊天与更新下载一律直连";
+  return status.effectiveProxy ? `当前经 ${status.effectiveProxy} 访问云端` : "系统未设置代理，当前直连";
+});
+const loadNetworkStatus = async () => {
+  try {
+    networkStatus.value = await api.getNetworkStatus();
+  } catch (error) {
+    console.error("[settings] 读取网络状态失败", error);
+  }
+};
+const handleProxyModeChange = async (mode: ProxyMode) => {
+  proxySaving.value = true;
+  try {
+    networkStatus.value = await api.setNetworkProxyMode(mode);
+  } catch (error) {
+    serverHintError.value = true;
+    serverHint.value = `修改网络代理失败：${errorMessage(error)}`;
+  } finally {
+    proxySaving.value = false;
+  }
+};
+
 const { loadStatus: loadReviewStatus, saveReviewPrefs, openReview } = useReview();
 const reviewDraft = ref<ReviewPrefs>({ onFirstOpen: true, weekly: true, offworkTime: "", workdaysOnly: true });
 
@@ -485,6 +527,7 @@ watch(settingsOpen, async open => {
     serverUrlInput.value = settingsDraft.cloudServerUrl || "";
     serverHint.value = "";
     serverHintError.value = false;
+    void loadNetworkStatus();
     try {
       reviewDraft.value = { ...(await loadReviewStatus()).prefs };
     } catch (error) {

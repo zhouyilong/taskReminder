@@ -535,10 +535,38 @@ const closeConversation = () => {
   reportActive();
 };
 
+/**
+ * 兜底补拉（v3.2.5）：聊天页可见时每 30 秒按 `afterId` 补一次当前会话。实时连接假死到被判定断线
+ * 之间（最长 45 秒）的消息不必等重连；连接正常时这个请求返回空列表。
+ */
+const POLL_INTERVAL_MS = 30_000;
+let pollTimer: ReturnType<typeof setInterval> | null = null;
+let polling = false;
+
+const pollActive = async () => {
+  const id = activeId.value;
+  if (!viewVisible || !id || polling || resyncing || available.value !== true || !threads[id]?.loaded) return;
+  polling = true;
+  try {
+    await catchUp(id);
+  } catch (error) {
+    console.warn("[chat] 兜底补拉失败", error);
+  } finally {
+    polling = false;
+  }
+  refreshIfStale();
+};
+
 /** 聊天页挂载 / 卸载：只有页面可见时，当前会话的新消息才不提醒。 */
 const setViewVisible = (visible: boolean) => {
   viewVisible = visible;
   reportActive();
+  if (visible && !pollTimer) {
+    pollTimer = setInterval(() => void pollActive(), POLL_INTERVAL_MS);
+  } else if (!visible && pollTimer) {
+    clearInterval(pollTimer);
+    pollTimer = null;
+  }
 };
 
 const markRead = async (id: string) => {
@@ -592,7 +620,8 @@ const deliver = async (id: string, clientMsgId: string) => {
 /** 发送输入框内容；返回 `false` 表示内容不合要求、没有发送。 */
 const send = (id: string): boolean => {
   const content = (drafts[id] ?? "").trimEnd().replace(/^[\r\n]+/, "");
-  if (!content.trim() || Array.from(content).length > MAX_MESSAGE_CHARS || !online.value) return false;
+  // 离线时也允许发送（v3.2.5）：SSE 断开不代表请求发不出去；失败的消息在连接恢复后自动重发一次。
+  if (!content.trim() || Array.from(content).length > MAX_MESSAGE_CHARS || !sessionKey.value) return false;
   const clientMsgId = crypto.randomUUID();
   pending[id] = [
     ...(pending[id] ?? []),

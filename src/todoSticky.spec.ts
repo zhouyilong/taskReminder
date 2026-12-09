@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dropIndexAt, parseTodoInput, todoStickyItems, todoStickySummary } from "./todoSticky";
+import { defaultTodoDue, dropIndexAt, parseTodoInput, todoStickyItems, todoStickySummary } from "./todoSticky";
 import type { Task } from "./types";
 
 const task = (id: string, extra: Partial<Task> = {}): Task => ({
@@ -88,7 +88,11 @@ describe("待办清单便签", () => {
   it("输入框按自然语言识别时间、标签与项目", () => {
     expect(parseTodoInput("   ", now)).toBeNull();
     const plain = parseTodoInput("买牛奶", now);
-    expect(plain).toMatchObject({ kind: "task", payload: { description: "买牛奶", reminderTime: null }, hint: "已添加" });
+    expect(plain).toMatchObject({
+      kind: "task",
+      payload: { description: "买牛奶", reminderTime: null, dueAt: "2026-11-04T17:30:00" },
+      hint: "已添加，今天 17:30 截止"
+    });
     const timed = parseTodoInput("明天下午3点 交周报 #工作 @项目A", now);
     expect(timed?.kind).toBe("task");
     if (timed?.kind === "task") {
@@ -99,5 +103,21 @@ describe("待办清单便签", () => {
       expect(timed.hint).toBe("已添加，明天 15:00 提醒");
     }
     expect(parseTodoInput("每天早上9点 吃药", now)?.kind).toBe("recurring");
+  });
+
+  it("没写时间时默认今天 17:30 截止，过了 17:30 为明天", () => {
+    expect(defaultTodoDue(now)).toEqual(new Date(2026, 10, 4, 17, 30));
+    expect(defaultTodoDue(new Date(2026, 10, 4, 17, 30))).toEqual(new Date(2026, 10, 5, 17, 30));
+    expect(defaultTodoDue(new Date(2026, 10, 30, 21, 0))).toEqual(new Date(2026, 11, 1, 17, 30));
+    const evening = parseTodoInput("写日报", new Date(2026, 10, 4, 18, 0));
+    expect(evening).toMatchObject({ payload: { dueAt: "2026-11-05T17:30:00", reminderTime: null }, hint: "已添加，明天 17:30 截止" });
+    // 写了提醒时间的不加默认截止
+    const timed = parseTodoInput("下午3点 开会", now);
+    expect(timed).toMatchObject({ payload: { dueAt: null, reminderTime: "2026-11-04T15:00:00" } });
+  });
+
+  it("记事便签不进入便签集合", () => {
+    const items = todoStickyItems([task("a"), task("b", { isNote: true })], now);
+    expect(items.map(item => item.task.id)).toEqual(["a"]);
   });
 });

@@ -60,6 +60,12 @@ describe("buildStickyList", () => {
     expect(buildStickyList(notes, "", "closed").map(item => item.note.taskId)).toEqual(["closed-new"]);
   });
 
+  it("filters memo notes (v3.2.5)", () => {
+    const list = [note({ taskId: "todo" }), note({ taskId: "memo", isNote: true, isOpen: false })];
+    expect(buildStickyList(list, "", "notes").map(item => item.note.taskId)).toEqual(["memo"]);
+    expect(buildStickyList(list, "", "all")).toHaveLength(2);
+  });
+
   it("searches title and markdown content as plain text", () => {
     const list = [
       note({ taskId: "a", title: "周会准备", content: "## 议题\n- **发布计划**" }),

@@ -1,6 +1,6 @@
 [package]
 name = "task_reminder_app"
-version = "3.2.4"
+version = "3.2.5"
 edition = "2021"
 
 [build-dependencies]
@@ -19,6 +19,9 @@ r2d2 = "0.8"
 r2d2_sqlite = "0.35"
 # HTTP 客户端与系统证书信任库见 src/http.rs。
 reqwest = { version = "0.13", default-features = false, features = ["blocking", "json", "stream", "rustls-no-provider", "charset", "http2", "system-proxy", "multipart"] }
+# 与 reqwest 相同的系统代理规则，用于在设置页显示实际使用的代理（v3.2.5）
+hyper-util = { version = "0.1", default-features = false, features = ["client-proxy", "client-proxy-system"] }
+http = "1"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 futures-util = "0.3"
 fs2 = "0.4"

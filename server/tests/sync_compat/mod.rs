@@ -441,3 +441,85 @@ async fn time_sessions_round_trip_through_push_pull_and_merge() {
     assert_eq!(merged.remote_changes.time_sessions.len(), 2);
     assert_eq!(pull_all(&app, token).await.time_sessions.len(), 3);
 }
+
+/// v3.2.5：记事标记（`isNote`）缺省时保留，显式 false / null 才改回待办；健康接口声明 `task.note`。
+#[tokio::test]
+async fn legacy_clients_keep_the_note_flag() {
+    let _database = TEST_DATABASE.lock().await;
+    let Some(TestApp { app, .. }) = setup_test_app().await else {
+        eprintln!("跳过 MySQL 集成测试：未设置 TEST_DATABASE_URL");
+        return;
+    };
+    let (st, bytes) = send_json::<()>(&app, Method::GET, "/api/v1/health", None, None).await;
+    assert_eq!(st, StatusCode::OK);
+    let health: HealthResponse = parse_json(&bytes);
+    assert!(health
+        .sync_features
+        .contains(&task_reminder_core::protocol::SYNC_FEATURE_TASK_NOTE.to_string()));
+
+    let (st, bytes) = send_json(
+        &app,
+        Method::POST,
+        "/api/v1/auth/login",
+        None,
+        Some(&LoginRequest {
+            username: "admin".to_string(),
+            password: "AdminPass123!".to_string(),
+            device_id: "dev-note".to_string(),
+            device_name: "Note".to_string(),
+        }),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let auth: AuthTokenResponse = parse_json(&bytes);
+    let token = auth.access_token.as_str();
+
+    let (st, bytes) = push_raw(
+        &app,
+        token,
+        vec![with_field(
+            legacy_task("n-1", "会议纪要", "2026-12-05T09:00:00"),
+            "isNote",
+            json!(true),
+        )],
+        vec![],
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{}", String::from_utf8_lossy(&bytes));
+    let pulled = pull_all(&app, token).await;
+    assert!(task_of(&pulled, "n-1").note_flag());
+
+    // 旧客户端改了标题：记事标记保留
+    let (st, _) = push_raw(
+        &app,
+        token,
+        vec![legacy_task(
+            "n-1",
+            "会议纪要（补充）",
+            "2026-12-05T10:00:00",
+        )],
+        vec![],
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let pulled = pull_all(&app, token).await;
+    let note = task_of(&pulled, "n-1");
+    assert_eq!(note.description, "会议纪要（补充）");
+    assert!(note.note_flag());
+
+    // 显式改回待办：库里写 NULL，拉取时为 null
+    let (st, _) = push_raw(
+        &app,
+        token,
+        vec![with_field(
+            legacy_task("n-1", "会议纪要（补充）", "2026-12-05T11:00:00"),
+            "isNote",
+            json!(false),
+        )],
+        vec![],
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let pulled = pull_all(&app, token).await;
+    assert_eq!(task_of(&pulled, "n-1").is_note, Presence::Null);
+}

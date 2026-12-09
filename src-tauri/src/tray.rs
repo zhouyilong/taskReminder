@@ -556,6 +556,7 @@ mod tests {
             project: String::new(),
             urgent: false,
             reminder_offsets: None,
+            is_note: Default::default(),
         }
     }
 

@@ -74,6 +74,16 @@ pub struct CreateStickyNotePayload {
     /// 从哪个便签类窗口新建（v2.2.7）：新便签放到它旁边（右、左、下、上），代替 `default_x` / `default_y`。
     #[serde(default)]
     pub beside_window: Option<String>,
+    /// 新建记事便签（v3.2.5）。省略时：从某张便签旁新建则沿用它的类型，否则为待办。
+    #[serde(default)]
+    pub is_note: Option<bool>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateStickyNoteDuePayload {
+    task_id: String,
+    due_at: Option<String>,
 }
 
 /// 便签管理列表的一行：便签本身加上窗口此刻是否可见。
@@ -265,6 +275,18 @@ pub(crate) fn create_custom_sticky_note_via_app(
         payload.width,
         payload.height,
     )?;
+    let is_note = payload.is_note.unwrap_or_else(|| {
+        payload
+            .beside_window
+            .as_deref()
+            .and_then(note_id_from_item_label)
+            .and_then(|id| state.db.get_sticky_note(&id).ok().flatten())
+            .is_some_and(|anchor| anchor.is_note)
+    });
+    if is_note {
+        state.db.set_task_note(&note.task_id, true)?;
+        note.is_note = true;
+    }
     if let Some(anchor) = payload.beside_window.as_deref() {
         place_beside_anchor(app, state, &mut note, anchor)?;
         // 从锚定的便签新建的便签也锚定（v2.2.7）。
@@ -374,6 +396,63 @@ pub fn update_sticky_note_reminder(
     emit_sticky_note_reminder(&app, &payload.task_id, reminder_time);
     let _ = app.emit("sticky-note-changed", payload.task_id);
     into_api(state.sync.notify_local_change())?;
+    Ok(())
+}
+
+/// 在便签上修改或清除截止时间（v3.2.5）。清除时一并去掉多次提醒点（它们依赖截止时间），
+/// 提醒时间保留；有多次提醒点时按新的截止时间重算下一个提醒点。
+#[tauri::command]
+pub fn update_sticky_note_due(
+    app: tauri::AppHandle,
+    state: State<AppState>,
+    payload: UpdateStickyNoteDuePayload,
+) -> ApiResult<()> {
+    let due_at = normalize_reminder_time(payload.due_at);
+    into_api(set_sticky_note_due(
+        state.inner(),
+        &payload.task_id,
+        due_at.as_deref(),
+    ))?;
+    let _ = app.emit("sticky-note-changed", payload.task_id.clone());
+    let _ = app.emit("data-updated", ());
+    into_api(state.sync.notify_local_change())?;
+    Ok(())
+}
+
+pub(crate) fn set_sticky_note_due(
+    state: &AppState,
+    task_id: &str,
+    due_at: Option<&str>,
+) -> Result<(), AppError> {
+    let task = state
+        .db
+        .get_task(task_id)?
+        .ok_or_else(|| AppError::Invalid("找不到对应便签".to_string()))?;
+    if !state.db.set_task_due(task_id, due_at)? {
+        return Ok(());
+    }
+    if task.reminder_offsets.is_none() {
+        return Ok(());
+    }
+    match due_at {
+        None => {
+            state.db.set_task_reminder_offsets(task_id, None)?;
+        }
+        Some(_) => {
+            let Some(fresh) = state.db.get_task(task_id)? else {
+                return Ok(());
+            };
+            let next = crate::reminder_points::cursor_for(&fresh, crate::time::now())
+                .map(|point| crate::time::format_datetime(&point));
+            state.db.set_task_reminder_time(task_id, next.as_deref())?;
+            state.scheduler.cancel_task(task_id);
+            if let Some(fresh) = state.db.get_task(task_id)? {
+                if fresh.reminder_time.is_some() {
+                    state.scheduler.schedule_task(fresh)?;
+                }
+            }
+        }
+    }
     Ok(())
 }
 
@@ -516,6 +595,8 @@ mod tests {
             updated_at: String::new(),
             reminder_time: None,
             color: String::new(),
+            due_at: None,
+            is_note: false,
         }
     }
 

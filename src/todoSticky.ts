@@ -5,7 +5,7 @@ import { resolveTaskReminder, taskAnchorTime } from "./due";
 import { toLocalDateTimeString } from "./format";
 import { parseQuickInput } from "./nlp";
 import { buildRecurringPayload, formatTempTime, validateRecurringDraft } from "./recurring";
-import { priorityOf } from "./tasks";
+import { isTodo, priorityOf } from "./tasks";
 import type { Task } from "./types";
 
 export type TodoTone = "overdue" | "today" | "later" | "none";
@@ -51,7 +51,7 @@ const compareDefault = (a: Anchored, b: Anchored) => {
  */
 export const todoStickyItems = (tasks: ReadonlyArray<Task>, now = new Date()): TodoStickyItem[] =>
   tasks
-    .filter(task => task.status !== "COMPLETED" && !task.deletedAt)
+    .filter(task => task.status !== "COMPLETED" && !task.deletedAt && isTodo(task))
     .map(task => ({ task, anchor: taskAnchorTime(task) }))
     .sort((a, b) => {
       const ordered = Number(hasOrder(b.task)) - Number(hasOrder(a.task));
@@ -111,9 +111,21 @@ export type TodoInputResult =
   | { kind: "recurring"; payload: ReturnType<typeof buildRecurringPayload>; hint: string }
   | { kind: "error"; message: string };
 
+/** 便签集合新建待办的默认截止钟点（v3.2.5）。 */
+export const DEFAULT_TODO_DUE_HOUR = 17;
+export const DEFAULT_TODO_DUE_MINUTE = 30;
+
+/** 没写时间时的默认截止时间：今天 17:30；已过 17:30 时为明天 17:30。 */
+export const defaultTodoDue = (now = new Date()) => {
+  const due = new Date(now.getFullYear(), now.getMonth(), now.getDate(), DEFAULT_TODO_DUE_HOUR, DEFAULT_TODO_DUE_MINUTE);
+  if (due.getTime() <= now.getTime()) due.setDate(due.getDate() + 1);
+  return due;
+};
+
 /**
  * 解析输入框中的一行（与快速添加相同的自然语言识别）：识别出的时间、标签、项目、优先级从标题中去掉；
  * 识别出循环规则时新建循环提醒。截止时间算出的提醒时间已过时只记截止时间、不提醒。
+ * 没有写时间时截止时间默认今天 17:30（已过则明天），见 {@link defaultTodoDue}。
  */
 export const parseTodoInput = (input: string, now = new Date()): TodoInputResult | null => {
   const text = input.trim();
@@ -126,7 +138,8 @@ export const parseTodoInput = (input: string, now = new Date()): TodoInputResult
     if (invalid) return { kind: "error", message: invalid };
     return { kind: "recurring", payload: buildRecurringPayload(draft), hint: "已添加为循环提醒" };
   }
-  const due = parsed.dueTime;
+  // 没写任何时间：默认今天 17:30 截止（v3.2.5），只截止不提醒。
+  const due = parsed.dueTime ?? (parsed.reminderTime ? null : defaultTodoDue(now));
   const resolved = resolveTaskReminder(due, parsed.reminderTime, parsed.reminderOffsets, now);
   let reminder = resolved.reminder;
   if (due && reminder && reminder.getTime() <= now.getTime() && due.getTime() > now.getTime()) {

@@ -105,6 +105,25 @@ export async function request<T>(method: string, path: string, options: RequestO
   return (text ? JSON.parse(text) : undefined) as T;
 }
 
+/**
+ * 带令牌的原始请求（用于读取 SSE 事件流，v3.2.5）：遇 401 续期一次后重发；返回原始 Response，
+ * 调用方自行读取正文。`EventSource` 不能附带 `Authorization` 头，所以用 fetch 读流。
+ */
+export async function authorizedFetch(path: string, init: RequestInit = {}): Promise<Response> {
+  const run = (token: string | null) => {
+    const headers = new Headers(init.headers);
+    if (token) headers.set("Authorization", `Bearer ${token}`);
+    return fetch(`${API_BASE}${path}`, { ...init, headers });
+  };
+  let response = await run(bridge?.token() ?? null);
+  if (response.status === 401 && bridge) {
+    if (await bridge.refresh()) response = await run(bridge.token());
+    if (response.status === 401) bridge.onUnauthorized();
+  }
+  if (!response.ok) throw await parseError(response);
+  return response;
+}
+
 /** 统一的错误文案。 */
 export function errorMessage(error: unknown): string {
   if (error instanceof ApiError) return error.message;

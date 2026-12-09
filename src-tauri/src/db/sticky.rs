@@ -32,7 +32,7 @@ impl DbManager {
     pub fn list_sticky_notes(&self) -> Result<Vec<StickyNote>, AppError> {
         let conn = self.get_conn()?;
         let mut stmt = conn.prepare(
-            "SELECT id, description, sticky_content, sticky_pos_x, sticky_pos_y, sticky_width, sticky_height, sticky_is_open, sticky_is_pinned, created_at, updated_at, reminder_time, sticky_color
+            "SELECT id, description, sticky_content, sticky_pos_x, sticky_pos_y, sticky_width, sticky_height, sticky_is_open, sticky_is_pinned, created_at, updated_at, reminder_time, sticky_color, due_at, is_note
              FROM tasks
              WHERE deleted_at IS NULL AND status != 'COMPLETED'
              ORDER BY created_at ASC",
@@ -44,7 +44,7 @@ impl DbManager {
     pub fn get_sticky_note(&self, note_id: &str) -> Result<Option<StickyNote>, AppError> {
         let conn = self.get_conn()?;
         let mut stmt = conn.prepare(
-            "SELECT id, description, sticky_content, sticky_pos_x, sticky_pos_y, sticky_width, sticky_height, sticky_is_open, sticky_is_pinned, created_at, updated_at, reminder_time, sticky_color
+            "SELECT id, description, sticky_content, sticky_pos_x, sticky_pos_y, sticky_width, sticky_height, sticky_is_open, sticky_is_pinned, created_at, updated_at, reminder_time, sticky_color, due_at, is_note
              FROM tasks
              WHERE id = ?",
         )?;
@@ -206,6 +206,8 @@ impl DbManager {
             updated_at: now,
             reminder_time: None,
             color: String::new(),
+            due_at: None,
+            is_note: false,
         })
     }
 
@@ -367,5 +369,7 @@ pub(super) fn sticky_note_from_task_row(
         updated_at: row.get::<_, Option<String>>(10)?.unwrap_or_else(now_string),
         reminder_time: row.get(11)?,
         color: row.get::<_, Option<String>>(12)?.unwrap_or_default(),
+        due_at: row.get(13)?,
+        is_note: row.get::<_, Option<i64>>(14)?.unwrap_or(0) != 0,
     })
 }

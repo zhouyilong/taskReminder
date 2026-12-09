@@ -30,7 +30,7 @@ macro_rules! task_columns {
     () => {
         "id, description, sticky_content, type, status, created_at, completed_at, reminder_time,
          updated_at, deleted_at, tags, priority, due_at, sticky_color, sort_order, project, urgent,
-         reminder_offsets"
+         reminder_offsets, is_note"
     };
 }
 
@@ -122,6 +122,7 @@ impl DbManager {
             project,
             urgent: false,
             reminder_offsets: None,
+            is_note: false,
         })
     }
 
@@ -300,6 +301,21 @@ impl DbManager {
         Ok(changed > 0)
     }
 
+    /// 转为记事或待办（v3.2.5）。记事存 1、待办存 NULL（与服务端的规范形式一致）；不变时不写库。
+    pub fn set_task_note(&self, task_id: &str, is_note: bool) -> Result<bool, AppError> {
+        let conn = self.get_conn()?;
+        let value: Option<i64> = is_note.then_some(1);
+        let changed = conn.execute(
+            "UPDATE tasks SET is_note = ?1, updated_at = ?2
+             WHERE id = ?3 AND deleted_at IS NULL AND COALESCE(is_note, 0) != COALESCE(?1, 0)",
+            params![value, now_string(), task_id],
+        )?;
+        if changed > 0 {
+            self.mark_pending(&conn, "tasks", task_id)?;
+        }
+        Ok(changed > 0)
+    }
+
     /// 四象限拖动（v3.2.2）：在一条 `UPDATE` 中写入优先级与加急，只刷新一次 `updated_at`；
     /// 两者都没变时不写库。
     pub fn set_task_quadrant(
@@ -438,5 +454,6 @@ pub(super) fn task_from_row(row: &rusqlite::Row<'_>) -> Result<Task, rusqlite::E
         project: normalize_project(&row.get::<_, Option<String>>(15)?.unwrap_or_default()),
         urgent: row.get::<_, Option<i64>>(16)?.unwrap_or(0) != 0,
         reminder_offsets: reminder_offsets_from_db(row.get::<_, Option<String>>(17)?.as_deref()),
+        is_note: row.get::<_, Option<i64>>(18)?.unwrap_or(0) != 0,
     })
 }
