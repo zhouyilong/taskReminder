@@ -7,6 +7,10 @@
 - 独立静态站点，建议部署在**不对外公开**的私密机器上，通过云端服务公开的 `/api/v1` 接口工作。
 - 安全不依赖前端隐藏：所有权限都在云端服务按权限点校验（见 `docs/task/v3.1.0-requirements.md`）。
 
+## 部署
+
+**以 [`docs/guide/admin-web-deploy.md`](../docs/guide/admin-web-deploy.md) 为准**（实际部署在 Nginx 子路径 `/task-admin/`，构建命令 `VITE_API_BASE_URL=./api/v1 pnpm admin:build`，含首次发布、更新、回滚与排查）。下文“Nginx 参考配置”只是根路径部署的示例。
+
 ## 本地开发
 
 ```bash
@@ -32,9 +36,9 @@ pnpm admin:build        # 类型检查 + 构建，产物在 admin-web/dist/
 - 访问令牌只保存在内存，刷新令牌保存在 `sessionStorage`：关闭标签页即需重新登录。
 - 每个浏览器生成一个 `web-console-` 前缀的设备 ID，在「登录设备」中显示为「Web 管理后台 · 浏览器 / 系统」，可被下线。
 
-## Nginx 参考配置
+## Nginx 参考配置（根路径部署示例）
 
-以下仅为参考，访问控制（内网、IP 白名单、Basic Auth 等）请按私密机器的实际环境调整。
+实际的子路径部署见 [`docs/guide/admin-web-deploy.md`](../docs/guide/admin-web-deploy.md)。以下仅为参考，访问控制（内网、IP 白名单、Basic Auth 等）请按私密机器的实际环境调整。
 
 ```nginx
 server {
