@@ -38,7 +38,8 @@
         </option>
       </select>
       <button class="button secondary" type="button" title="桌面上常驻的全部待办列表" @click="openTodoSticky">便签集合</button>
-      <button class="button" type="button" :disabled="busy" @click="createNote">新建便签</button>
+      <button class="button secondary" type="button" :disabled="busy" title="记事不进入便签集合与待办，完成后进入已办" @click="createNote(true)">新建记事</button>
+      <button class="button" type="button" :disabled="busy" @click="createNote(false)">新建便签</button>
     </div>
     <div class="table-card">
       <div class="table-scroll table-scroll-no-x">
@@ -70,6 +71,7 @@
                     :class="stickyDotClass(item.note.color)"
                     :title="stickyColorLabel(item.note.color)"
                   ></span>
+                  <span v-if="item.note.isNote" class="chip sticky-note-kind" title="记事便签：不进入便签集合与待办">记事</span>
                   <button class="sticky-title-link" type="button" :disabled="busy" @click="bringToFront(item)">
                     {{ item.note.title || "（无标题）" }}
                   </button>
@@ -152,7 +154,7 @@ import { useContextMenu } from "../composables/useContextMenu";
 import { useDialogs } from "../composables/useDialogs";
 import { usePagination } from "../composables/usePagination";
 
-const { tasks, dataVersion, refreshAll } = useAppData();
+const { activeTasks, dataVersion, refreshAll } = useAppData();
 const { showContextMenu } = useContextMenu();
 const { confirmAction, openTaskEditor } = useDialogs();
 
@@ -173,6 +175,7 @@ const emptyTitle = computed(() => {
   if (keyword.value.trim()) {
     return "没有匹配的便签";
   }
+  if (filter.value === "notes" && notes.value.length) return "还没有记事便签";
   return notes.value.length ? "没有符合筛选的便签" : "还没有便签";
 });
 const emptyHint = computed(() =>
@@ -227,9 +230,16 @@ const openTodoSticky = async () => {
   }
 };
 
-const createNote = () =>
+const createNote = (isNote: boolean) =>
   withBusy(async () => {
-    await api.createStickyNote({});
+    await api.createStickyNote({ isNote });
+    await refreshAll();
+  });
+
+// 转为记事 / 转为待办（v3.2.5）。
+const toggleNoteKind = (item: StickyListItem) =>
+  withBusy(async () => {
+    await api.setTaskNote(item.note.taskId, !item.note.isNote);
     await refreshAll();
   });
 
@@ -259,11 +269,15 @@ const confirmDelete = (item: StickyListItem) => {
 };
 
 const openItemMenu = (event: MouseEvent, item: StickyListItem) => {
-  const task = tasks.value.find(candidate => candidate.id === item.note.taskId);
+  const task = activeTasks.value.find(candidate => candidate.id === item.note.taskId);
   showContextMenu(event, [
     { label: primaryActionLabel(item), action: () => void bringToFront(item) },
     ...(item.state !== "closed" ? [{ label: "关闭", action: () => void closeNote(item) }] : []),
-    ...(task ? [{ label: "编辑待办", action: () => openTaskEditor(task) }] : []),
+    ...(task ? [{ label: item.note.isNote ? "编辑" : "编辑待办", action: () => openTaskEditor(task) }] : []),
+    {
+      label: item.note.isNote ? "转为待办（加入便签集合）" : "转为记事（移出便签集合）",
+      action: () => void toggleNoteKind(item),
+    },
     ...(item.state === "closed" && item.note.content.trim()
       ? [{ label: "清空内容", action: () => confirmClearContent(item) }]
       : []),

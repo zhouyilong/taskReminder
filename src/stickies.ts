@@ -4,7 +4,8 @@ import type { StickyNoteSummary } from "./types";
 
 /** 显示中：窗口可见；已隐藏：打开着但被“隐藏全部便签”藏起；已关闭：点了关闭。 */
 export type StickyState = "showing" | "hidden" | "closed";
-export type StickyFilter = "all" | "open" | "closed";
+/** `notes`：只看记事便签（v3.2.5）。 */
+export type StickyFilter = "all" | "open" | "closed" | "notes";
 
 export const STICKY_STATE_LABELS: Record<StickyState, string> = {
   showing: "显示中",
@@ -16,6 +17,7 @@ export const STICKY_FILTER_OPTIONS: Array<{ value: StickyFilter; label: string }
   { value: "all", label: "全部" },
   { value: "open", label: "已打开" },
   { value: "closed", label: "已关闭" },
+  { value: "notes", label: "记事" },
 ];
 
 const STATE_ORDER: Record<StickyState, number> = { showing: 0, hidden: 1, closed: 2 };
@@ -69,7 +71,11 @@ const timeValue = (value?: string | null) => {
   return Number.isNaN(time) ? 0 : time;
 };
 
-const matchesFilter = (state: StickyState, filter: StickyFilter) => {
+const matchesFilter = (item: StickyListItem, filter: StickyFilter) => {
+  const state = item.state;
+  if (filter === "notes") {
+    return Boolean(item.note.isNote);
+  }
   if (filter === "open") {
     return state !== "closed";
   }
@@ -89,7 +95,7 @@ export const buildStickyList = (
   const value = keyword.trim().toLowerCase();
   return notes
     .map(note => ({ note, state: stickyState(note), preview: markdownToPlainText(note.content) }))
-    .filter(item => matchesFilter(item.state, filter))
+    .filter(item => matchesFilter(item, filter))
     .filter(item => color === "all" || resolveStickyColor(item.note.color) === color)
     .filter(
       item =>

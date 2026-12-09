@@ -73,6 +73,7 @@ fn main() {
             tasks::rename_project,
             tasks::set_task_order,
             tasks::set_task_urgent,
+            tasks::set_task_note,
             tasks::set_task_quadrant,
             recurring::create_recurring_task,
             recurring::update_recurring_task,
@@ -115,6 +116,7 @@ fn main() {
             sticky::update_sticky_note_title,
             sticky::set_sticky_note_color,
             sticky::update_sticky_note_reminder,
+            sticky::update_sticky_note_due,
             sticky::move_sticky_note,
             sticky::close_sticky_note,
             sticky::close_sticky_note_by_window_label,
@@ -153,6 +155,8 @@ fn main() {
             cloud_cmd::cloud_logout,
             cloud_cmd::cloud_sync_now,
             cloud_cmd::cloud_reconnect,
+            cloud_cmd::get_network_status,
+            cloud_cmd::set_network_proxy_mode,
             cloud_cmd::cloud_update_profile,
             cloud_cmd::cloud_change_password,
             cloud_cmd::preview_switch_to_cloud,
@@ -245,6 +249,10 @@ fn main() {
                 let db_path = paths::db_path(&data_dir);
                 let is_first_launch = !db_path.exists();
                 let db = DbManager::new(db_path)?;
+                // 网络代理设置（v3.2.5）须在构建任何 HTTP 客户端之前生效。
+                if let Ok(mode) = db.network_proxy_mode() {
+                    http::set_proxy_mode(mode);
+                }
                 let sync = CloudSyncService::new(app_handle.clone(), db.clone());
                 // 先按持久化模式切换活动库（云端模式切到 accounts/<user_id>.db），再建立调度与恢复便签。
                 sync.start()?;

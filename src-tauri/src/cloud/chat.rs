@@ -29,6 +29,9 @@ pub const CHAT_RESYNC_EVENT: &str = "chat-resync";
 pub const CHAT_CHIME_EVENT: &str = "chat-chime";
 
 const NOTIFICATION_BODY_CHARS: usize = 80;
+/// 聊天请求遇到网络瞬断（连接被代理或 NAT 中途掐断、复用到失效的连接）时的重试次数（v3.2.5）。
+/// 发送带 `clientMsgId`、服务端按它去重，重试不会产生重复消息。
+const CHAT_MAX_RETRIES: usize = 2;
 
 /// 本机的聊天提醒开关。`notification_enabled` 在 v3.2.4 起表示“新消息弹窗提醒”
 /// （复用提醒弹窗）；系统通知改为跟随提醒设置中的“同时发送系统通知”。
@@ -231,7 +234,26 @@ impl CloudSyncService {
         Ok(())
     }
 
+    /// 可安全重发的聊天请求（读取、带 `clientMsgId` 的发送、已读、撤回、删除等）。
     async fn chat_json<B: Serialize, R: serde::de::DeserializeOwned>(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<&B>,
+    ) -> Result<R, AppError> {
+        self.ensure_chat_session()?;
+        self.authed_json_with_options(
+            method,
+            path,
+            body,
+            super::DEFAULT_REQUEST_TIMEOUT,
+            CHAT_MAX_RETRIES,
+        )
+        .await
+    }
+
+    /// 重发会产生副作用的聊天请求（建群）：不重试。
+    async fn chat_json_once<B: Serialize, R: serde::de::DeserializeOwned>(
         &self,
         method: Method,
         path: &str,
@@ -289,7 +311,7 @@ impl CloudSyncService {
         &self,
         request: &CreateGroupChatRequest,
     ) -> Result<ChatConversationSummary, AppError> {
-        self.chat_json(
+        self.chat_json_once(
             Method::POST,
             "/api/v1/chat/conversations/group",
             Some(request),

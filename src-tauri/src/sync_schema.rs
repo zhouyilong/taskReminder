@@ -76,6 +76,7 @@ pub(crate) const SYNC_TABLES: &[SyncTable] = &[
             added("project", "TEXT NOT NULL DEFAULT ''"),
             added("urgent", "INTEGER NOT NULL DEFAULT 0"),
             added("reminder_offsets", "TEXT"),
+            added("is_note", "INTEGER"),
         ],
         local_only: &["sticky_is_pinned"],
         create_sql: None,

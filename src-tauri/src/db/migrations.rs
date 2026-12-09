@@ -247,6 +247,11 @@ pub(super) fn migration_scripts() -> Vec<MigrationScript> {
             description: "add local api settings and cloud auth lost reason".to_string(),
             sql: include_str!("../../migrations/V3.2.3__add_local_api.sql"),
         },
+        MigrationScript {
+            version: "3.2.5".to_string(),
+            description: "add task note flag and network proxy setting".to_string(),
+            sql: include_str!("../../migrations/V3.2.5__add_task_note.sql"),
+        },
     ]
 }
 

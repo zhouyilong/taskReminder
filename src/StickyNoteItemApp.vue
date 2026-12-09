@@ -68,6 +68,26 @@
             </svg>
           </button>
           <button
+            class="paper-note-action note-kind"
+            :class="{ active: note.isNote }"
+            type="button"
+            :title="noteKindTitle"
+            :aria-label="noteKindTitle"
+            :aria-pressed="Boolean(note.isNote)"
+            @mousedown.stop.prevent
+            @click.stop="toggleNoteKind"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true" stroke="currentColor" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="9" y1="7" x2="19" y2="7"></line>
+              <line x1="9" y1="12" x2="19" y2="12"></line>
+              <line x1="9" y1="17" x2="19" y2="17"></line>
+              <circle cx="5" cy="7" r="0.6" fill="currentColor"></circle>
+              <circle cx="5" cy="12" r="0.6" fill="currentColor"></circle>
+              <circle cx="5" cy="17" r="0.6" fill="currentColor"></circle>
+              <line v-if="note.isNote" x1="3" y1="3" x2="21" y2="21"></line>
+            </svg>
+          </button>
+          <button
             class="paper-note-action"
             type="button"
             title="新增便签"
@@ -208,6 +228,39 @@
             </template>
             <template v-else-if="saveHint">{{ saveHint }}</template>
           </span>
+          <div v-if="note.dueAt" class="paper-note-reminder paper-note-due">
+            <DateTimeInput type="datetime-local" label="截止时间" :model-value="dueInputValue"
+              @update:model-value="value => saveDueTime(fromDatetimeLocal(value))" v-slot="{ toggle, open }">
+              <button
+                class="paper-note-reminder-trigger paper-note-due-trigger"
+                :class="{ 'is-overdue': duePhase === 'past' }"
+                type="button"
+                :title="dueTitle"
+                @mousedown.stop
+                aria-haspopup="dialog"
+                :aria-expanded="open"
+                @click.stop="toggle"
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true" stroke="currentColor" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M5 21V4"></path>
+                  <path d="M5 4h11l-2 4 2 4H5"></path>
+                </svg>
+                <span>截止 {{ dueLabel }}</span>
+              </button>
+            </DateTimeInput>
+            <button
+              class="paper-note-reminder-clear"
+              type="button"
+              title="清除截止时间"
+              @mousedown.stop
+              @click.stop="saveDueTime(null)"
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true" stroke="currentColor" fill="none" stroke-width="1.8" stroke-linecap="round">
+                <line x1="18" y1="6" x2="6" y2="18"></line>
+                <line x1="6" y1="6" x2="18" y2="18"></line>
+              </svg>
+            </button>
+          </div>
           <div class="paper-note-reminder">
             <DateTimeInput type="datetime-local" label="提醒时间" :model-value="reminderInputValue"
               @update:model-value="value => saveReminderTime(fromDatetimeLocal(value))" v-slot="{ toggle, open }">
@@ -338,6 +391,7 @@ let unlistenScaleChangedLegacy: UnlistenFn | null = null;
 let unlistenWindowOpacityChangedLegacy: UnlistenFn | null = null;
 let unlistenReminderUpdated: UnlistenFn | null = null;
 let unlistenColorUpdated: UnlistenFn | null = null;
+let unlistenNoteChanged: UnlistenFn | null = null;
 
 // 便签颜色（v2.1）：在 html/body 上加 sticky-color-<颜色>，覆盖纸面颜色令牌（Linux 不透明窗口的底色也随之改变）。
 const colorMenuOpen = ref(false);
@@ -498,6 +552,84 @@ const reminderPhase = computed(() => {
   }
   return date.getTime() > reminderClock.value ? "upcoming" as const : "past" as const;
 });
+
+const parseNoteTime = (value?: string | null) => {
+  if (!value) return null;
+  const time = Date.parse(value);
+  return Number.isNaN(time) ? null : new Date(time);
+};
+
+/** 今天只显示钟点，其他日子带月/日。 */
+const shortTimeLabel = (date: Date) => {
+  const now = new Date(reminderClock.value);
+  const timeText = `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+  const sameDay =
+    date.getFullYear() === now.getFullYear() && date.getMonth() === now.getMonth() && date.getDate() === now.getDate();
+  return sameDay ? timeText : `${date.getMonth() + 1}/${date.getDate()} ${timeText}`;
+};
+
+// 截止时间（v3.2.5）：便签上看得到、改得了，避免“便签上没时间、集合里却显示逾期”。
+const dueInputValue = computed(() => toDatetimeLocal(note.value?.dueAt));
+const parsedDue = computed(() => parseNoteTime(note.value?.dueAt));
+const duePhase = computed(() => {
+  const date = parsedDue.value;
+  if (!date) return "empty" as const;
+  return date.getTime() > reminderClock.value ? ("upcoming" as const) : ("past" as const);
+});
+const dueLabel = computed(() => (parsedDue.value ? shortTimeLabel(parsedDue.value) : ""));
+const dueTitle = computed(() => {
+  const date = parsedDue.value;
+  if (!date) return "截止时间";
+  const text = date.toLocaleString("zh-CN", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
+  return duePhase.value === "past" ? `已逾期：${text} 截止（点击修改）` : `截止时间：${text}（点击修改）`;
+});
+
+let dueSaveSeq = 0;
+const saveDueTime = async (dueAt: string | null) => {
+  if (!note.value) return;
+  const taskId = note.value.taskId;
+  const previous = note.value.dueAt ?? null;
+  if (previous === dueAt) return;
+  const seq = ++dueSaveSeq;
+  note.value = { ...note.value, dueAt };
+  try {
+    await api.updateStickyNoteDue({ taskId, dueAt });
+  } catch (error) {
+    if (seq === dueSaveSeq && note.value?.taskId === taskId) {
+      note.value = { ...note.value, dueAt: previous };
+    }
+    alert(`设置截止时间失败：${error instanceof Error ? error.message : String(error)}`);
+  }
+};
+
+// 记事便签（v3.2.5）：不进入便签集合与待办。
+const noteKindTitle = computed(() =>
+  note.value?.isNote ? "记事便签：点击加入便签集合（转为待办）" : "移出便签集合（转为记事，不再作为待办）"
+);
+const toggleNoteKind = async () => {
+  if (!note.value) return;
+  const taskId = note.value.taskId;
+  const next = !note.value.isNote;
+  note.value = { ...note.value, isNote: next };
+  try {
+    await api.setTaskNote(taskId, next);
+  } catch (error) {
+    if (note.value?.taskId === taskId) note.value = { ...note.value, isNote: !next };
+    alert(`操作失败：${error instanceof Error ? error.message : String(error)}`);
+  }
+};
+
+/** 其他窗口改了这张便签的类型、截止或提醒时：只同步这几项，不动正在编辑的标题与正文。 */
+const syncNoteMeta = async (taskId: string) => {
+  if (!note.value || note.value.taskId !== taskId) return;
+  try {
+    const fresh = await api.getStickyNote(taskId);
+    if (!fresh || !note.value || note.value.taskId !== taskId) return;
+    note.value = { ...note.value, isNote: fresh.isNote, dueAt: fresh.dueAt ?? null, reminderTime: fresh.reminderTime ?? null };
+  } catch (error) {
+    console.warn("[sticky-note-item] 刷新便签信息失败", error);
+  }
+};
 
 const reminderLabel = computed(() => {
   const date = parsedReminder.value;
@@ -1186,6 +1318,9 @@ onMounted(async () => {
         };
       }
     );
+    unlistenNoteChanged = await listen<string>("sticky-note-changed", event => {
+      if (typeof event.payload === "string") void syncNoteMeta(event.payload);
+    });
     unlistenColorUpdated = await listen<{ taskId: string; color: string }>("sticky-note-color-updated", event => {
       if (note.value && event.payload.taskId === note.value.taskId) {
         note.value = { ...note.value, color: event.payload.color };
@@ -1298,6 +1433,7 @@ onBeforeUnmount(() => {
   unlistenPrepareQuit?.();
   unlistenUpdaterStatus?.();
   unlistenColorUpdated?.();
+  unlistenNoteChanged?.();
   unlistenFocus?.();
   window.clearTimeout(copyStateTimer);
   window.removeEventListener("mousedown", closeColorMenu);

@@ -378,7 +378,7 @@ const SELECT_SYNC_TASK_SQL: &str =
     "SELECT id, description, type, status, created_at, completed_at, reminder_time,
             updated_at, deleted_at, sticky_content, sticky_pos_x, sticky_pos_y, sticky_is_open,
             sticky_width, sticky_height, tags, priority, due_at, sticky_color, sort_order,
-            project, urgent, reminder_offsets
+            project, urgent, reminder_offsets, is_note
      FROM tasks";
 
 const SELECT_SYNC_RECURRING_SQL: &str =
@@ -472,6 +472,12 @@ fn sync_task_from_row(row: &rusqlite::Row<'_>) -> Result<SyncTaskRow, rusqlite::
         project: row.get::<_, Option<String>>(20)?.unwrap_or_default(),
         urgent: row.get::<_, Option<i64>>(21)?.unwrap_or(0) != 0,
         reminder_offsets: Presence::from_option(row.get(22)?),
+        // 记事只有“是”与 NULL 两种规范形式（与服务端一致），比较回声时 0 与 NULL 不算变化。
+        is_note: if row.get::<_, Option<i64>>(23)?.unwrap_or(0) != 0 {
+            Presence::Value(true)
+        } else {
+            Presence::Null
+        },
     })
 }
 
@@ -553,8 +559,8 @@ fn upsert_sync_task(conn: &Connection, row: &SyncTaskRow) -> Result<(), AppError
             id, description, type, status, created_at, completed_at, reminder_time,
             updated_at, deleted_at, sticky_content, sticky_pos_x, sticky_pos_y, sticky_is_open,
             sticky_width, sticky_height, tags, priority, due_at, sticky_color, sort_order,
-            project, urgent, reminder_offsets
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23)
+            project, urgent, reminder_offsets, is_note
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)
         ON CONFLICT(id) DO UPDATE SET
             description = excluded.description,
             type = excluded.type,
@@ -577,7 +583,8 @@ fn upsert_sync_task(conn: &Connection, row: &SyncTaskRow) -> Result<(), AppError
             sort_order = excluded.sort_order,
             project = excluded.project,
             urgent = excluded.urgent,
-            reminder_offsets = excluded.reminder_offsets",
+            reminder_offsets = excluded.reminder_offsets,
+            is_note = excluded.is_note",
         params![
             row.id,
             row.description,
@@ -602,6 +609,7 @@ fn upsert_sync_task(conn: &Connection, row: &SyncTaskRow) -> Result<(), AppError
             row.project,
             i64::from(row.urgent),
             row.reminder_offsets.as_option(),
+            row.note_flag().then_some(1i64),
         ],
     )?;
     Ok(())

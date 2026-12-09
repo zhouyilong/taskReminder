@@ -627,6 +627,33 @@ pub fn set_task_urgent(
     Ok(changed)
 }
 
+/// 转为记事或待办（v3.2.5）。
+#[tauri::command]
+pub fn set_task_note(
+    app: tauri::AppHandle,
+    state: State<AppState>,
+    id: String,
+    is_note: bool,
+) -> ApiResult<bool> {
+    let changed = into_api(set_task_note_via_app(&app, state.inner(), &id, is_note))?;
+    Ok(changed)
+}
+
+pub(crate) fn set_task_note_via_app(
+    app: &tauri::AppHandle,
+    state: &AppState,
+    id: &str,
+    is_note: bool,
+) -> Result<bool, AppError> {
+    let changed = state.db.set_task_note(id, is_note)?;
+    if changed {
+        let _ = app.emit("data-updated", ());
+        let _ = app.emit("sticky-note-changed", id.to_string());
+        state.sync.notify_local_change()?;
+    }
+    Ok(changed)
+}
+
 /// 四象限拖动（v3.2.2）：同时写入优先级与加急。
 #[tauri::command]
 pub fn set_task_quadrant(

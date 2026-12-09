@@ -4147,7 +4147,7 @@ checksum = "adb6935a6f5c20170eeceb1a3835a49e12e19d792f6dd344ccc76a985ca5a6ca"
 
 [[package]]
 name = "task_reminder_app"
-version = "3.2.4"
+version = "3.2.5"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -4156,7 +4156,9 @@ dependencies = [
  "dirs-next",
  "fs2",
  "futures-util",
+ "http",
  "http-body-util",
+ "hyper-util",
  "keyring",
  "r2d2",
  "r2d2_sqlite",
@@ -4185,7 +4187,7 @@ dependencies = [
 
 [[package]]
 name = "task_reminder_core"
-version = "3.2.4"
+version = "3.2.5"
 dependencies = [
  "chrono",
  "semver",

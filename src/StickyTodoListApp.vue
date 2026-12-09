@@ -185,6 +185,13 @@
       >
         <button class="todo-sticky-menu-item" type="button" role="menuitem" @click="copyRowTitle">复制标题</button>
         <button class="todo-sticky-menu-item" type="button" role="menuitem" @click="openRowNote">打开便签</button>
+        <button
+          class="todo-sticky-menu-item"
+          type="button"
+          role="menuitem"
+          title="转为记事：不再作为待办，仍可在主界面便签页和桌面上查看"
+          @click="moveRowToNotes"
+        >移出便签集合</button>
       </div>
       <div v-if="message" class="todo-sticky-toast" :class="{ 'is-error': messageIsError }" role="status">{{ message }}</div>
     </article>
@@ -405,6 +412,23 @@ const openRowNote = () => {
   const item = rowMenu.item;
   closeRowMenu();
   if (item) void openTask(item.task);
+};
+
+// 转为记事便签（v3.2.5）：从清单中移除，仍在主界面便签页与桌面上。
+const moveRowToNotes = async () => {
+  const item = rowMenu.item;
+  closeRowMenu();
+  if (!item) return;
+  const id = item.task.id;
+  const previous = tasks.value;
+  tasks.value = tasks.value.filter(task => task.id !== id);
+  try {
+    await api.setTaskNote(id, true);
+    showMessage("已转为记事，可在主界面便签页找到");
+  } catch (error) {
+    tasks.value = previous;
+    showMessage(`移出失败：${errorMessage(error)}`, true);
+  }
 };
 
 const handleMenuKeydown = (event: KeyboardEvent) => {

@@ -1,9 +1,14 @@
-import { API_BASE, ApiError, request, type QueryValue } from "./client";
+import { API_BASE, ApiError, authorizedFetch, request, type QueryValue } from "./client";
 import type {
   AdminOverview,
   AdminUserSummary,
   AuditLogEntry,
   AuthTokenResponse,
+  ChatContact,
+  ChatConversation,
+  ChatMessage,
+  ChatMessagePage,
+  HealthInfo,
   DataBatchAction,
   DataBatchResponse,
   PagedResponse,
@@ -165,3 +170,27 @@ export function uploadRelease(
     xhr.send(form);
   });
 }
+
+// ---------- 在线聊天（v3.2.5：以当前登录账号收发，便于联调测试） ----------
+const conversationPath = (id: string) => `/chat/conversations/${encodeURIComponent(id)}`;
+
+export const chatApi = {
+  health: () => request<HealthInfo>("GET", "/health", { anonymous: true }),
+  contacts: () => request<ChatContact[]>("GET", "/chat/contacts"),
+  conversations: () => request<ChatConversation[]>("GET", "/chat/conversations"),
+  messages: (id: string, query: { beforeId?: number; afterId?: number; limit?: number } = {}) =>
+    request<ChatMessagePage>("GET", `${conversationPath(id)}/messages`, { query }),
+  send: (id: string, content: string, clientMsgId: string, replyToId: number | null = null) =>
+    request<ChatMessage>("POST", `${conversationPath(id)}/messages`, { body: { content, clientMsgId, replyToId } }),
+  recall: (id: string, messageId: number) =>
+    request<ChatMessage>("POST", `${conversationPath(id)}/messages/${messageId}/recall`),
+  markRead: (id: string, lastReadMsgId: number) =>
+    request<unknown>("POST", `${conversationPath(id)}/read`, { body: { lastReadMsgId } }),
+  openDirect: (peerUserId: string) =>
+    request<ChatConversation>("POST", "/chat/conversations/direct", { body: { peerUserId } }),
+  createGroup: (name: string, memberIds: string[]) =>
+    request<ChatConversation>("POST", "/chat/conversations/group", { body: { name, memberIds } }),
+  /** 打开实时事件流（与桌面端同一条 `/sync/events`）。 */
+  events: (signal: AbortSignal) =>
+    authorizedFetch("/sync/events", { headers: { Accept: "text/event-stream" }, signal, cache: "no-store" })
+};

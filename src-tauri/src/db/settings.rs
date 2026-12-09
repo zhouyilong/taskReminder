@@ -253,6 +253,30 @@ impl DbManager {
         Ok(())
     }
 
+    /// 网络代理模式（v3.2.5，本机设置）：`system` 跟随系统、`none` 不使用代理。
+    pub fn network_proxy_mode(&self) -> Result<crate::http::ProxyMode, AppError> {
+        let conn = self.get_settings_conn()?;
+        let value: Option<String> = conn
+            .query_row(
+                "SELECT network_proxy_mode FROM settings WHERE id = 1",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(crate::http::ProxyMode::parse(
+            value.as_deref().unwrap_or(""),
+        ))
+    }
+
+    pub fn save_network_proxy_mode(&self, mode: crate::http::ProxyMode) -> Result<(), AppError> {
+        let conn = self.get_settings_conn()?;
+        conn.execute(
+            "UPDATE settings SET network_proxy_mode = ? WHERE id = 1",
+            params![mode.as_str()],
+        )?;
+        Ok(())
+    }
+
     pub fn load_settings(&self) -> Result<AppSettings, AppError> {
         let conn = self.get_settings_conn()?;
         let sql = "SELECT auto_start_enabled, sound_enabled, snooze_minutes,

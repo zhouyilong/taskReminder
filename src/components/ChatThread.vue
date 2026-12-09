@@ -137,7 +137,7 @@
             <div v-if="item.status === 'sending'" class="chat-send-state">发送中…</div>
             <div v-else class="chat-send-state is-failed" role="alert">
               <span>{{ item.error || "发送失败" }}</span>
-              <button class="chat-action is-danger" type="button" :disabled="!online" @click="retry(conversation.id, item.clientMsgId)">重试</button>
+              <button class="chat-action is-danger" type="button" @click="retry(conversation.id, item.clientMsgId)">重试</button>
               <button class="chat-action" type="button" @click="discardPending(conversation.id, item.clientMsgId)">删除</button>
             </div>
           </div>
@@ -158,7 +158,7 @@
           class="chat-input"
           rows="1"
           :disabled="Boolean(blockedReason)"
-          :placeholder="blockedReason || '输入消息，Enter 发送，Shift+Enter 换行'"
+          :placeholder="blockedReason || (online ? '输入消息，Enter 发送，Shift+Enter 换行' : '连接中断，仍可发送：发送失败的消息会在恢复连接后自动重发')"
           aria-label="消息内容"
           @keydown.enter="onEnter"
           @keydown.esc="onEscape"
@@ -256,7 +256,6 @@ const draft = computed({
 });
 const length = computed(() => Array.from(draft.value).length);
 const blockedReason = computed(() => {
-  if (!online.value) return "云端已离线，暂不可发送消息";
   if (props.conversation.kind === "direct" && !props.conversation.peer) return "对方账号已删除，无法发送消息";
   return "";
 });

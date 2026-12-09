@@ -191,6 +191,7 @@ fn sample_task(id: &str, desc: &str, updated_at: &str, deleted_at: Option<&str>)
         project: "v3".to_string(),
         urgent: false,
         reminder_offsets: task_reminder_core::presence::Presence::Null,
+        is_note: task_reminder_core::presence::Presence::Null,
     }
 }
 

@@ -87,6 +87,25 @@ pub fn cloud_reconnect(state: State<AppState>, force: Option<bool>) -> ApiResult
     into_api(state.sync.get_status())
 }
 
+/// 网络代理模式与访问云端时实际使用的代理（v3.2.5）。
+#[tauri::command]
+pub fn get_network_status(state: State<AppState>) -> ApiResult<crate::http::NetworkStatus> {
+    into_api(state.sync.network_status())
+}
+
+/// 修改网络代理模式（`system` / `none`），立即生效。
+#[tauri::command]
+pub fn set_network_proxy_mode(
+    state: State<AppState>,
+    mode: String,
+) -> ApiResult<crate::http::NetworkStatus> {
+    into_api(
+        state
+            .sync
+            .set_proxy_mode(crate::http::ProxyMode::parse(&mode)),
+    )
+}
+
 #[tauri::command]
 pub async fn cloud_update_profile(
     state: State<'_, AppState>,

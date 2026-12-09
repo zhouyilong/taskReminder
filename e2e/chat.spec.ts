@@ -111,7 +111,8 @@ test("实时新消息、撤回与离线降级", async ({ chat }) => {
   await expect(chat.locator(".chat-notice")).toHaveText("爱丽丝 撤回了一条消息");
 
   await emit(chat, "cloud-status", { ...cloud, state: "offline", pendingCount: 0, serverUrl: "https://tasks.example.test" });
-  await expect(chat.locator(".chat-banner")).toContainText("暂不可发送消息");
+  // v3.2.5 起离线时仍可发送，失败的消息在连接恢复后自动重发。
+  await expect(chat.locator(".chat-banner")).toContainText("消息仍可发送");
 });
 
 test("建群后可打开群设置", async ({ chat }) => {

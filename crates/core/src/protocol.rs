@@ -22,11 +22,14 @@ pub const SYNC_FEATURE_TASK_REMINDER_OFFSETS: &str = "task.reminderOffsets";
 pub const SYNC_FEATURE_RECURRING_REPEAT_OPTIONS: &str = "recurring.repeatOptions";
 /// v3.2.2：计时记录同步表（`time_sessions`）。客户端只在服务端声明支持时推送计时记录。
 pub const SYNC_FEATURE_TIME_SESSIONS: &str = "time.sessions";
+/// v3.2.5：记事便签（`tasks.is_note`）。
+pub const SYNC_FEATURE_TASK_NOTE: &str = "task.note";
 /// 本版本服务端支持的同步字段，经健康接口 `syncFeatures` 声明；客户端据此决定云端模式下能否使用对应功能。
 pub const SYNC_FEATURES: &[&str] = &[
     SYNC_FEATURE_TASK_REMINDER_OFFSETS,
     SYNC_FEATURE_RECURRING_REPEAT_OPTIONS,
     SYNC_FEATURE_TIME_SESSIONS,
+    SYNC_FEATURE_TASK_NOTE,
 ];
 
 /// `tasks.reminder_offsets` 的最大字节数（JSON 整数数组）。
@@ -278,6 +281,9 @@ pub struct SyncTaskRow {
     /// 多次提醒的提前量（v3.2.0，JSON 整数数组，单位分钟）；数据库原样存取，同步层不解析。
     #[serde(default, skip_serializing_if = "Presence::is_absent")]
     pub reminder_offsets: Presence<String>,
+    /// 记事便签（v3.2.5）；缺省时保留库里的现值，库里为 NULL 视为待办。
+    #[serde(default, skip_serializing_if = "Presence::is_absent")]
+    pub is_note: Presence<bool>,
 }
 
 fn default_sticky_pos_x() -> f64 {
@@ -319,6 +325,12 @@ impl SyncTaskRow {
     /// 缺省的新增列继承库里现有行的值（见 [`Presence`]）。
     pub fn inherit_absent_from(&mut self, existing: &SyncTaskRow) {
         self.reminder_offsets.inherit(&existing.reminder_offsets);
+        self.is_note.inherit(&existing.is_note);
+    }
+
+    /// 是否记事便签（`NULL` 与缺省都视为待办）。
+    pub fn note_flag(&self) -> bool {
+        matches!(self.is_note, Presence::Value(true))
     }
 
     /// 校验新增列的格式与长度，返回不合格的原因。
@@ -712,6 +724,7 @@ mod tests {
             project: String::new(),
             urgent: false,
             reminder_offsets: Presence::Null,
+            is_note: Presence::Null,
         }
     }
 
@@ -755,6 +768,24 @@ mod tests {
         .unwrap();
         cleared.inherit_absent_from(&existing);
         assert_eq!(cleared.reminder_offsets, Presence::Null);
+    }
+
+    #[test]
+    fn legacy_rows_keep_the_note_flag() {
+        let mut incoming: SyncTaskRow = serde_json::from_str(LEGACY_TASK_JSON).unwrap();
+        assert!(incoming.is_note.is_absent());
+        assert!(!incoming.note_flag());
+        let mut existing = make_task("t-1", 0);
+        existing.is_note = Presence::Value(true);
+        incoming.inherit_absent_from(&existing);
+        assert!(incoming.note_flag());
+
+        let explicit: SyncTaskRow = serde_json::from_str(
+            &LEGACY_TASK_JSON.replace(r#""urgent": true"#, r#""urgent": true, "isNote": false"#),
+        )
+        .unwrap();
+        assert_eq!(explicit.is_note, Presence::Value(false));
+        assert!(SYNC_FEATURES.contains(&SYNC_FEATURE_TASK_NOTE));
     }
 
     #[test]

@@ -1045,6 +1045,7 @@ mod tests {
                 project: String::new(),
                 urgent: false,
                 reminder_offsets: None,
+                is_note: Default::default(),
             }],
             recurring_tasks: vec![weekly, monthly, interval, paused],
             reminder_records: Vec::new(),
@@ -1203,6 +1204,7 @@ mod tests {
             project: String::new(),
             urgent: false,
             reminder_offsets: None,
+            is_note: Default::default(),
         };
         let backup = BackupFile {
             app: BACKUP_APP_ID.to_string(),

@@ -3889,6 +3889,17 @@ html.sticky-note-mode.is-linux .paper-note {
   color: var(--sticky-title);
 }
 
+/* 截止时间（v3.2.5）：有截止时间时常驻显示，逾期时标红。 */
+.paper-note-due .paper-note-reminder-trigger.paper-note-due-trigger {
+  opacity: 1;
+}
+
+.paper-note-due-trigger.is-overdue {
+  border: 1px solid var(--danger-border);
+  color: var(--danger-text);
+  background: var(--danger-soft);
+}
+
 .paper-note-save-hint {
   font-size: calc(11px * var(--sticky-ui-scale));
   color: var(--sticky-text-faint);
@@ -5994,6 +6005,17 @@ button.task-tag:disabled {
   align-items: center;
   gap: 8px;
   max-width: 100%;
+}
+
+/* 记事便签标记（v3.2.5） */
+.sticky-note-kind {
+  flex: none;
+  height: 18px;
+  padding: 0 6px;
+  font-size: 11px;
+  color: var(--violet-text);
+  border-color: var(--violet-border);
+  background: var(--violet-soft);
 }
 
 .sticky-color-filter {
