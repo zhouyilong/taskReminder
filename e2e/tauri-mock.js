@@ -123,7 +123,7 @@
   const seed = rawSeed ? (rawSeed.withDefaults ? { ...defaultSeed(), ...rawSeed } : rawSeed) : defaultSeed();
   const state = {
     updater: {
-      revision: 0, phase: "idle", release: null, currentVersion: "3.2.3",
+      revision: 0, phase: "idle", release: null, currentVersion: "3.2.4",
       serverUrl: "https://updates.example.test", secureTransport: true, platformSupported: true,
       lastCheckAt: null, downloadedBytes: 0, error: null, ...(seed.updater ?? {})
     },
@@ -264,6 +264,9 @@
     });
     return {
       enabled: true,
+      features: ["chat.hide", "chat.search"],
+      hidden: [],
+      digest: { items: [], totalMessages: 0, totalConversations: 0, popup: false },
       preferences: { notificationEnabled: true, soundEnabled: true },
       contacts,
       conversations: [
@@ -286,7 +289,10 @@
     if (!found) throw "会话不存在";
     return found;
   };
-  const chatMessagesOf = id => chat.messages.filter(item => item.conversationId === id).sort((a, b) => a.id - b.id);
+  const chatMessagesOf = id =>
+    chat.messages
+      .filter(item => item.conversationId === id && !chat.hidden.includes(item.id))
+      .sort((a, b) => a.id - b.id);
   const chatSummary = item => {
     const messages = chatMessagesOf(item.id);
     const last = messages[messages.length - 1] ?? null;
@@ -723,7 +729,7 @@
     }),
     cloud_test_connection: () => ({
       status: "ok",
-      version: "3.2.3",
+      version: "3.2.4",
       schemaVersion: "3.0.0",
       syncFeatures: ["task.reminderOffsets", "recurring.repeatOptions", "time.sessions"]
     }),
@@ -758,6 +764,12 @@
       state.cloud.nickname = "";
       state.cloud.role = "";
       state.settings.appMode = "local";
+      emit("cloud-status", commands.get_cloud_status());
+      return commands.get_cloud_status();
+    },
+    cloud_reconnect: () => {
+      state.cloud.state = "connected";
+      state.cloud.lastSyncTime = now();
       emit("cloud-status", commands.get_cloud_status());
       return commands.get_cloud_status();
     },
@@ -921,7 +933,7 @@
     list_backups: () => ({ backups: [], dir: "" }),
     create_backup_now: () => null,
     open_backup_dir: () => null,
-    "plugin:app|version": () => "3.2.3",
+    "plugin:app|version": () => "3.2.4",
     "plugin:app|name": () => "任务提醒",
     "plugin:event|listen": ({ event, handler }) => {
       const list = listeners.get(event) ?? [];
@@ -949,8 +961,8 @@
     acknowledge_updater_quit: () => null,
     admin_list_releases: () => state.releases,
     admin_pick_release_file: () => ({
-      path: "/mock/任务提醒_3.2.3_x64_zh-CN.msi",
-      fileName: "任务提醒_3.2.3_x64_zh-CN.msi", fileSize: 2048, guessedVersion: "3.2.3"
+      path: "/mock/任务提醒_3.2.4_x64_zh-CN.msi",
+      fileName: "任务提醒_3.2.4_x64_zh-CN.msi", fileSize: 2048, guessedVersion: "3.2.4"
     }),
     admin_upload_release: ({ upload }) => {
       const release = {
@@ -971,7 +983,7 @@
     admin_delete_release: ({ id }) => {
       state.releases = state.releases.filter(entry => entry.id !== id);
     },
-    chat_check_availability: () => chat.enabled,
+    chat_check_availability: () => ({ enabled: chat.enabled, features: chat.features }),
     chat_list_contacts: () => chat.contacts,
     chat_list_conversations: () => chat.conversations.map(chatSummary),
     chat_get_conversation: ({ conversationId }) => chatDetail(conversationId),
@@ -1007,8 +1019,18 @@
     chat_dissolve_group: ({ conversationId }) => {
       chat.conversations = chat.conversations.filter(item => item.id !== conversationId);
     },
-    chat_list_messages: ({ conversationId, beforeId, afterId, limit = 50 }) => {
+    chat_list_messages: ({ conversationId, beforeId, afterId, aroundId, limit = 50 }) => {
       let messages = chatMessagesOf(conversationId);
+      if (aroundId !== undefined) {
+        const olderLimit = limit - Math.floor(limit / 2);
+        const older = messages.filter(item => item.id <= aroundId);
+        const newer = messages.filter(item => item.id > aroundId);
+        return {
+          messages: [...older.slice(-olderLimit), ...newer.slice(0, Math.floor(limit / 2))],
+          hasMore: older.length > olderLimit,
+          hasNewer: newer.length > Math.floor(limit / 2)
+        };
+      }
       if (afterId !== undefined) {
         messages = messages.filter(item => item.id > afterId);
         return { messages: messages.slice(0, limit), hasMore: messages.length > limit };
@@ -1042,6 +1064,31 @@
       Object.assign(findChat(conversationId), { lastReadMsgId: payload.lastReadMsgId, unreadCount: 0 });
       return { conversationId, lastReadMsgId: payload.lastReadMsgId, unreadCount: 0 };
     },
+    chat_search_messages: ({ conversationId, keyword, beforeId, limit = 20 }) => {
+      const terms = keyword.toLowerCase().split(/\s+/).filter(Boolean);
+      const matched = chatMessagesOf(conversationId)
+        .filter(item => !item.recalledAt && item.msgType === "text")
+        .filter(item => terms.every(term => item.content.toLowerCase().includes(term)))
+        .filter(item => beforeId === undefined || item.id < beforeId)
+        .reverse();
+      return { messages: matched.slice(0, limit), hasMore: matched.length > limit };
+    },
+    chat_hide_messages: ({ conversationId, payload }) => {
+      const ids = chatMessagesOf(conversationId).map(item => item.id).filter(id => payload.messageIds.includes(id));
+      chat.hidden.push(...ids);
+      return { conversationId, messageIds: ids };
+    },
+    chat_clear_conversation: ({ conversationId }) => {
+      const messages = chatMessagesOf(conversationId);
+      const clearedBeforeId = messages[messages.length - 1]?.id ?? 0;
+      chat.hidden.push(...messages.map(item => item.id));
+      Object.assign(findChat(conversationId), { unreadCount: 0, lastReadMsgId: clearedBeforeId });
+      return { conversationId, clearedBeforeId };
+    },
+    chat_alert_snapshot: () => chat.digest,
+    chat_alert_open: () => null,
+    chat_alert_dismiss: () => null,
+    chat_alert_mark_seen: () => null,
     chat_get_preferences: () => chat.preferences,
     chat_set_preferences: ({ preferences }) => {
       chat.preferences = preferences;

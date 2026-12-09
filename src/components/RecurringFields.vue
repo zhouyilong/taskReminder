@@ -66,8 +66,8 @@
     <select class="select" v-model.number="draft.scheduleDay" aria-label="农历日期" style="width: 84px">
       <option v-for="day in LUNAR_DAY_OPTIONS" :key="day.value" :value="day.value">{{ day.label }}</option>
     </select>
-    <label><input type="checkbox" v-model="draft.lunarLeap" /> 闰月</label>
-    <label v-if="!draft.lunarLeap"><input type="checkbox" v-model="draft.lunarIncludeLeap" /> 闰月也提醒</label>
+    <label class="recurring-check"><input type="checkbox" v-model="draft.lunarLeap" /> 闰月</label>
+    <label v-if="!draft.lunarLeap" class="recurring-check"><input type="checkbox" v-model="draft.lunarIncludeLeap" /> 闰月也提醒</label>
     <label class="field-label">时间</label>
     <DateTimeInput type="time" v-model="draft.scheduleTime" label="循环提醒时间" style="width: 140px" />
     <label class="field-label">起始年份</label>
@@ -120,7 +120,7 @@
     </select>
   </template>
   <template v-if="workdayOnlyAvailable">
-    <label class="recurring-workday-only" :title="WORKDAY_ONLY_HINT">
+    <label class="recurring-check" :title="WORKDAY_ONLY_HINT">
       <input type="checkbox" v-model="draft.workdayOnly" /> 仅法定工作日生效
     </label>
     <span v-if="draft.workdayOnly" class="field-hint">{{ workdayOnlyHint }}</span>
@@ -247,10 +247,22 @@ onBeforeUnmount(() => {
   flex-basis: 100%;
 }
 
-.recurring-workday-only {
+/* 与 .field-label / .field-hint 同级的字号，避免复选框文字比周围控件大一号（v3.2.4）。 */
+.recurring-check {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
+  color: var(--text-muted);
+  font-size: var(--font-meta);
+  font-weight: 600;
+  line-height: 1.2;
   white-space: nowrap;
+  cursor: pointer;
+}
+
+.recurring-check input {
+  width: 14px;
+  height: 14px;
+  margin: 0;
 }
 </style>

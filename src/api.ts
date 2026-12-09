@@ -46,6 +46,9 @@ import type {
   ChatConversationDetail,
   ChatMessage,
   ChatMessagePage,
+  ChatSearchPage,
+  ChatServerInfo,
+  ChatDigestView,
   ChatPreferences,
   ChatReadState
 } from "./types";
@@ -485,7 +488,11 @@ export const api = {
     return invoke("admin_delete_user", { userId });
   },
   // ---------- 在线聊天（仅云端登录态） ----------
-  async chatCheckAvailability(): Promise<boolean> {
+  /** 立即重连云端（v3.2.4）；`force` 为假时只在离线时重连。 */
+  async cloudReconnect(force = true): Promise<CloudStatus> {
+    return invoke("cloud_reconnect", { force });
+  },
+  async chatCheckAvailability(): Promise<ChatServerInfo> {
     return invoke("chat_check_availability");
   },
   async chatListContacts(): Promise<ChatContact[]> {
@@ -520,9 +527,37 @@ export const api = {
   },
   async chatListMessages(
     conversationId: string,
-    cursor: { beforeId?: number; afterId?: number; limit?: number } = {}
+    cursor: { beforeId?: number; afterId?: number; aroundId?: number; limit?: number } = {}
   ): Promise<ChatMessagePage> {
     return invoke("chat_list_messages", { conversationId, ...cursor });
+  },
+  /** 历史消息搜索（v3.2.4），最新的在前。 */
+  async chatSearchMessages(
+    conversationId: string,
+    keyword: string,
+    cursor: { beforeId?: number; limit?: number } = {}
+  ): Promise<ChatSearchPage> {
+    return invoke("chat_search_messages", { conversationId, keyword, ...cursor });
+  },
+  /** 删除消息，只对自己（v3.2.4）。 */
+  async chatHideMessages(conversationId: string, messageIds: number[]): Promise<{ conversationId: string; messageIds: number[] }> {
+    return invoke("chat_hide_messages", { conversationId, payload: { messageIds } });
+  },
+  /** 清空聊天记录，只对自己（v3.2.4）。 */
+  async chatClearConversation(conversationId: string): Promise<{ conversationId: string; clearedBeforeId: number }> {
+    return invoke("chat_clear_conversation", { conversationId });
+  },
+  async chatAlertSnapshot(): Promise<ChatDigestView> {
+    return invoke("chat_alert_snapshot");
+  },
+  async chatAlertOpen(conversationId: string | null = null): Promise<void> {
+    return invoke("chat_alert_open", { conversationId });
+  },
+  async chatAlertDismiss(): Promise<void> {
+    return invoke("chat_alert_dismiss");
+  },
+  async chatAlertMarkSeen(conversationId: string): Promise<void> {
+    return invoke("chat_alert_mark_seen", { conversationId });
   },
   async chatSendMessage(
     conversationId: string,

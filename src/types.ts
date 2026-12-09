@@ -234,6 +234,8 @@ export interface CloudStatus {
   merge?: CloudMergeProgress | null;
   /** 登录失效的原因与时间（v3.2.3）；已登录时为空。 */
   authLostReason?: string;
+  /** 离线时下次自动重连的时间（Unix 毫秒，v3.2.4）。 */
+  retryAt?: number | null;
 }
 
 export interface CloudMergeProgress {
@@ -532,6 +534,38 @@ export interface ChatConversationDetail {
 export interface ChatMessagePage {
   messages: ChatMessage[];
   hasMore: boolean;
+  /** v3.2.4：按 `aroundId` 取上下文时，后面是否还有更新的消息。 */
+  hasNewer?: boolean;
+}
+
+/** v3.2.4：历史消息搜索结果，最新的在前。 */
+export interface ChatSearchPage {
+  messages: ChatMessage[];
+  hasMore: boolean;
+}
+
+/** 服务端的聊天能力（v3.2.4）。 */
+export interface ChatServerInfo {
+  enabled: boolean;
+  /** `chat.hide`（删除、清空）、`chat.search`（历史搜索与上下文定位）。 */
+  features: string[];
+}
+
+/** 聊天“新消息”卡片中的一个会话（v3.2.4）。 */
+export interface ChatDigestItem {
+  conversationId: string;
+  name: string;
+  kind: ChatConversationKind;
+  count: number;
+  preview: string;
+}
+
+export interface ChatDigestView {
+  items: ChatDigestItem[];
+  totalMessages: number;
+  totalConversations: number;
+  /** 是否显示“新消息”卡片。 */
+  popup: boolean;
 }
 
 export interface ChatReadState {
@@ -566,7 +600,9 @@ export type ChatEvent =
   | { type: "message_recalled"; conversationId: string; messageId: number; recalledBy: string; recalledAt: string }
   | { type: "conversation_updated"; conversationId: string; change: ChatConversationChange }
   | { type: "conversation_read"; conversationId: string; userId: string; lastReadMsgId: number }
-  | { type: "presence_changed"; userId: string; online: boolean };
+  | { type: "presence_changed"; userId: string; online: boolean }
+  | { type: "messages_hidden"; conversationId: string; messageIds: number[] }
+  | { type: "conversation_cleared"; conversationId: string; clearedBeforeId: number };
 
 /** 计时记录（v3.2.2）：一个已结束的番茄钟专注段或正计时。 */
 export type TimeSessionKind = "POMODORO" | "STOPWATCH" | string;

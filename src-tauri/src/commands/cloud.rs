@@ -80,6 +80,13 @@ pub async fn cloud_sync_now(state: State<'_, AppState>) -> ApiResult<CloudStatus
     into_api(state.sync.get_status())
 }
 
+/// 立即重连云端（v3.2.4）。`force` 为假时只在离线时重连（窗口激活、网络恢复时由前端调用）。
+#[tauri::command]
+pub fn cloud_reconnect(state: State<AppState>, force: Option<bool>) -> ApiResult<CloudStatus> {
+    into_api(state.sync.reconnect_now(force.unwrap_or(true)))?;
+    into_api(state.sync.get_status())
+}
+
 #[tauri::command]
 pub async fn cloud_update_profile(
     state: State<'_, AppState>,

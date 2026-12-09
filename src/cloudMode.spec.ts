@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
+import { formatRetryHint,
   buildModeBadge,
   formatMergeProgress,
   formatBusinessCountsSummary,
@@ -82,7 +82,21 @@ describe("buildModeBadge", () => {
     );
     expect(badge.label).toBe("云端 · 已离线（3 条待同步）");
     expect(badge.tone).toBe("offline");
-    expect(badge.action).toBe("switch-local");
+    expect(badge.action).toBe("reconnect");
+  });
+
+  it("offline badge tells when it will reconnect automatically", () => {
+    const status = baseStatus({
+      mode: "cloud",
+      state: "offline",
+      loggedIn: true,
+      username: "alice",
+      error: "连接超时",
+      retryAt: 10_000
+    });
+    expect(buildModeBadge(status, { now: 2_500 }).title).toBe("连接超时\n8 秒后自动重连\n点击立即重连");
+    expect(formatRetryHint(10_000, 12_000)).toBe("正在自动重连…");
+    expect(formatRetryHint(null, 0)).toBe("");
   });
 });
 

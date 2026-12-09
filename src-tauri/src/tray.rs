@@ -259,6 +259,44 @@ fn tray_icon(app: &AppHandle, badged: bool) -> Option<Image<'static>> {
     Some(Image::new_owned(rgba, icon.width(), icon.height()))
 }
 
+/// 聊天新消息闪动（v3.2.4）：`visible` 为假时换成全透明图标。
+pub fn set_flash_frame(app: &AppHandle, visible: bool) {
+    let Some(tray) = app.tray_by_id(TRAY_ID) else {
+        return;
+    };
+    let icon = if visible {
+        let pending = app
+            .try_state::<AppState>()
+            .is_some_and(|state| !state.scheduler.queue().snapshot().is_empty());
+        tray_icon(app, pending)
+    } else {
+        app.default_window_icon().map(|icon| {
+            Image::new_owned(
+                vec![0; (icon.width() * icon.height() * 4) as usize],
+                icon.width(),
+                icon.height(),
+            )
+        })
+    };
+    if let Some(icon) = icon {
+        let _ = tray.set_icon(Some(icon));
+    }
+    // 闪动期间图标已不是缓存记录的样子，停止后须重新设置。
+    tray_cache()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .badged = None;
+}
+
+/// 停止闪动后恢复正常图标。
+pub fn restore_icon(app: &AppHandle) {
+    tray_cache()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .badged = None;
+    request_refresh(app);
+}
+
 fn tray_cache() -> &'static Mutex<TrayCache> {
     static CACHE: OnceLock<Mutex<TrayCache>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(TrayCache::default()))
@@ -284,6 +322,10 @@ fn refresh(app: &AppHandle) {
     if let Some(version) = &update_version {
         tooltip.push_str(&format!("\n新版本 v{version} 已就绪"));
     }
+    let chat_unseen = state.sync.chat_alerts().total_unseen();
+    if chat_unseen > 0 {
+        tooltip.push_str(&format!("\n{} 条聊天新消息", chat_unseen));
+    }
     let menu_key = format!(
         "{}|{}|{}|{}",
         pending,
@@ -308,7 +350,8 @@ fn refresh(app: &AppHandle) {
         }
     }
     let badged = pending > 0;
-    if cache.badged != Some(badged) {
+    // 聊天新消息闪动期间由闪动线程设置图标。
+    if cache.badged != Some(badged) && chat_unseen == 0 {
         if let Some(icon) = tray_icon(app, badged) {
             match tray.set_icon(Some(icon)) {
                 Ok(()) => cache.badged = Some(badged),
@@ -451,7 +494,17 @@ pub fn setup_tray(app: &AppHandle) -> Result<(), tauri::Error> {
                 ..
             } = event
             {
-                show_main(tray.app_handle());
+                let app = tray.app_handle();
+                // 有未查看的聊天新消息（图标在闪动）时直接打开最新的会话。
+                let latest = app
+                    .try_state::<AppState>()
+                    .and_then(|state| state.sync.chat_alerts().latest_conversation());
+                match latest {
+                    Some(conversation_id) => {
+                        crate::cloud::open_chat_from_alert(app, Some(conversation_id))
+                    }
+                    None => show_main(app),
+                }
             }
         });
 

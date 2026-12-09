@@ -3,6 +3,7 @@
 mod attention;
 mod autostart;
 mod backup;
+mod chat_alert;
 mod cloud;
 mod commands;
 mod db;
@@ -151,6 +152,7 @@ fn main() {
             cloud_cmd::cloud_login,
             cloud_cmd::cloud_logout,
             cloud_cmd::cloud_sync_now,
+            cloud_cmd::cloud_reconnect,
             cloud_cmd::cloud_update_profile,
             cloud_cmd::cloud_change_password,
             cloud_cmd::preview_switch_to_cloud,
@@ -177,6 +179,13 @@ fn main() {
             chat::chat_send_message,
             chat::chat_recall_message,
             chat::chat_mark_read,
+            chat::chat_search_messages,
+            chat::chat_hide_messages,
+            chat::chat_clear_conversation,
+            chat::chat_alert_snapshot,
+            chat::chat_alert_open,
+            chat::chat_alert_dismiss,
+            chat::chat_alert_mark_seen,
             chat::chat_get_preferences,
             chat::chat_set_preferences,
             chat::chat_set_active_conversation,

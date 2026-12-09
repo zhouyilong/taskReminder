@@ -9,6 +9,14 @@ export const MAX_GROUP_MEMBERS = 100;
 export const RECALL_WINDOW_MS = 120_000;
 export const MESSAGE_PAGE = 50;
 export const CATCH_UP_PAGE = 100;
+/** v3.2.4：一个会话在内存中最多保留的消息条数，更早的请用历史搜索。 */
+export const MAX_THREAD_MESSAGES = 200;
+/** v3.2.4：按消息定位时加载的上下文条数，与搜索每页条数。 */
+export const AROUND_PAGE = 40;
+export const SEARCH_PAGE = 20;
+/** v3.2.4：服务端聊天能力（健康接口 `chatFeatures`）。 */
+export const CHAT_FEATURE_HIDE = "chat.hide";
+export const CHAT_FEATURE_SEARCH = "chat.search";
 
 const DIVIDER_GAP_MS = 5 * 60_000;
 const TODO_TITLE_CHARS = 60;
@@ -113,7 +121,7 @@ export const formatDividerTime = (value: string, now = new Date()) => {
 
 export type MessageRow =
   | { type: "time"; key: string; label: string }
-  | { type: "notice"; key: string; text: string }
+  | { type: "notice"; key: string; text: string; messageId?: number }
   | { type: "message"; key: string; message: ChatMessage; own: boolean; showSender: boolean };
 
 /** 把消息整理成消息流的行：间隔超过 5 分钟插入时间线；群聊中同一人连续发言只显示一次名字。 */
@@ -133,7 +141,7 @@ export const buildMessageRows = (
     previousTime = time;
     if (message.recalledAt || message.msgType === "system") {
       const text = message.recalledAt ? recallNotice(message, options.currentUserId) : message.content;
-      rows.push({ type: "notice", key: `m-${message.id}`, text });
+      rows.push({ type: "notice", key: `m-${message.id}`, text, messageId: message.id });
       previousSender = null;
       continue;
     }
@@ -311,4 +319,57 @@ export const todoDraftFromMessage = (message: Pick<ChatMessage, "content" | "sen
     description,
     stickyContent: description === content ? source : `${content}\n\n${source}`
   };
+};
+
+/**
+ * 把消息条数限制在 `max` 以内（v3.2.4）。`keep` 为 `newest` 时裁掉最旧的（向下有新消息到达），
+ * 为 `oldest` 时裁掉最新的（向上翻看历史）。返回裁剪结果与是否裁掉了内容。
+ */
+export const capMessages = (
+  messages: readonly ChatMessage[],
+  keep: "newest" | "oldest",
+  max = MAX_THREAD_MESSAGES
+): { messages: ChatMessage[]; trimmed: boolean } => {
+  if (messages.length <= max) return { messages: [...messages], trimmed: false };
+  return {
+    messages: keep === "newest" ? messages.slice(messages.length - max) : messages.slice(0, max),
+    trimmed: true
+  };
+};
+
+/** 去掉本人删除的消息（v3.2.4）。 */
+export const withoutMessages = (messages: readonly ChatMessage[], ids: readonly number[]) => {
+  const hidden = new Set(ids);
+  return messages.filter(message => !hidden.has(message.id));
+};
+
+/** 可以删除（只对自己）的消息：服务端已确认的任何消息都可以（v3.2.4）。 */
+export const canHide = (message: ChatMessage) => message.id > 0;
+
+export type HighlightPart = { text: string; match: boolean };
+
+/** 按关键字（空白分隔，忽略大小写）切出高亮片段，用于搜索结果。 */
+export const highlightParts = (text: string, keyword: string): HighlightPart[] => {
+  const terms = keyword
+    .split(/\s+/)
+    .filter(Boolean)
+    .map(term => term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  if (!terms.length || !text) return text ? [{ text, match: false }] : [];
+  const pattern = new RegExp(`(${terms.join("|")})`, "gi");
+  return text
+    .split(pattern)
+    .filter(Boolean)
+    .map(part => ({ text: part, match: terms.some(term => new RegExp(`^${term}$`, "i").test(part)) }));
+};
+
+/** 搜索结果的单行摘要：从第一个命中处往前留一点上下文。 */
+export const searchSnippet = (content: string, keyword: string, limit = 80) => {
+  const line = oneLine(content);
+  const first = keyword.split(/\s+/).filter(Boolean)[0]?.toLowerCase();
+  const chars = Array.from(line);
+  if (!first || chars.length <= limit) return truncate(line, limit);
+  const index = Array.from(line.toLowerCase().slice(0, Math.max(0, line.toLowerCase().indexOf(first)))).length;
+  const start = Math.max(0, Math.min(index - 12, chars.length - limit));
+  const body = chars.slice(start, start + limit).join("");
+  return `${start > 0 ? "…" : ""}${body}${start + limit < chars.length ? "…" : ""}`;
 };

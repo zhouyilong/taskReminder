@@ -104,8 +104,22 @@ watch(syncActive, active => {
     }, remaining);
   }
 });
+// 离线时每秒刷新一次，徽标提示里的“N 秒后自动重连”随之倒数。
+const badgeNow = ref(Date.now());
+let badgeTicker: ReturnType<typeof setInterval> | null = null;
+watch(
+  () => cloudStatus.value?.state === "offline" && Boolean(cloudStatus.value?.retryAt),
+  ticking => {
+    if (badgeTicker) clearInterval(badgeTicker);
+    badgeTicker = ticking ? setInterval(() => (badgeNow.value = Date.now()), 1000) : null;
+    badgeNow.value = Date.now();
+  }
+);
 const modeBadge = computed(() =>
-  buildModeBadge(cloudStatus.value, { syncing: syncIndicator.value && isCloudMode.value })
+  buildModeBadge(cloudStatus.value, {
+    syncing: syncIndicator.value && isCloudMode.value,
+    now: badgeNow.value
+  })
 );
 
 // 处于云端模式且未登录、认证失效或首次登录需改密时，展示阻断式界面
@@ -132,6 +146,34 @@ const syncCloudNow = async () => {
   } finally {
     cloudSyncing.value = false;
   }
+};
+
+/** 立即重连云端（v3.2.4）：`force` 为假时只在离线时重连，供网络恢复、窗口激活时自动调用。 */
+const reconnectCloud = async (force = true) => {
+  if (!isCloudMode.value) return;
+  cloudStatus.value = await api.cloudReconnect(force);
+};
+
+const AUTO_RECONNECT_THROTTLE_MS = 10_000;
+let lastAutoReconnect = 0;
+let autoReconnectInstalled = false;
+
+/** 网络恢复、主窗口获得焦点或重新可见时，若处于离线则立即重连（10 秒内最多一次）。 */
+const installAutoReconnect = () => {
+  if (autoReconnectInstalled || typeof window === "undefined") return;
+  autoReconnectInstalled = true;
+  const trigger = () => {
+    if (cloudStatus.value?.mode !== "cloud" || cloudStatus.value.state !== "offline") return;
+    const now = Date.now();
+    if (now - lastAutoReconnect < AUTO_RECONNECT_THROTTLE_MS) return;
+    lastAutoReconnect = now;
+    reconnectCloud(false).catch(error => console.warn("[cloud] 自动重连失败", error));
+  };
+  window.addEventListener("online", trigger);
+  window.addEventListener("focus", trigger);
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) trigger();
+  });
 };
 
 const openLoginModal = (forSwitch = false) => {
@@ -306,6 +348,8 @@ export const useCloud = () => ({
   syncFeatures,
   canUseSyncFeature,
   syncCloudNow,
+  reconnectCloud,
+  installAutoReconnect,
   openLoginModal,
   closeLoginModal,
   handleLoginCompleted,

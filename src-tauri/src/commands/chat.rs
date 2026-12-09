@@ -2,18 +2,19 @@
 
 use task_reminder_core::chat::{
     AddChatMembersRequest, ChatContact, ChatConversationDetail, ChatConversationSummary,
-    ChatMessage, ChatMessagePage, CreateGroupChatRequest, MarkChatReadRequest,
-    MarkChatReadResponse, OpenDirectChatRequest, SendChatMessageRequest,
-    UpdateChatConversationRequest,
+    ChatMessage, ChatMessagePage, ChatSearchPage, ClearChatResponse, CreateGroupChatRequest,
+    HideChatMessagesRequest, HideChatMessagesResponse, MarkChatReadRequest, MarkChatReadResponse,
+    OpenDirectChatRequest, SendChatMessageRequest, UpdateChatConversationRequest,
 };
-use tauri::State;
+use tauri::{AppHandle, State};
 
-use crate::cloud::ChatPreferences;
+use crate::chat_alert::ChatDigestView;
+use crate::cloud::{ChatPreferences, ChatServerInfo, MessageCursor};
 use crate::commands::{into_api, ApiResult};
 use crate::state::AppState;
 
 #[tauri::command]
-pub async fn chat_check_availability(state: State<'_, AppState>) -> ApiResult<bool> {
+pub async fn chat_check_availability(state: State<'_, AppState>) -> ApiResult<ChatServerInfo> {
     into_api(state.sync.chat_available().await)
 }
 
@@ -109,14 +110,79 @@ pub async fn chat_list_messages(
     conversation_id: String,
     before_id: Option<i64>,
     after_id: Option<i64>,
+    around_id: Option<i64>,
     limit: Option<i64>,
 ) -> ApiResult<ChatMessagePage> {
+    let cursor = MessageCursor {
+        before_id,
+        after_id,
+        around_id,
+        limit,
+    };
+    into_api(state.sync.chat_messages(&conversation_id, cursor).await)
+}
+
+/// 历史消息搜索（v3.2.4），最新的在前。
+#[tauri::command]
+pub async fn chat_search_messages(
+    state: State<'_, AppState>,
+    conversation_id: String,
+    keyword: String,
+    before_id: Option<i64>,
+    limit: Option<i64>,
+) -> ApiResult<ChatSearchPage> {
     into_api(
         state
             .sync
-            .chat_messages(&conversation_id, before_id, after_id, limit)
+            .chat_search(&conversation_id, &keyword, before_id, limit)
             .await,
     )
+}
+
+/// 删除消息，只对自己（v3.2.4）。
+#[tauri::command]
+pub async fn chat_hide_messages(
+    state: State<'_, AppState>,
+    conversation_id: String,
+    payload: HideChatMessagesRequest,
+) -> ApiResult<HideChatMessagesResponse> {
+    into_api(state.sync.chat_hide(&conversation_id, &payload).await)
+}
+
+/// 清空聊天记录，只对自己（v3.2.4）。
+#[tauri::command]
+pub async fn chat_clear_conversation(
+    state: State<'_, AppState>,
+    conversation_id: String,
+) -> ApiResult<ClearChatResponse> {
+    into_api(state.sync.chat_clear(&conversation_id).await)
+}
+
+/// 新消息卡片的当前内容（v3.2.4，提醒弹窗加载时读取）。
+#[tauri::command]
+pub fn chat_alert_snapshot(state: State<AppState>) -> ApiResult<ChatDigestView> {
+    Ok(state.sync.chat_alerts().view())
+}
+
+/// 从新消息卡片打开会话（不传则打开最新的会话）。
+#[tauri::command]
+pub fn chat_alert_open(app: AppHandle, conversation_id: Option<String>) -> ApiResult<()> {
+    crate::cloud::open_chat_from_alert(&app, conversation_id);
+    Ok(())
+}
+
+/// 新消息卡片上的“忽略”。
+#[tauri::command]
+pub fn chat_alert_dismiss(state: State<AppState>) -> ApiResult<()> {
+    state.sync.chat_alert_dismiss();
+    Ok(())
+}
+
+/// 主窗口打开了某个会话：它的新消息不再提醒。
+#[tauri::command]
+pub fn chat_alert_mark_seen(state: State<AppState>, conversation_id: String) -> ApiResult<()> {
+    state.sync.chat_alert_mark_seen(&conversation_id);
+    Ok(())
 }
 
 #[tauri::command]

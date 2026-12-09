@@ -81,6 +81,19 @@ pub fn build_router(state: AppState) -> Router {
             post(chat::recall_message),
         )
         .route("/chat/conversations/{id}/read", post(chat::mark_read))
+        // v3.2.4：删除消息（只对自己）、清空聊天记录与历史消息搜索
+        .route(
+            "/chat/conversations/{id}/messages/hide",
+            post(chat::hide_messages),
+        )
+        .route(
+            "/chat/conversations/{id}/messages/search",
+            get(chat::search_messages),
+        )
+        .route(
+            "/chat/conversations/{id}/clear",
+            post(chat::clear_conversation),
+        )
         // 管理员账号管理
         .route(
             "/admin/users",

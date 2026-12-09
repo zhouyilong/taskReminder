@@ -24,9 +24,9 @@ export function supportsSyncFeature(
 
 /**
  * 点击左上角徽标的动作：`settings` 打开设置（本地模式、需要登录），`sync` 立即与云端同步（已连接），
- * `switch-local` 一键切回本地模式（已离线），`null` 不响应（合并中、同步中）。
+ * `reconnect` 立即重连（已离线，v3.2.4 起不再一键切回本地，切换在设置中进行），`null` 不响应（合并中、同步中）。
  */
-export type ModeBadgeAction = "settings" | "sync" | "switch-local" | null;
+export type ModeBadgeAction = "settings" | "sync" | "reconnect" | null;
 
 export interface ModeBadgeView {
   label: string;
@@ -40,6 +40,15 @@ export interface ModeBadgeView {
 export interface ModeBadgeOptions {
   /** 前端发起的同步尚未结束（含最短展示时长），即使后端状态已回到 connected 也显示“同步中”。 */
   syncing?: boolean;
+  /** 当前时间（Unix 毫秒），用于提示“N 秒后自动重连”。 */
+  now?: number;
+}
+
+/** 离线时距离下次自动重连的提示文字；没有安排或已到时间时为空。 */
+export function formatRetryHint(retryAt: number | null | undefined, now: number): string {
+  if (!retryAt) return "";
+  const seconds = Math.ceil((retryAt - now) / 1000);
+  return seconds > 0 ? `${seconds} 秒后自动重连` : "正在自动重连…";
 }
 
 /** 后台合并进度文案：总数未知时只显示“正在合并”。 */
@@ -143,12 +152,13 @@ export function buildModeBadge(status: CloudStatus | null, options: ModeBadgeOpt
   }
   if (status.state === "offline") {
     const suffix = status.pendingCount > 0 ? `（${status.pendingCount} 条待同步）` : "";
+    const retry = formatRetryHint(status.retryAt, options.now ?? Date.now());
     return {
       label: `云端 · 已离线${suffix}`,
       tone: "offline",
-      action: "switch-local",
+      action: "reconnect",
       busy: false,
-      title: `${status.error ? `${status.error}\n` : ""}点击可一键切换至本地模式`
+      title: [status.error, retry, "点击立即重连"].filter(Boolean).join("\n")
     };
   }
   if (status.state === "syncing" || options.syncing) {

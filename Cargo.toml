@@ -9,7 +9,7 @@ exclude = [
 ]
 
 [workspace.package]
-version = "3.2.3"
+version = "3.2.4"
 edition = "2021"
 
 # 密码哈希的 Argon2 在未优化的开发构建中很慢，单独开启优化。

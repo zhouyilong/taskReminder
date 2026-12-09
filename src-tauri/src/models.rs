@@ -304,6 +304,9 @@ pub struct CloudStatus {
     /// 后台合并本地数据到云端的进度；未在合并时为 None。
     #[serde(default)]
     pub merge: Option<CloudMergeProgress>,
+    /// 离线时下次自动重连的时间（Unix 毫秒，v3.2.4）；没有安排或不在离线时为空。
+    #[serde(default)]
+    pub retry_at: Option<i64>,
     /// 登录失效的原因与时间（v3.2.3）：需要重新登录时说明原因，已登录时为空。
     #[serde(default)]
     pub auth_lost_reason: String,

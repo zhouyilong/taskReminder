@@ -6,7 +6,7 @@
       <div v-if="available" class="chat-preferences">
         <label>
           <input type="checkbox" :checked="preferences.notificationEnabled" @change="toggle('notificationEnabled')" />
-          新消息桌面通知
+          <span title="复用提醒弹窗，在屏幕右下角合并显示新消息；是否同时发系统通知跟随提醒设置">新消息弹窗提醒</span>
         </label>
         <label>
           <input type="checkbox" :checked="preferences.soundEnabled" @change="toggle('soundEnabled')" />

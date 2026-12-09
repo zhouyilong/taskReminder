@@ -55,9 +55,9 @@
               type="button"
               class="button secondary compact-btn"
               :disabled="syncIndicator"
-              @click="handleManualSync"
+              @click="cloudStatus.state === 'offline' ? handleReconnect() : handleManualSync()"
             >
-              {{ syncIndicator ? "同步中..." : "立即同步" }}
+              {{ syncIndicator ? "同步中..." : cloudStatus.state === "offline" ? "立即重连" : "立即同步" }}
             </button>
             <button type="button" class="button secondary compact-btn" @click="openProfileModal">
               资料与改密
@@ -455,6 +455,7 @@ const {
   modeSwitching,
   refreshCloudStatus,
   syncCloudNow,
+  reconnectCloud,
   openLoginModal,
   startSwitchToCloud,
   startSwitchToLocal,
@@ -504,6 +505,18 @@ const handleSelectMode = async (target: "local" | "cloud") => {
   } else if (target === "local" && isCloudMode.value) {
     settingsOpen.value = false;
     await startSwitchToLocal();
+  }
+};
+
+const handleReconnect = async () => {
+  serverHint.value = "";
+  serverHintError.value = false;
+  try {
+    await reconnectCloud();
+    serverHint.value = "正在重新连接云端…";
+  } catch (error) {
+    serverHintError.value = true;
+    serverHint.value = `重连失败：${errorMessage(error)}`;
   }
 };
 

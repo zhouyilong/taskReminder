@@ -20,6 +20,7 @@ use crate::recurrence::{
     refreshed_workday_trigger, sanitize_recurring_task, should_trigger_now,
 };
 use crate::reminder_points;
+use crate::state::AppState;
 use crate::time::{self, parse_datetime_any};
 use crate::tray;
 use crate::windows::sticky::emit_sticky_note_reminder;
@@ -818,9 +819,42 @@ pub fn publish_queue(app: &AppHandle, queue: &[NotificationPayload]) {
         return;
     };
     window.emit(NOTIFICATION_QUEUE_EVENT, queue).ok();
-    if queue.is_empty() {
+    // 聊天“新消息”卡片（v3.2.4）也用这个窗口：提醒处理完但卡片还在时不隐藏。
+    let chat_popup = app
+        .try_state::<AppState>()
+        .is_some_and(|state| state.sync.chat_alerts().popup_active());
+    if queue.is_empty() && !chat_popup {
         window.hide().ok();
     }
+}
+
+/// 显示聊天“新消息”卡片（v3.2.4）：复用提醒弹窗窗口。窗口已在显示（有提醒或卡片）时只推送内容，
+/// 不移动、不抢焦点；否则按提醒弹窗的位置弹出（同样不抢焦点）。须在后台线程调用。
+pub fn show_chat_popup(app: &AppHandle) -> Result<(), AppError> {
+    let view = app
+        .try_state::<AppState>()
+        .map(|state| state.sync.chat_alerts().view())
+        .unwrap_or_default();
+    if let Some(window) = app.get_webview_window("notification") {
+        if window.is_visible().unwrap_or(false) {
+            window
+                .emit(crate::chat_alert::CHAT_DIGEST_EVENT, &view)
+                .ok();
+            return Ok(());
+        }
+    }
+    let screen_setting = app
+        .try_state::<AppState>()
+        .and_then(|state| state.db.notification_prefs().ok())
+        .map(|prefs| prefs.notification_screen)
+        .unwrap_or_default();
+    let (window, _) = popup_window(app, &screen_setting)?;
+    window
+        .emit(crate::chat_alert::CHAT_DIGEST_EVENT, &view)
+        .ok();
+    window.show().ok();
+    window.set_always_on_top(true).ok();
+    Ok(())
 }
 
 fn notification_height() -> f64 {
@@ -838,6 +872,22 @@ fn emit_notification(
     screen_setting: &str,
     focus: bool,
 ) -> Result<Option<Screen>, AppError> {
+    let (window, screen) = popup_window(app, screen_setting)?;
+    window.emit(NOTIFICATION_QUEUE_EVENT, queue).ok();
+    window.show().ok();
+    // 重新置顶：弹窗已在显示、又被其他置顶窗口盖住时提到最上层。
+    window.set_always_on_top(true).ok();
+    if focus {
+        window.set_focus().ok();
+    }
+    Ok(screen)
+}
+
+/// 取得（必要时创建）提醒弹窗窗口，并按设置放到目标屏幕工作区的右下角。
+fn popup_window(
+    app: &AppHandle,
+    screen_setting: &str,
+) -> Result<(tauri::WebviewWindow, Option<Screen>), AppError> {
     let notification_height = notification_height();
     let window = if let Some(existing) = app.get_webview_window("notification") {
         existing
@@ -881,15 +931,7 @@ fn emit_notification(
             notification_height,
         ));
     }
-
-    window.emit(NOTIFICATION_QUEUE_EVENT, queue).ok();
-    window.show().ok();
-    // 重新置顶：弹窗已在显示、又被其他置顶窗口盖住时提到最上层。
-    window.set_always_on_top(true).ok();
-    if focus {
-        window.set_focus().ok();
-    }
-    Ok(screen)
+    Ok((window, screen))
 }
 
 fn seconds_until(value: &str) -> Result<u64, AppError> {

@@ -7,7 +7,7 @@
 ### 1. 前端（`src/`）
 - **六个窗口入口**（新增入口需同步更新 `vite.config.ts` 多页面配置）：
   - 主窗口：`index.html` → `src/main.ts` → `src/App.vue`（外壳：标题栏、侧边栏、Tab 视图切换、全局弹窗挂载与事件监听）。
-  - 提醒弹窗：`notification.html` → `src/notification.ts` → `src/NotificationApp.vue`。
+  - 提醒弹窗：`notification.html` → `src/notification.ts` → `src/NotificationApp.vue`（v3.2.4 起没有待处理提醒时也用来显示聊天“新消息”卡片）。
   - 全屏提醒效果：`attention.html` → `src/attention.ts` → `src/AttentionApp.vue`（每块屏幕一个透明、鼠标穿透、不可聚焦的置顶窗口，标签 `attention-<批次>-<序号>`，内容注入到 `window.__ATTENTION__`）。
   - 桌面便签：`sticky-note-item.html` → `src/stickyNoteItem.ts` → `src/StickyNoteItemApp.vue`（每张便签独立窗口，标签 `sticky-note-item-<编码后的 id>`）。
   - 快速添加：`quick-add.html` → `src/quickAdd.ts` → `src/QuickAddApp.vue`（标签 `quick-add`，由全局快捷键或托盘打开）。
@@ -21,11 +21,12 @@
   - 回顾：`ReviewModal.vue`（今日回顾 / 每周回顾卡片，v3.2.2）。
   - 设置分组：`SoftwareUpdateSettings.vue`（软件更新）、`LocalApiSettings.vue`（AI 与本地接口，v3.2.3，改动立即保存）。
   - 云端与账号：`CloudAuthOverlay.vue`（云端登录拦截层）、`ModeSwitchModal.vue`（本地/云端切换与合并确认）、`AccountProfileModal.vue`（昵称与改密）、`AdminUsersModal.vue`（管理员账号管理）。
-  - 聊天（v3.1.1）：`ChatThread.vue`、`ChatMessageContent.vue`、`ChatContactPicker.vue`、`ChatCreateGroupModal.vue`、`ChatGroupModal.vue`；样式在 `src/chat.css`（由 `App.vue` 引入）。
+  - 聊天（v3.1.1）：`ChatThread.vue`、`ChatMessageContent.vue`、`ChatContactPicker.vue`、`ChatCreateGroupModal.vue`、`ChatGroupModal.vue`、`ChatSearchPanel.vue`（历史消息搜索，v3.2.4）；样式在 `src/chat.css`（由 `App.vue` 引入）。
+  - 更新日志：`ChangelogModal.vue`（v3.2.4，状态在 `useChangelog`，数据由 `src/changelog.ts` 在构建时打包 `docs/release-notes/v*.md`）。
   - 业务控件：`MarkdownNoteEditor.vue`（Milkdown Crepe，`card`/`ghost` 两种样式，200ms 防抖，提交前必须先调 `flush()`；`focus()` 将光标移至末尾）、`RecurringFields.vue`、`RecurringEndFields.vue`、`WeekdayPicker.vue`、`TaskBadges.vue`、`TagInput.vue`、`PriorityPicker.vue`、`SmartParseHint.vue`、`ChecklistProgress.vue`、`TaskBatchBar.vue`、`ListBatchBar.vue`、`Pagination.vue`、`StatsBarChart.vue`。
 - **工具与纯函数模块**（含同名 `*.spec.ts` 单测）：
   - 接口与类型：`src/api.ts`（全部 Tauri `invoke` 封装）、`src/types.ts`。
-  - 业务纯函数：`timeline.ts`、`calendar.ts`、`tasks.ts`、`stickies.ts`、`stats.ts`、`recurring.ts`、`nlp.ts`、`search.ts`（多词为“且”，`#标签` / `@项目` 前缀匹配）、`due.ts`、`reorder.ts`、`selection.ts`、`records.ts`、`retention.ts`、`todoSticky.ts`、`pagination.ts`、`attentionEffect.ts`、`cloudMode.ts`、`syncStatus.ts`、`quietHours.ts`、`keyboard.ts`、`modalStack.ts`、`notificationSound.ts`、`chat.ts`、`quadrant.ts`、`focus.ts`、`review.ts`、`localApi.ts`（本地接口接入配置文本）。
+  - 业务纯函数：`timeline.ts`、`calendar.ts`、`tasks.ts`、`stickies.ts`、`stats.ts`、`recurring.ts`、`nlp.ts`、`search.ts`（多词为“且”，`#标签` / `@项目` 前缀匹配）、`due.ts`、`reorder.ts`、`selection.ts`、`records.ts`、`retention.ts`、`todoSticky.ts`、`pagination.ts`、`attentionEffect.ts`、`cloudMode.ts`、`syncStatus.ts`、`quietHours.ts`、`keyboard.ts`、`modalStack.ts`、`notificationSound.ts`、`chat.ts`、`quadrant.ts`、`focus.ts`、`review.ts`、`localApi.ts`（本地接口接入配置文本）、`changelog.ts`（更新日志）。
   - 编辑器与基础工具：`markdown.ts`、`markdownBaseline.ts`、`noteTextColor.ts`（便签文字颜色）、`stickyStrikeThrough.ts`（删除线移底）、`clipboard.ts`、`format.ts`、`weekdays.ts`、`shortcut.ts`、`safeStorage.ts`、`startupError.ts`、`update.ts`。
   - `src/styles.css`：全部窗口共用的全局样式表与主题设计令牌；组件私有样式写在 `.vue` 内。
 
@@ -51,7 +52,7 @@
   - `db/`：`mod.rs`（双库句柄管理：本机设置固定在主库 `taskreminder.db`，业务库按模式切换至 `taskreminder.db` 或 `accounts/<user_id>.db`）、`tasks`、`recurring`、`records`、`sticky`、`settings`、`tombstones`、`import`、`labels`、`cloud_sync`、`time_sessions`、`migrations`、`tests`。
   - `src-tauri/migrations/`：SQLite 迁移脚本；新增后必须在 `db/migrations.rs` 的 `migration_scripts()` 中登记，新增同步列还须同步登记到 `sync_schema.rs` 的 `SYNC_TABLES`（单测会校验一致）。
   - `sync/`（`mod.rs`、`merge.rs`、`tests.rs`）：SQLite 行级 LWW 合并（供本地备份恢复与模式切换合并复用）；`sync_schema.rs` 定义同步表与列的前向兼容规则。
-- **云端同步引擎**：`cloud/mod.rs`（登录、写穿防抖 Push、游标 Pull、SSE 实时通知、双模式切换合并、管理员账号接口）；`cloud/token.rs`（访问令牌缓存与刷新，v3.2.3）；`cloud/chat.rs`（聊天 REST 代理、`event: chat` 分发与新消息提醒）；`cloud/sse.rs`（事件流增量解析）；`http.rs`（统一的 `reqwest` + `rustls/ring` 客户端构造器）；`secrets.rs`（系统凭据库，存放云端 Refresh Token）。
+- **云端同步引擎**：`cloud/mod.rs`（登录、写穿防抖 Push、游标 Pull、SSE 实时通知、双模式切换合并、管理员账号接口）；`cloud/token.rs`（访问令牌缓存与刷新，v3.2.3）；`cloud/chat.rs`（聊天 REST 代理、`event: chat` 分发与新消息提醒判定）；`chat_alert.rs`（聊天新消息合并卡片、节流与托盘闪动，v3.2.4）；`cloud/sse.rs`（事件流增量解析）；`http.rs`（统一的 `reqwest` + `rustls/ring` 客户端构造器）；`secrets.rs`（系统凭据库，存放云端 Refresh Token）。
 - **提醒、窗口与系统能力**：
   - `scheduler.rs`、`notification_queue.rs`、`attention.rs`、`recurrence.rs`、`quiet_hours.rs`、`time.rs`。
   - `focus.rs`（专注计时，v3.2.2）、`review.rs`（下班时间触发回顾，v3.2.2）。
@@ -228,7 +229,8 @@
   - 写入同步表时禁止使用 `INSERT OR REPLACE` / `REPLACE`（会清空未知列），应使用 `UPDATE` 或 `ON CONFLICT DO UPDATE`。
 - **云端同步状态码**：`src/syncStatus.ts` 统一映射云端状态码（`local` / `connected` / `syncing` / `offline` / `auth_required`），禁止按中文文案判断状态。
 - **后台合并（v3.0.6）**：本地数据合并到云端走 `start_cloud_merge`（`CloudSyncService::start_background_merge`），立即返回，结束时发出 `cloud-merge-finished`。第一阶段不持 `sync_lock`、不切换活动库，只把本地快照分批推送；第二阶段持锁用 `changed_sync_rows` 补推期间改动，再切到账号镜像库并拉取。进度经 `CloudStatus.merge` 下发；合并中 `switch_to_cloud` / `switch_to_local` / `logout` / `set_server_url` 一律拒绝（`ensure_not_merging`）。不合并的切换仍走同步命令 `switch_to_cloud`。
-- **左上角全局状态区**：`buildModeBadge` 统一生成徽标（合并进度 > 同步中 > 连接状态）；同步动效由 `useCloud` 的 `syncIndicator` 驱动（后端 `syncing` 状态或前端手动同步，最短展示 800ms），不要在各入口单独做同步动效。点击徽标的动作由 `ModeBadgeView.action` 决定（v3.2.1：云端已连接时立即同步，本地模式与需要登录时打开设置，离线时一键切回本地）。新版本提示只在标题栏版本号处（`src/update.ts` 的 `buildVersionBadge`），不再使用全局横幅。
+- **左上角全局状态区**：`buildModeBadge` 统一生成徽标（合并进度 > 同步中 > 连接状态）；同步动效由 `useCloud` 的 `syncIndicator` 驱动（后端 `syncing` 状态或前端手动同步，最短展示 800ms），不要在各入口单独做同步动效。点击徽标的动作由 `ModeBadgeView.action` 决定（云端已连接时立即同步，本地模式与需要登录时打开设置，离线时立即重连（v3.2.4 起，此前为一键切回本地））。新版本提示只在标题栏版本号处（`src/update.ts` 的 `buildVersionBadge`），不再使用全局横幅。
+- **离线自动恢复（v3.2.4）**：`sync_now_async` 失败（非认证错误）后经 `schedule_sync_retry` 退避重试（5、10、20、40、60 秒），成功即复位；SSE 读流 60 秒（`SSE_IDLE_TIMEOUT`，服务端心跳 20 秒）无数据判定断线；重连退避 2–15 秒，等待可被 `reconnect_notify` 唤醒；`spawn_wake_watcher` 发现墙上时间跳变（休眠唤醒）时 `reconnect_now(true)` 重建连接。被新连接取代的旧 SSE 循环不得再改状态（先比对 `sse_generation`）。前端网络恢复 / 窗口激活时调 `cloud_reconnect(force=false)`（只在离线时生效），离线时点徽标是“立即重连”（`ModeBadgeAction = "reconnect"`）；`CloudStatus.retryAt` 为下次自动重连的 Unix 毫秒。
 - **刷新令牌（v3.2.3）**：服务端每次刷新都轮换令牌，客户端一律经 `cloud/token.rs` 的 `TokenManager`：同一时间只刷新一次（排队者拿到锁后先看缓存）、刷新在独立任务里完成（调用方被取消也会保存新令牌）、被拒时只在本地令牌仍是发出去那枚时才清空并写 `settings.cloud_auth_lost_reason`。收到 401 后用 `refresh_token_after_rejected(被拒的访问令牌)`，不要自己发 `/auth/refresh`。退出前推送（`push_before_exit`）只用缓存中的访问令牌，不刷新。服务端 `user_sessions.previous_refresh_token_hash` 在新令牌被使用前、`REFRESH_TOKEN_REUSE_GRACE_HOURS`（默认 24，0 关闭）内仍可换取一次。`load_refresh_token` 读取凭据库失败时返回错误（按离线重试），不要当成未登录。
 - **凭据存放（`secrets.rs`）**：云端 Refresh Token 在 Windows 上存系统凭据管理器（服务名 `TaskReminderApp`，开发构建 `TaskReminderApp-dev`，条目名 `{设备 ID}:cloud_refresh_token`），`settings.secret_storage` 记为 `keyring`；其他平台或写入失败时回退至本地数据库（`db`）。测试中的 `DbManager::new` 不访问系统凭据库，需要时用 `DbManager::with_secret_store` 注入 `secrets::MemoryStore`。
 
@@ -269,7 +271,8 @@
 - **服务端**：每个会话接口都经 `routes/chat` 的成员校验；写消息前用 `lock_conversation` 锁会话行，保证自增 ID 按提交顺序可见（客户端依赖 `afterId` 补拉不漏）。聊天时间一律 UTC。公共大厅固定 ID `public-lobby`，由启动初始化创建。账号禁用或会话下线后，SSE 连接在 15 秒内关闭。
 - **环境变量**：`CHAT_ENABLED`（默认 `true`）、`CHAT_RETENTION_DAYS`（默认 0）、`CHAT_RATE_LIMIT_PER_10S`（默认 20）；开关状态经健康接口 `chatEnabled` 返回，旧服务端缺省视为关闭。
 - **事件流**：`/api/v1/sync/events` 上聊天用独立事件名 `chat`，旧客户端自动忽略；客户端按字节缓冲、整行解码（中文可能跨网络分块）。
-- **客户端提醒**：是否发系统通知与提示音由后端 `alert_for` 判定（本人与系统消息、免打扰、勿扰时段、正在查看、3 秒节流），聊天不得触发提醒弹窗或全屏效果。
+- **客户端提醒（v3.2.4）**：是否提醒由后端 `alert_for` 判定（本人与系统消息、免打扰、勿扰时段、正在查看的会话一律不提醒）；合并与节流统一在 `chat_alert::ChatAlertCenter`：按会话合并成提醒弹窗窗口里的“新消息”卡片（`scheduler::show_chat_popup`，不抢焦点；有待处理提醒时提醒优先，`publish_queue` 在卡片还在时不隐藏窗口），用户“忽略”后冷却 2 分钟，提示音全局 10 秒、系统通知全局 60 秒最多一次（系统通知跟随 `native_notification_enabled`），主窗口在前台时只响提示音。有未查看的新消息时托盘图标闪动（独立线程调 `tray::set_flash_frame`，停止后 `tray::restore_icon`）；打开会话、上报已读、其他设备读过 / 清空都会经 `chat_alert_mark_seen` 移除。聊天**仍不得**播全屏效果、写提醒记录或参与“再次提醒”。
+- **删除与历史（v3.2.4）**：“删除”只对本人（`chat_message_hidden`），“清空聊天记录”推进 `chat_members.cleared_before_id`；所有按会话取消息的查询都要经 `messages.rs::visible_messages` 过滤，会话摘要的最后一条也要跳过（`previous_visible`）。新事件 `messages_hidden` / `conversation_cleared` 只发本人。健康接口 `chatFeatures`（`chat.hide`、`chat.search`）决定客户端是否显示删除与搜索。客户端每个会话内存中最多 200 条（`capMessages`），`hasNewer` 表示正在看历史上下文（`aroundId`），此时实时消息不追加。
 - **渲染安全**：消息正文只经 `parseMessageSegments` 分段后用文本节点渲染，禁止 `v-html`；链接经 `chat_open_link`（仅 `http(s)`）交给系统浏览器，不要用会让应用窗口跳转的链接。
 
 ### 6. 四象限、专注计时与回顾（v3.2.2）

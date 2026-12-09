@@ -3,23 +3,23 @@
 //! 聊天数据不落本地库，界面状态由前端维护；这里只负责转发请求与事件，
 //! 并在主窗口没盯着对应会话时按本机设置发系统通知。
 
-use std::collections::HashMap;
-use std::time::{Duration, Instant};
-
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
 use task_reminder_core::chat::{
-    AddChatMembersRequest, ChatContact, ChatConversationDetail, ChatConversationKind,
-    ChatConversationSummary, ChatEventPayload, ChatMessage, ChatMessagePage, ChatMessageType,
-    CreateGroupChatRequest, MarkChatReadRequest, MarkChatReadResponse, OpenDirectChatRequest,
-    SendChatMessageRequest, UpdateChatConversationRequest,
+    AddChatMembersRequest, ChatContact, ChatConversationChange, ChatConversationDetail,
+    ChatConversationKind, ChatConversationSummary, ChatEventPayload, ChatMessage, ChatMessagePage,
+    ChatMessageType, ChatSearchPage, ClearChatResponse, CreateGroupChatRequest,
+    HideChatMessagesRequest, HideChatMessagesResponse, MarkChatReadRequest, MarkChatReadResponse,
+    OpenDirectChatRequest, SendChatMessageRequest, UpdateChatConversationRequest,
 };
 use task_reminder_core::kinds::AppMode;
-use tauri::{Emitter, Manager};
+use tauri::{AppHandle, Emitter, Manager, UserAttentionType};
 
 use super::CloudSyncService;
+use crate::chat_alert::{IncomingAlert, PlanInput, CHAT_OPEN_EVENT};
 use crate::errors::AppError;
 use crate::scheduler;
+use crate::state::AppState;
 
 /// 转发给前端的聊天事件（载荷即 `ChatEventPayload`）。
 pub const CHAT_EVENT: &str = "chat-event";
@@ -28,16 +28,23 @@ pub const CHAT_RESYNC_EVENT: &str = "chat-resync";
 /// 请前端播放新消息提示音。
 pub const CHAT_CHIME_EVENT: &str = "chat-chime";
 
-/// 同一会话在这段时间内只提醒一次。
-const ALERT_THROTTLE: Duration = Duration::from_secs(3);
 const NOTIFICATION_BODY_CHARS: usize = 80;
 
-/// 本机的聊天提醒开关。
+/// 本机的聊天提醒开关。`notification_enabled` 在 v3.2.4 起表示“新消息弹窗提醒”
+/// （复用提醒弹窗）；系统通知改为跟随提醒设置中的“同时发送系统通知”。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatPreferences {
     pub notification_enabled: bool,
     pub sound_enabled: bool,
+}
+
+/// 服务端的聊天能力（v3.2.4）：是否开启聊天，以及支持的扩展（删除、搜索）。
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatServerInfo {
+    pub enabled: bool,
+    pub features: Vec<String>,
 }
 
 impl Default for ChatPreferences {
@@ -53,7 +60,6 @@ impl Default for ChatPreferences {
 pub(super) struct ChatRuntime {
     /// 前端当前打开的会话。
     active_conversation: Option<String>,
-    last_alert: HashMap<String, Instant>,
 }
 
 /// 判断是否提醒所需的本机状态。
@@ -62,20 +68,19 @@ struct AlertContext<'a> {
     active_conversation: Option<&'a str>,
     window_focused: bool,
     quiet: bool,
-    prefs: ChatPreferences,
-    since_last_alert: Option<Duration>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
 struct ChatAlert {
     conversation_id: String,
-    title: String,
-    body: String,
-    notify: bool,
-    sound: bool,
+    kind: ChatConversationKind,
+    /// 卡片与系统通知的标题：私聊为发送人，群聊为群名。
+    name: String,
+    /// 一行摘要：群聊带发送人。
+    preview: String,
 }
 
-/// 只有他人发来的普通消息才提醒；免打扰、勿扰时段、正在看该会话、节流期内一律静默。
+/// 只有他人发来的普通消息才提醒；免打扰、勿扰时段、正在看该会话一律静默（合并与节流见 `chat_alert`）。
 fn alert_for(payload: &ChatEventPayload, ctx: &AlertContext<'_>) -> Option<ChatAlert> {
     let ChatEventPayload::MessageCreated {
         conversation_id,
@@ -97,17 +102,8 @@ fn alert_for(payload: &ChatEventPayload, ctx: &AlertContext<'_>) -> Option<ChatA
     if ctx.window_focused && ctx.active_conversation == Some(conversation_id.as_str()) {
         return None;
     }
-    if ctx
-        .since_last_alert
-        .is_some_and(|elapsed| elapsed < ALERT_THROTTLE)
-    {
-        return None;
-    }
-    if !ctx.prefs.notification_enabled && !ctx.prefs.sound_enabled {
-        return None;
-    }
     let summary = summarize(message);
-    let (title, body) = if *conversation_kind == ChatConversationKind::Direct {
+    let (name, preview) = if *conversation_kind == ChatConversationKind::Direct {
         (message.sender_name.clone(), summary)
     } else {
         (
@@ -117,11 +113,24 @@ fn alert_for(payload: &ChatEventPayload, ctx: &AlertContext<'_>) -> Option<ChatA
     };
     Some(ChatAlert {
         conversation_id: conversation_id.clone(),
-        title,
-        body,
-        notify: ctx.prefs.notification_enabled,
-        sound: ctx.prefs.sound_enabled,
+        kind: *conversation_kind,
+        name,
+        preview,
     })
+}
+
+/// 打开聊天中的某个会话（v3.2.4）：来自“新消息”卡片、闪动的托盘图标。
+/// 收起卡片、停止闪动，显示主窗口并请它切到聊天页。
+pub fn open_chat_from_alert(app: &AppHandle, conversation_id: Option<String>) {
+    let Some(state) = app.try_state::<AppState>() else {
+        return;
+    };
+    let alerts = state.sync.chat_alerts();
+    let target = conversation_id.or_else(|| alerts.latest_conversation());
+    alerts.clear();
+    alerts.publish(app);
+    crate::tray::show_main(app);
+    let _ = app.emit(CHAT_OPEN_EVENT, target);
 }
 
 /// 通知正文：压成一行并截断。
@@ -157,16 +166,22 @@ fn conversation_path(id: &str, suffix: &str) -> Result<String, AppError> {
     ))
 }
 
-fn messages_path(
-    id: &str,
-    before_id: Option<i64>,
-    after_id: Option<i64>,
-    limit: Option<i64>,
-) -> Result<String, AppError> {
+/// 拉取消息的游标（v3.2.4 起含 `aroundId`）。
+#[derive(Clone, Copy, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MessageCursor {
+    pub before_id: Option<i64>,
+    pub after_id: Option<i64>,
+    pub around_id: Option<i64>,
+    pub limit: Option<i64>,
+}
+
+fn messages_path(id: &str, cursor: MessageCursor) -> Result<String, AppError> {
     let query: Vec<String> = [
-        ("beforeId", before_id),
-        ("afterId", after_id),
-        ("limit", limit),
+        ("beforeId", cursor.before_id),
+        ("afterId", cursor.after_id),
+        ("aroundId", cursor.around_id),
+        ("limit", cursor.limit),
     ]
     .into_iter()
     .filter_map(|(key, value)| value.map(|v| format!("{}={}", key, v)))
@@ -177,6 +192,32 @@ fn messages_path(
         path.push_str(&query.join("&"));
     }
     Ok(path)
+}
+
+/// 历史消息搜索路径：关键字按 URL 查询参数编码。
+fn search_path(
+    id: &str,
+    keyword: &str,
+    before_id: Option<i64>,
+    limit: Option<i64>,
+) -> Result<String, AppError> {
+    let mut url =
+        reqwest::Url::parse("http://localhost/").map_err(|e| AppError::System(e.to_string()))?;
+    {
+        let mut pairs = url.query_pairs_mut();
+        pairs.append_pair("q", keyword);
+        if let Some(before) = before_id {
+            pairs.append_pair("beforeId", &before.to_string());
+        }
+        if let Some(limit) = limit {
+            pairs.append_pair("limit", &limit.to_string());
+        }
+    }
+    Ok(format!(
+        "{}?{}",
+        conversation_path(id, "/messages/search")?,
+        url.query().unwrap_or_default()
+    ))
 }
 
 impl CloudSyncService {
@@ -209,11 +250,15 @@ impl CloudSyncService {
         self.authed_empty(Method::DELETE, path).await
     }
 
-    /// 服务端是否提供聊天：旧版本或关闭了 `CHAT_ENABLED` 的服务返回 `false`。
-    pub async fn chat_available(&self) -> Result<bool, AppError> {
+    /// 服务端是否提供聊天及支持的扩展：旧版本或关闭了 `CHAT_ENABLED` 的服务 `enabled` 为 `false`。
+    pub async fn chat_available(&self) -> Result<ChatServerInfo, AppError> {
         self.ensure_chat_session()?;
         let base = self.server_base_url()?;
-        Ok(self.test_connection(&base).await?.chat_enabled)
+        let health = self.test_connection(&base).await?;
+        Ok(ChatServerInfo {
+            enabled: health.chat_enabled,
+            features: health.chat_features,
+        })
     }
 
     pub async fn chat_contacts(&self) -> Result<Vec<ChatContact>, AppError> {
@@ -287,12 +332,44 @@ impl CloudSyncService {
     pub async fn chat_messages(
         &self,
         id: &str,
-        before_id: Option<i64>,
-        after_id: Option<i64>,
-        limit: Option<i64>,
+        cursor: MessageCursor,
     ) -> Result<ChatMessagePage, AppError> {
-        self.chat_get(&messages_path(id, before_id, after_id, limit)?)
+        self.chat_get(&messages_path(id, cursor)?).await
+    }
+
+    /// 历史消息搜索（v3.2.4），最新的在前。
+    pub async fn chat_search(
+        &self,
+        id: &str,
+        keyword: &str,
+        before_id: Option<i64>,
+        limit: Option<i64>,
+    ) -> Result<ChatSearchPage, AppError> {
+        self.chat_get(&search_path(id, keyword, before_id, limit)?)
             .await
+    }
+
+    /// 删除消息，只对自己（v3.2.4）。
+    pub async fn chat_hide(
+        &self,
+        id: &str,
+        request: &HideChatMessagesRequest,
+    ) -> Result<HideChatMessagesResponse, AppError> {
+        self.chat_json(
+            Method::POST,
+            &conversation_path(id, "/messages/hide")?,
+            Some(request),
+        )
+        .await
+    }
+
+    /// 清空聊天记录，只对自己（v3.2.4）。
+    pub async fn chat_clear(&self, id: &str) -> Result<ClearChatResponse, AppError> {
+        let response: ClearChatResponse = self
+            .chat_json(Method::POST, &conversation_path(id, "/clear")?, None::<&()>)
+            .await?;
+        self.chat_alert_mark_seen(id);
+        Ok(response)
     }
 
     pub async fn chat_send(
@@ -319,12 +396,32 @@ impl CloudSyncService {
         id: &str,
         request: &MarkChatReadRequest,
     ) -> Result<MarkChatReadResponse, AppError> {
-        self.chat_json(
-            Method::POST,
-            &conversation_path(id, "/read")?,
-            Some(request),
-        )
-        .await
+        let response = self
+            .chat_json(
+                Method::POST,
+                &conversation_path(id, "/read")?,
+                Some(request),
+            )
+            .await?;
+        self.chat_alert_mark_seen(id);
+        Ok(response)
+    }
+
+    pub fn chat_alerts(&self) -> &crate::chat_alert::ChatAlertCenter {
+        &self.chat_alerts
+    }
+
+    /// 某个会话的新消息已经看过：从“新消息”卡片中移除，没有剩余时停止闪动。
+    pub fn chat_alert_mark_seen(&self, conversation_id: &str) {
+        if self.chat_alerts.mark_seen(conversation_id) {
+            self.chat_alerts.publish(&self.app);
+        }
+    }
+
+    /// 用户点了卡片上的“忽略”：清空、收起并进入冷却。
+    pub fn chat_alert_dismiss(&self) {
+        self.chat_alerts.dismiss();
+        self.chat_alerts.publish(&self.app);
     }
 
     pub fn chat_preferences(&self) -> Result<ChatPreferences, AppError> {
@@ -345,6 +442,8 @@ impl CloudSyncService {
     /// 账号或运行模式变化时丢弃聊天的内存状态。
     pub(super) fn reset_chat_runtime(&self) {
         *self.chat.lock().unwrap_or_else(|e| e.into_inner()) = ChatRuntime::default();
+        self.chat_alerts.reset();
+        self.chat_alerts.publish(&self.app);
     }
 
     pub(super) fn emit_chat_resync(&self) {
@@ -357,54 +456,99 @@ impl CloudSyncService {
             return;
         };
         let _ = self.app.emit(CHAT_EVENT, &payload);
+        match &payload {
+            // 在其他设备上读过或清空了：这些消息不再提醒。
+            ChatEventPayload::ConversationRead {
+                conversation_id,
+                user_id,
+                ..
+            } => {
+                let me = self.db.load_settings().map(|s| s.cloud_user_id);
+                if me.is_ok_and(|me| &me == user_id) {
+                    self.chat_alert_mark_seen(conversation_id);
+                }
+            }
+            ChatEventPayload::ConversationCleared {
+                conversation_id, ..
+            } => self.chat_alert_mark_seen(conversation_id),
+            ChatEventPayload::ConversationUpdated {
+                conversation_id,
+                change: ChatConversationChange::Removed | ChatConversationChange::Dissolved,
+            } => self.chat_alert_mark_seen(conversation_id),
+            _ => {}
+        }
         if let Err(err) = self.alert_new_message(&payload) {
             eprintln!("[chat] 新消息提醒失败: {}", err);
         }
     }
 
     fn alert_new_message(&self, payload: &ChatEventPayload) -> Result<(), AppError> {
-        let ChatEventPayload::MessageCreated {
-            conversation_id, ..
-        } = payload
-        else {
+        let ChatEventPayload::MessageCreated { .. } = payload else {
             return Ok(());
         };
         let settings = self.db.load_settings()?;
         let prefs = self.db.chat_preferences()?;
-        let window_focused = self.app.get_webview_window("main").is_some_and(|window| {
+        let main = self.app.get_webview_window("main");
+        let window_focused = main.as_ref().is_some_and(|window| {
             window.is_visible().unwrap_or(false) && window.is_focused().unwrap_or(false)
         });
         let alert = {
-            let mut runtime = self.chat.lock().unwrap_or_else(|e| e.into_inner());
-            let alert = alert_for(
+            let runtime = self.chat.lock().unwrap_or_else(|e| e.into_inner());
+            alert_for(
                 payload,
                 &AlertContext {
                     current_user_id: &settings.cloud_user_id,
                     active_conversation: runtime.active_conversation.as_deref(),
                     window_focused,
                     quiet: crate::quiet_hours::is_quiet_now(&settings),
-                    prefs,
-                    since_last_alert: runtime
-                        .last_alert
-                        .get(conversation_id)
-                        .map(Instant::elapsed),
                 },
-            );
-            if alert.is_some() {
-                runtime
-                    .last_alert
-                    .insert(conversation_id.clone(), Instant::now());
-            }
-            alert
+            )
         };
         let Some(alert) = alert else {
             return Ok(());
         };
-        if alert.notify {
-            scheduler::send_native_notification(&self.app, &alert.title, &alert.body);
-        }
-        if alert.sound {
+        let (plan, native) = self.chat_alerts.record(
+            &IncomingAlert {
+                conversation_id: &alert.conversation_id,
+                name: &alert.name,
+                kind: alert.kind,
+                preview: &alert.preview,
+            },
+            PlanInput {
+                window_focused,
+                popup_enabled: prefs.notification_enabled,
+                sound_enabled: prefs.sound_enabled,
+                native_enabled: settings.native_notification_enabled,
+                popup_visible: false,
+                in_cooldown: false,
+                since_sound: None,
+                since_native: None,
+            },
+        );
+        if plan.sound {
             let _ = self.app.emit(CHAT_CHIME_EVENT, &alert.conversation_id);
+        }
+        if !plan.record {
+            return Ok(());
+        }
+        self.chat_alerts.publish(&self.app);
+        if plan.show_popup {
+            // 创建窗口要等主线程，放到独立线程里。
+            let app = self.app.clone();
+            std::thread::spawn(move || {
+                if let Err(err) = scheduler::show_chat_popup(&app) {
+                    eprintln!("[chat] 显示新消息卡片失败: {}", err);
+                }
+            });
+        }
+        if let Some((title, body)) = native {
+            scheduler::send_native_notification(&self.app, &title, &body);
+        }
+        // 主窗口不在前台时让任务栏按钮闪烁，直到用户切回来。
+        if let Some(window) = main {
+            if !window_focused {
+                let _ = window.request_user_attention(Some(UserAttentionType::Informational));
+            }
         }
         Ok(())
     }
@@ -447,8 +591,6 @@ mod tests {
             active_conversation: None,
             window_focused: false,
             quiet: false,
-            prefs: ChatPreferences::default(),
-            since_last_alert: None,
         }
     }
 
@@ -460,9 +602,8 @@ mod tests {
             message_from("u2", "在吗\n  看下这个"),
         );
         let alert = alert_for(&direct, &context()).unwrap();
-        assert_eq!(alert.title, "张三");
-        assert_eq!(alert.body, "在吗 看下这个");
-        assert!(alert.notify && alert.sound);
+        assert_eq!(alert.name, "张三");
+        assert_eq!(alert.preview, "在吗 看下这个");
 
         let group = created(
             ChatConversationKind::Group,
@@ -470,12 +611,12 @@ mod tests {
             message_from("u2", &"长".repeat(200)),
         );
         let alert = alert_for(&group, &context()).unwrap();
-        assert_eq!(alert.title, "项目组");
-        assert_eq!(alert.body, format!("张三：{}…", "长".repeat(80)));
+        assert_eq!(alert.name, "项目组");
+        assert_eq!(alert.preview, format!("张三：{}…", "长".repeat(80)));
     }
 
     #[test]
-    fn own_system_muted_quiet_and_throttled_messages_stay_silent() {
+    fn own_system_muted_and_quiet_messages_stay_silent() {
         let incoming = created(ChatConversationKind::Group, false, message_from("u2", "hi"));
         let own = created(ChatConversationKind::Group, false, message_from("me", "hi"));
         assert!(alert_for(&own, &context()).is_none());
@@ -493,17 +634,7 @@ mod tests {
             ..context()
         };
         assert!(alert_for(&incoming, &quiet).is_none());
-
-        let throttled = AlertContext {
-            since_last_alert: Some(Duration::from_secs(1)),
-            ..context()
-        };
-        assert!(alert_for(&incoming, &throttled).is_none());
-        let later = AlertContext {
-            since_last_alert: Some(ALERT_THROTTLE),
-            ..context()
-        };
-        assert!(alert_for(&incoming, &later).is_some());
+        assert!(alert_for(&incoming, &context()).is_some());
     }
 
     #[test]
@@ -529,36 +660,37 @@ mod tests {
     }
 
     #[test]
-    fn notification_and_sound_switch_independently() {
-        let incoming = created(ChatConversationKind::Group, false, message_from("u2", "hi"));
-        let sound_only = AlertContext {
-            prefs: ChatPreferences {
-                notification_enabled: false,
-                sound_enabled: true,
-            },
-            ..context()
-        };
-        let alert = alert_for(&incoming, &sound_only).unwrap();
-        assert!(!alert.notify && alert.sound);
-        let off = AlertContext {
-            prefs: ChatPreferences {
-                notification_enabled: false,
-                sound_enabled: false,
-            },
-            ..context()
-        };
-        assert!(alert_for(&incoming, &off).is_none());
-    }
-
-    #[test]
     fn request_paths_are_built_from_checked_ids() {
         assert_eq!(
-            messages_path("public-lobby", None, Some(7), Some(100)).unwrap(),
+            messages_path(
+                "public-lobby",
+                MessageCursor {
+                    after_id: Some(7),
+                    limit: Some(100),
+                    ..MessageCursor::default()
+                }
+            )
+            .unwrap(),
             "/api/v1/chat/conversations/public-lobby/messages?afterId=7&limit=100"
         );
         assert_eq!(
-            messages_path("c1", None, None, None).unwrap(),
+            messages_path(
+                "c1",
+                MessageCursor {
+                    around_id: Some(42),
+                    ..MessageCursor::default()
+                }
+            )
+            .unwrap(),
+            "/api/v1/chat/conversations/c1/messages?aroundId=42"
+        );
+        assert_eq!(
+            messages_path("c1", MessageCursor::default()).unwrap(),
             "/api/v1/chat/conversations/c1/messages"
+        );
+        assert_eq!(
+            search_path("c1", "发布 100%&x=1", Some(9), Some(20)).unwrap(),
+            "/api/v1/chat/conversations/c1/messages/search?q=%E5%8F%91%E5%B8%83+100%25%26x%3D1&beforeId=9&limit=20"
         );
         assert!(conversation_path("../../admin/users", "").is_err());
         assert!(conversation_path("a?b", "").is_err());

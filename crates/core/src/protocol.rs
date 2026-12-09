@@ -85,6 +85,9 @@ pub struct HealthResponse {
     /// v3.2.0：服务端支持的同步字段（[`SYNC_FEATURES`]）；旧服务端不返回该字段，视为空。
     #[serde(default)]
     pub sync_features: Vec<String>,
+    /// v3.2.4：服务端支持的聊天能力（[`crate::chat::CHAT_FEATURES`]）；旧服务端不返回该字段，视为空。
+    #[serde(default)]
+    pub chat_features: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -20,7 +20,8 @@ pub use conversations::{
     open_direct, remove_member, update_conversation,
 };
 pub use messages::{
-    list_messages, mark_read, purge_expired, recall_message, send_message, spawn_retention_task,
+    clear_conversation, hide_messages, list_messages, mark_read, purge_expired, recall_message,
+    search_messages, send_message, spawn_retention_task,
 };
 
 /// 已登录且聊天功能开启时的请求上下文。
@@ -73,6 +74,8 @@ struct Access {
     name: String,
     owner_id: Option<String>,
     role: ChatMemberRole,
+    /// 本人清空聊天记录的水位（v3.2.4）：ID 不大于它的消息对本人不可见。
+    cleared_before_id: i64,
 }
 
 impl Access {
@@ -125,18 +128,20 @@ async fn require_access(
     if kind == ChatConversationKind::Channel {
         ensure_lobby_member(&state.pool, user_id).await?;
     }
-    let member =
-        sqlx::query("SELECT role FROM chat_members WHERE conversation_id = ? AND user_id = ?")
-            .bind(&id)
-            .bind(user_id)
-            .fetch_optional(&state.pool)
-            .await?
-            .ok_or_else(|| ServerError::Forbidden("你不是该会话的成员".to_string()))?;
+    let member = sqlx::query(
+        "SELECT role, cleared_before_id FROM chat_members WHERE conversation_id = ? AND user_id = ?",
+    )
+    .bind(&id)
+    .bind(user_id)
+    .fetch_optional(&state.pool)
+    .await?
+    .ok_or_else(|| ServerError::Forbidden("你不是该会话的成员".to_string()))?;
     Ok(Access {
         kind,
         name: row.try_get("name")?,
         owner_id: row.try_get("owner_id")?,
         role: ChatMemberRole::parse(&member.try_get::<String, _>("role")?),
+        cleared_before_id: member.try_get("cleared_before_id")?,
         id,
     })
 }
