@@ -75,7 +75,22 @@ location ^~ /task-admin/assets/ {
     add_header X-Content-Type-Options nosniff always;
 }
 
-# 4. 后台静态页面入口（使用 ^~ 避免被站点其他正则 location 劫持）
+# 4. 在线聊天的实时事件流（v3.2.5 起需要）：关闭缓冲、长连接不超时（服务端每 20 秒发心跳）
+#    用精确匹配，优先于上面的 /task-admin/api/；缺少这一段时聊天页一直“正在连接…”或消息要刷新才出现
+location = /task-admin/api/v1/sync/events {
+    proxy_pass http://104.168.101.151:8080/api/v1/sync/events;
+    proxy_set_header Host 104.168.101.151:8080;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_buffering off;
+    proxy_cache off;
+    proxy_read_timeout 1h;
+}
+
+# 5. 后台静态页面入口（使用 ^~ 避免被站点其他正则 location 劫持）
 location ^~ /task-admin/ {
     alias /srv/task-reminder-admin/;
     index index.html;
@@ -94,6 +109,7 @@ location ^~ /task-admin/ {
 - **末尾斜杠不可省略**：
   - `location ^~ /task-admin/` 与 `alias /srv/task-reminder-admin/;` 末尾都必须带 `/`。
   - `proxy_pass http://104.168.101.151:8080/api/;` 末尾必须带 `/api/`，这样 `/task-admin/api/v1/...` 会准确改写为云端的 `/api/v1/...`。
+- **事件流（v3.2.5）**：“在线聊天”页用 `fetch` 长连接读取 `/task-admin/api/v1/sync/events`，经过普通的 `/task-admin/api/` 时会被 Nginx 缓冲，实时消息到不了浏览器，必须用第 4 段单独关闭缓冲。从 v3.2.5 之前的配置升级时，只需在已有 `server` 块中补上第 4 段。
 - **访问控制建议**：若该 Nginx 可从公网访问，建议在 `/task-admin/` 和 `/task-admin/api/` 中增加 IP 白名单（`allow <你的IP/网段>; deny all;`）或通过内网 / VPN 隔离。**不建议**对 `/task-admin/api/` 启用 HTTP `auth_basic`，否则会与后台接口自身的 `Authorization: Bearer` 认证头冲突。
 - **关于来源 IP 审计**：云端服务默认 `TRUST_PROXY_HEADERS=false`。只要云端 `8080` 端口本身仍直接暴露公网，就**不要**开启该项（避免被伪造 `X-Forwarded-For` 绕过限流）；仅当云端服务限制为只能经可信反向代理访问时再考虑开启。
 
@@ -111,6 +127,7 @@ nginx -t && nginx -s reload
    ```
 2. 访问页面：打开 `https://你的域名/task-admin/`（或 `/task-admin`，应自动 301 跳转带 `/`），使用拥有 `console.access` 权限的管理员账号登录。
 3. 验证核心功能：概览页数据加载正常、账号/角色列表可查、刷新页面不会 404。
+4. 打开“在线聊天”（v3.2.5），右上角应显示“实时连接正常”，调试面板能看到 `connected` 事件。
 
 ---
 
@@ -206,4 +223,5 @@ rm -f /tmp/admin-web-dist.tar.gz
 | 接口返回 `404` | 检查 Nginx `proxy_pass` 末尾是否漏写了 `/api/`（正确为 `http://104.168.101.151:8080/api/;`）。 |
 | 接口返回 `502 Bad Gateway` | 检查部署前端的服务器是否能直连云端服务：`curl -fsS http://104.168.101.151:8080/api/v1/health`。 |
 | 上传 MSI 更新包失败（`413` 或超时） | 确认 `/task-admin/api/` 中配置了 `client_max_body_size 110m;`、`proxy_request_buffering off;` 与 `proxy_read_timeout 300s;`。 |
+| 在线聊天一直“正在连接…”，或消息要刷新才出现 | 缺少第 4 段事件流配置（或未关闭 `proxy_buffering`），按上文补上后 `nginx -s reload`。 |
 | 发版后浏览器仍显示旧页面 | 确认 `/task-admin/` 响应头带有 `Cache-Control: no-cache`，且没有被外层代理/CDN 强缓存 `index.html`。 |
