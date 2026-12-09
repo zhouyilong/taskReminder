@@ -1690,11 +1690,12 @@ mod tests {
 
     #[test]
     fn workday_only_rejects_rules_that_never_hit_a_workday() {
-        // 只有周日：2026 年之后没有调休数据（按周一至周五），两年内找不到工作日。
+        // 只有周日：选在没有调休数据的年份（按周一至周五），两年内找不到工作日。
+        // 不用临近年份，否则追加新一年的节假日数据（周日调休上班）后会找到工作日。
         let mut t = task(RepeatMode::Weekly);
         t.schedule_weekdays = Some(weekday_bit(7));
         let t = workday_only(t);
-        let err = compute_next_trigger(&t, Some(dt("2026-11-01T10:00"))).unwrap_err();
+        let err = compute_next_trigger(&t, Some(dt("2040-01-01T10:00"))).unwrap_err();
         assert!(err.to_string().contains("法定工作日"));
     }
 

@@ -4,7 +4,7 @@ mod chat;
 mod sse;
 mod token;
 
-pub use chat::ChatPreferences;
+pub use chat::{open_chat_from_alert, ChatPreferences, ChatServerInfo, MessageCursor};
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{
@@ -56,6 +56,32 @@ const SYNC_BATCH_MAX_ROWS: usize = 200;
 const SYNC_BATCH_MAX_BYTES: usize = 1024 * 1024;
 /// 幂等同步请求遇到瞬时网络错误时的最大重试次数。
 const SYNC_MAX_RETRIES: usize = 2;
+/// 服务端每 20 秒发一次 SSE 心跳；超过这么久没收到任何数据就判定连接已断（v3.2.4）。
+const SSE_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
+/// SSE 断线重连的退避区间（秒）。
+const SSE_BACKOFF_MIN_SECS: u64 = 2;
+const SSE_BACKOFF_MAX_SECS: u64 = 15;
+/// 休眠唤醒检测：每隔这么久比较一次墙上时间，跳变超过阈值视为刚从休眠中恢复（v3.2.4）。
+const WAKE_CHECK_INTERVAL: Duration = Duration::from_secs(15);
+const WAKE_JUMP_THRESHOLD: Duration = Duration::from_secs(45);
+
+/// 同步失败后第 `attempt` 次（从 0 开始）自动重试前的等待时间：5、10、20、40 秒，之后每 60 秒（v3.2.4）。
+fn sync_retry_delay(attempt: u32) -> Duration {
+    Duration::from_secs((5u64 << attempt.min(4)).min(60))
+}
+
+/// SSE 重连的下一次退避：翻倍，封顶 [`SSE_BACKOFF_MAX_SECS`]。
+fn next_sse_backoff(current: u64) -> u64 {
+    (current * 2).clamp(SSE_BACKOFF_MIN_SECS, SSE_BACKOFF_MAX_SECS)
+}
+
+/// 当前时间的 Unix 毫秒（供界面显示“N 秒后自动重连”）。
+fn unix_millis_after(delay: Duration) -> i64 {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default();
+    (now + delay).as_millis() as i64
+}
 
 /// 规范化服务端地址：空值回退至内置官方地址，校验 `http://` / `https://` 前缀并去掉末尾 `/`。
 pub fn resolve_server_url(configured: &str) -> Result<String, AppError> {
@@ -80,6 +106,8 @@ struct CloudRuntime {
     error: Option<String>,
     last_sync_time: Option<String>,
     merge: Option<CloudMergeProgress>,
+    /// 下次自动重试同步或重连的时间（Unix 毫秒）；没有安排时为空（v3.2.4）。
+    retry_at: Option<i64>,
 }
 
 impl Default for CloudRuntime {
@@ -89,8 +117,16 @@ impl Default for CloudRuntime {
             error: None,
             last_sync_time: None,
             merge: None,
+            retry_at: None,
         }
     }
+}
+
+/// 同步失败后的自动重试（v3.2.4）：同一时间最多安排一次。
+#[derive(Default)]
+struct SyncRetry {
+    attempt: u32,
+    scheduled: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -155,8 +191,13 @@ pub struct CloudSyncService {
     sync_lock: Arc<tokio::sync::Mutex<()>>,
     merge_running: Arc<AtomicBool>,
     chat: Arc<Mutex<chat::ChatRuntime>>,
+    /// 聊天新消息提醒（v3.2.4）：合并卡片、节流与托盘闪动。
+    chat_alerts: crate::chat_alert::ChatAlertCenter,
     /// 服务端经健康接口声明的同步能力（`syncFeatures`），按服务端地址缓存；SSE 重连时清空重取。
     server_features: Arc<Mutex<Option<ServerFeatures>>>,
+    /// 唤醒正在退避等待的 SSE 重连与同步重试（“立即重连”、网络恢复、休眠唤醒，v3.2.4）。
+    reconnect_notify: Arc<Notify>,
+    sync_retry: Arc<Mutex<SyncRetry>>,
 }
 
 /// 服务端地址与它声明的同步能力。
@@ -189,7 +230,10 @@ impl CloudSyncService {
             sync_lock: Arc::new(tokio::sync::Mutex::new(())),
             merge_running: Arc::new(AtomicBool::new(false)),
             chat: Arc::default(),
+            chat_alerts: Default::default(),
             server_features: Arc::default(),
+            reconnect_notify: Arc::new(Notify::new()),
+            sync_retry: Arc::default(),
         }
     }
 
@@ -197,6 +241,7 @@ impl CloudSyncService {
     pub fn start(&self) -> Result<(), AppError> {
         let settings = self.db.load_settings()?;
         self.spawn_push_worker();
+        self.spawn_wake_watcher();
 
         if settings.app_mode == AppMode::Cloud {
             if !settings.cloud_user_id.trim().is_empty() {
@@ -270,7 +315,13 @@ impl CloudSyncService {
             rt.state
         };
 
+        let retry_at = if state == "offline" {
+            rt.retry_at
+        } else {
+            None
+        };
         Ok(CloudStatus {
+            retry_at,
             mode: settings.app_mode,
             state,
             logged_in,
@@ -285,6 +336,7 @@ impl CloudSyncService {
             last_sync_time: rt.last_sync_time,
             error: rt.error,
             merge: rt.merge,
+
             auth_lost_reason: if logged_in {
                 String::new()
             } else {
@@ -314,7 +366,101 @@ impl CloudSyncService {
         rt.error = error;
         if state == "connected" {
             rt.last_sync_time = Some(time::now_string());
+            rt.retry_at = None;
         }
+    }
+
+    fn set_retry_at(&self, delay: Option<Duration>) {
+        self.runtime
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retry_at = delay.map(unix_millis_after);
+    }
+
+    /// 立即重连（v3.2.4）：徽标或设置中的“立即重连”、网络恢复、窗口激活、休眠唤醒时调用。
+    /// `force` 为真时无论当前状态都重建 SSE 连接（连接可能已假死）；否则只在离线时重连。
+    pub fn reconnect_now(&self, force: bool) -> Result<(), AppError> {
+        if !self.db.is_cloud_active() || self.is_merging() {
+            return Ok(());
+        }
+        let settings = self.db.load_settings()?;
+        if settings.cloud_user_id.trim().is_empty() || !self.has_refresh_token() {
+            return Ok(());
+        }
+        let state = self
+            .runtime
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .state
+            .clone();
+        if !force && state != "offline" {
+            return Ok(());
+        }
+        self.sync_retry
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .attempt = 0;
+        self.set_retry_at(None);
+        // 唤醒正在等待的退避与重试，再换一条新的 SSE 连接（它连上后会立即补同步）。
+        self.reconnect_notify.notify_waiters();
+        self.set_runtime_state("syncing", None);
+        self.emit_status();
+        self.start_sse_loop();
+        Ok(())
+    }
+
+    /// 同步失败后安排一次自动重试；已经安排过的不重复安排（v3.2.4）。
+    fn schedule_sync_retry(&self) {
+        let delay = {
+            let mut retry = self.sync_retry.lock().unwrap_or_else(|e| e.into_inner());
+            if retry.scheduled {
+                return;
+            }
+            retry.scheduled = true;
+            let delay = sync_retry_delay(retry.attempt);
+            retry.attempt = retry.attempt.saturating_add(1);
+            delay
+        };
+        self.set_retry_at(Some(delay));
+        self.emit_status();
+        let svc = self.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::select! {
+                _ = tokio::time::sleep(delay) => {}
+                _ = svc.reconnect_notify.notified() => {}
+            }
+            svc.sync_retry
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .scheduled = false;
+            if svc.db.is_cloud_active() && !svc.is_merging() {
+                let _ = svc.sync_now_async().await;
+            }
+        });
+    }
+
+    /// 后台比较墙上时间，发现跳变（电脑刚从休眠中恢复）时立即重连：
+    /// 休眠前的长连接多半已经断了，却不会马上报错。
+    fn spawn_wake_watcher(&self) {
+        let svc = self.clone();
+        tauri::async_runtime::spawn(async move {
+            loop {
+                let before = std::time::SystemTime::now();
+                tokio::time::sleep(WAKE_CHECK_INTERVAL).await;
+                let elapsed = std::time::SystemTime::now()
+                    .duration_since(before)
+                    .unwrap_or_default();
+                if elapsed > WAKE_JUMP_THRESHOLD {
+                    eprintln!(
+                        "[cloud] 检测到休眠唤醒（墙上时间跳变 {} 秒），立即重连",
+                        elapsed.as_secs()
+                    );
+                    if let Err(err) = svc.reconnect_now(true) {
+                        eprintln!("[cloud] 唤醒后重连失败: {}", err);
+                    }
+                }
+            }
+        });
     }
 
     fn server_base_url(&self) -> Result<String, AppError> {
@@ -929,16 +1075,22 @@ impl CloudSyncService {
         let generation = self.sse_generation.fetch_add(1, Ordering::SeqCst) + 1;
         let svc = self.clone();
         tauri::async_runtime::spawn(async move {
-            let mut backoff_secs = 2u64;
+            let mut backoff_secs = SSE_BACKOFF_MIN_SECS;
+            let is_current = |svc: &CloudSyncService| {
+                svc.sse_generation.load(Ordering::SeqCst) == generation && svc.db.is_cloud_active()
+            };
             loop {
-                if svc.sse_generation.load(Ordering::SeqCst) != generation
-                    || !svc.db.is_cloud_active()
-                {
+                if !is_current(&svc) {
                     break;
                 }
-                match svc.run_sse_once(generation).await {
+                let result = svc.run_sse_once(generation).await;
+                // 已被新的连接取代（例如“立即重连”）：旧连接的结果不再影响状态。
+                if !is_current(&svc) {
+                    break;
+                }
+                match result {
                     Ok(()) => {
-                        backoff_secs = 2;
+                        backoff_secs = SSE_BACKOFF_MIN_SECS;
                     }
                     Err(AppError::Auth(msg)) => {
                         svc.set_runtime_state("auth_required", Some(msg));
@@ -946,10 +1098,15 @@ impl CloudSyncService {
                         break;
                     }
                     Err(err) => {
+                        let delay = Duration::from_secs(backoff_secs);
                         svc.set_runtime_state("offline", Some(err.to_string()));
+                        svc.set_retry_at(Some(delay));
                         svc.emit_status();
-                        tokio::time::sleep(Duration::from_secs(backoff_secs)).await;
-                        backoff_secs = (backoff_secs * 2).min(30);
+                        tokio::select! {
+                            _ = tokio::time::sleep(delay) => {}
+                            _ = svc.reconnect_notify.notified() => {}
+                        }
+                        backoff_secs = next_sse_backoff(backoff_secs);
                     }
                 }
             }
@@ -991,7 +1148,13 @@ impl CloudSyncService {
         let mut stream = resp.bytes_stream();
         let mut parser = sse::SseParser::default();
 
-        while let Some(chunk) = stream.next().await {
+        loop {
+            // 服务端每 20 秒发心跳；长时间收不到任何数据说明连接已假死（休眠唤醒、NAT 超时）。
+            let chunk = match tokio::time::timeout(SSE_IDLE_TIMEOUT, stream.next()).await {
+                Ok(Some(chunk)) => chunk,
+                Ok(None) => break,
+                Err(_) => return Err(AppError::Sync("长时间未收到云端心跳，正在重连".to_string())),
+            };
             if self.sse_generation.load(Ordering::SeqCst) != generation
                 || !self.db.is_cloud_active()
             {
@@ -1049,6 +1212,10 @@ impl CloudSyncService {
 
         match result {
             Ok(applied) => {
+                self.sync_retry
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .attempt = 0;
                 let _ = self.db.set_cloud_sync_status("connected", None);
                 self.set_runtime_state("connected", None);
                 self.emit_status();
@@ -1068,6 +1235,8 @@ impl CloudSyncService {
                 let _ = self.db.set_cloud_sync_status("offline", Some(&msg));
                 self.set_runtime_state("offline", Some(msg));
                 self.emit_status();
+                // 失败后自动退避重试（v3.2.4）：此前只要 SSE 连接还在就不会再同步，状态一直停在“离线”。
+                self.schedule_sync_retry();
                 Err(err)
             }
         }
@@ -1536,6 +1705,24 @@ mod tests {
         fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
             Some(&self.1)
         }
+    }
+
+    #[test]
+    fn retry_and_reconnect_backoff_are_capped() {
+        let delays: Vec<u64> = (0..7).map(|n| sync_retry_delay(n).as_secs()).collect();
+        assert_eq!(delays, vec![5, 10, 20, 40, 60, 60, 60]);
+        assert_eq!(sync_retry_delay(u32::MAX).as_secs(), 60);
+        let mut backoff = SSE_BACKOFF_MIN_SECS;
+        let mut seen = Vec::new();
+        for _ in 0..5 {
+            seen.push(backoff);
+            backoff = next_sse_backoff(backoff);
+        }
+        assert_eq!(seen, vec![2, 4, 8, 15, 15]);
+        assert!(
+            SSE_IDLE_TIMEOUT > Duration::from_secs(40),
+            "须大于两次心跳间隔"
+        );
     }
 
     #[test]

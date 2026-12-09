@@ -347,6 +347,14 @@ html.sticky-note-mode.is-linux #sticky-todo-list {
   font-weight: 700;
 }
 
+/* 升级后本版本更新说明未读（v3.2.4） */
+.app-version.app-version-news {
+  margin-left: -4px;
+  background: var(--primary-soft);
+  border-color: var(--primary-border);
+  color: var(--primary-text);
+}
+
 .app-version-spinner {
   width: 8px;
   height: 8px;
@@ -2652,6 +2660,96 @@ label:has(> input[type="checkbox"]) {
   font-weight: 700;
   letter-spacing: -0.01em;
   color: var(--text-title);
+}
+
+/* 聊天“新消息”卡片（v3.2.4）：复用提醒弹窗，强调色换成主色。 */
+.notification-window.is-chat {
+  border-color: var(--primary-border);
+}
+
+.notification-window.is-chat::after {
+  background: var(--primary);
+  box-shadow: 0 0 16px var(--focus-ring);
+}
+
+.notification-window.is-chat .notification-pulse-dot {
+  background: var(--primary);
+  box-shadow: 0 0 0 3px var(--primary-soft);
+}
+
+.notification-chat-chip {
+  border-color: var(--primary-border);
+  color: var(--primary-text);
+}
+
+.chat-alert-list {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 8px -6px 0;
+  overflow: hidden;
+}
+
+.chat-alert-item {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 5px 6px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-base);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.chat-alert-item:hover {
+  background: var(--bg-hover);
+}
+
+.chat-alert-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.chat-alert-name {
+  overflow: hidden;
+  color: var(--text-title);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-alert-count {
+  flex-shrink: 0;
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--danger);
+  color: var(--urgent-on);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 16px;
+  text-align: center;
+}
+
+.chat-alert-preview {
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-alert-more {
+  padding: 2px 6px;
+  color: var(--text-faint);
+  font-size: 11.5px;
 }
 
 .notification-body {

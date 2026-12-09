@@ -10,15 +10,17 @@ use chrono::{Duration, NaiveDateTime};
 use serde::Deserialize;
 use sqlx::{MySqlPool, QueryBuilder, Row};
 use task_reminder_core::chat::{
-    normalize_message_content, ChatConversationKind, ChatEventPayload, ChatMessage,
-    ChatMessagePage, ChatMessageType, ChatReplyPreview, MarkChatReadRequest, MarkChatReadResponse,
-    SendChatMessageRequest, DEFAULT_MESSAGE_PAGE, MAX_CLIENT_MSG_ID_CHARS, MAX_MESSAGE_PAGE,
-    RECALL_WINDOW_SECONDS,
+    like_pattern, normalize_hide_ids, normalize_message_content, normalize_search_terms,
+    ChatConversationKind, ChatEventPayload, ChatMessage, ChatMessagePage, ChatMessageType,
+    ChatReplyPreview, ChatSearchPage, ClearChatResponse, HideChatMessagesRequest,
+    HideChatMessagesResponse, MarkChatReadRequest, MarkChatReadResponse, SendChatMessageRequest,
+    DEFAULT_MESSAGE_PAGE, DEFAULT_SEARCH_PAGE, MAX_CLIENT_MSG_ID_CHARS, MAX_MESSAGE_PAGE,
+    MAX_SEARCH_PAGE, RECALL_WINDOW_SECONDS,
 };
 
 use super::{
     format_time, insert_message, lock_conversation, now_utc, publish_to_conversation, recipients,
-    require_access, user_display_name, ChatUser, NewMessage,
+    require_access, user_display_name, Access, ChatUser, NewMessage,
 };
 use crate::error::{ServerError, ServerResult};
 use crate::state::AppState;
@@ -147,8 +149,39 @@ pub struct MessageQuery {
     /// 增量补拉：只取 ID 大于它的消息。
     #[serde(default)]
     after_id: Option<i64>,
+    /// v3.2.4：取某条消息前后的上下文（含它本身），用于搜索结果与引用定位。
+    #[serde(default)]
+    around_id: Option<i64>,
     #[serde(default)]
     limit: Option<i64>,
+}
+
+/// 本人可见的消息（v3.2.4）：排除本人已删除与清空水位以前的消息。
+fn visible_messages(access: &Access, user_id: &str) -> QueryBuilder<'static, sqlx::MySql> {
+    let mut qb = QueryBuilder::new(format!(
+        "SELECT {} FROM chat_messages WHERE conversation_id = ",
+        MESSAGE_COLS
+    ));
+    qb.push_bind(access.id.clone());
+    if access.cleared_before_id > 0 {
+        qb.push(" AND id > ");
+        qb.push_bind(access.cleared_before_id);
+    }
+    qb.push(" AND NOT EXISTS (SELECT 1 FROM chat_message_hidden h WHERE h.user_id = ");
+    qb.push_bind(user_id.to_string());
+    qb.push(" AND h.message_id = chat_messages.id)");
+    qb
+}
+
+async fn fetch_rows(
+    pool: &MySqlPool,
+    mut qb: QueryBuilder<'static, sqlx::MySql>,
+) -> ServerResult<Vec<ChatMessage>> {
+    let rows = qb.build().fetch_all(pool).await?;
+    Ok(rows
+        .iter()
+        .map(message_from_row)
+        .collect::<Result<Vec<_>, _>>()?)
 }
 
 pub async fn list_messages(
@@ -163,11 +196,43 @@ pub async fn list_messages(
         .unwrap_or(DEFAULT_MESSAGE_PAGE)
         .clamp(1, MAX_MESSAGE_PAGE);
 
-    let mut qb = QueryBuilder::new(format!(
-        "SELECT {} FROM chat_messages WHERE conversation_id = ",
-        MESSAGE_COLS
-    ));
-    qb.push_bind(&access.id);
+    if let Some(around) = query.around_id {
+        // 目标消息及更早的占一半多一点，更新的占其余。
+        let older_limit = limit - limit / 2;
+        let newer_limit = limit / 2;
+        let mut qb = visible_messages(&access, &auth.user_id);
+        qb.push(" AND id <= ");
+        qb.push_bind(around);
+        qb.push(" ORDER BY id DESC LIMIT ");
+        qb.push_bind(older_limit + 1);
+        let mut older = fetch_rows(&state.pool, qb).await?;
+        let has_more = older.len() as i64 > older_limit;
+        older.truncate(older_limit as usize);
+        older.reverse();
+
+        let mut newer = Vec::new();
+        let mut has_newer = false;
+        if newer_limit > 0 {
+            let mut qb = visible_messages(&access, &auth.user_id);
+            qb.push(" AND id > ");
+            qb.push_bind(around);
+            qb.push(" ORDER BY id ASC LIMIT ");
+            qb.push_bind(newer_limit + 1);
+            newer = fetch_rows(&state.pool, qb).await?;
+            has_newer = newer.len() as i64 > newer_limit;
+            newer.truncate(newer_limit as usize);
+        }
+        let mut messages = older;
+        messages.extend(newer);
+        attach_replies(&state.pool, &mut messages).await?;
+        return Ok(Json(ChatMessagePage {
+            messages,
+            has_more,
+            has_newer,
+        }));
+    }
+
+    let mut qb = visible_messages(&access, &auth.user_id);
     let forward = query.after_id.is_some();
     if let Some(after) = query.after_id {
         qb.push(" AND id > ");
@@ -181,19 +246,174 @@ pub async fn list_messages(
         qb.push(" ORDER BY id DESC LIMIT ");
     }
     qb.push_bind(limit + 1);
-    let rows = qb.build().fetch_all(&state.pool).await?;
-
-    let mut messages = rows
-        .iter()
-        .map(message_from_row)
-        .collect::<Result<Vec<_>, _>>()?;
+    let mut messages = fetch_rows(&state.pool, qb).await?;
     let has_more = messages.len() as i64 > limit;
     messages.truncate(limit as usize);
     if !forward {
         messages.reverse();
     }
     attach_replies(&state.pool, &mut messages).await?;
-    Ok(Json(ChatMessagePage { messages, has_more }))
+    Ok(Json(ChatMessagePage {
+        messages,
+        has_more,
+        has_newer: false,
+    }))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchQuery {
+    #[serde(default)]
+    q: String,
+    /// 翻页：只取 ID 小于它的匹配结果。
+    #[serde(default)]
+    before_id: Option<i64>,
+    #[serde(default)]
+    limit: Option<i64>,
+}
+
+/// v3.2.4：在会话中搜索历史消息（多个词须同时包含），最新的在前；不含撤回、系统与本人已删除的消息。
+pub async fn search_messages(
+    State(state): State<AppState>,
+    ChatUser(auth): ChatUser,
+    Path(id): Path<String>,
+    Query(query): Query<SearchQuery>,
+) -> ServerResult<Json<ChatSearchPage>> {
+    let access = require_access(&state, &auth.user_id, &id).await?;
+    let terms = normalize_search_terms(&query.q).map_err(ServerError::BadRequest)?;
+    let limit = query
+        .limit
+        .unwrap_or(DEFAULT_SEARCH_PAGE)
+        .clamp(1, MAX_SEARCH_PAGE);
+
+    let mut qb = visible_messages(&access, &auth.user_id);
+    qb.push(" AND recalled_at IS NULL AND msg_type = ");
+    qb.push_bind(ChatMessageType::Text.as_str());
+    for term in &terms {
+        qb.push(" AND content LIKE ");
+        qb.push_bind(like_pattern(term));
+        qb.push(" ESCAPE '!'");
+    }
+    if let Some(before) = query.before_id {
+        qb.push(" AND id < ");
+        qb.push_bind(before);
+    }
+    qb.push(" ORDER BY id DESC LIMIT ");
+    qb.push_bind(limit + 1);
+    let mut messages = fetch_rows(&state.pool, qb).await?;
+    let has_more = messages.len() as i64 > limit;
+    messages.truncate(limit as usize);
+    attach_replies(&state.pool, &mut messages).await?;
+    Ok(Json(ChatSearchPage { messages, has_more }))
+}
+
+/// v3.2.4：删除消息，只对本人隐藏（其他成员仍可见），同步给本人的全部设备。
+pub async fn hide_messages(
+    State(state): State<AppState>,
+    ChatUser(auth): ChatUser,
+    Path(id): Path<String>,
+    Json(payload): Json<HideChatMessagesRequest>,
+) -> ServerResult<Json<HideChatMessagesResponse>> {
+    let access = require_access(&state, &auth.user_id, &id).await?;
+    let ids = normalize_hide_ids(&payload.message_ids).map_err(ServerError::BadRequest)?;
+    let mut qb = QueryBuilder::new("SELECT id FROM chat_messages WHERE conversation_id = ");
+    qb.push_bind(&access.id);
+    qb.push(" AND id IN (");
+    let mut list = qb.separated(", ");
+    for message_id in &ids {
+        list.push_bind(*message_id);
+    }
+    qb.push(") ORDER BY id");
+    let found: Vec<i64> = qb
+        .build()
+        .fetch_all(&state.pool)
+        .await?
+        .iter()
+        .map(|row| row.try_get("id"))
+        .collect::<Result<_, _>>()?;
+    if found.is_empty() {
+        return Err(ServerError::NotFound("消息不存在".to_string()));
+    }
+    let now = now_utc();
+    let mut qb = QueryBuilder::new(
+        "INSERT IGNORE INTO chat_message_hidden (user_id, message_id, conversation_id, hidden_at) ",
+    );
+    qb.push_values(&found, |mut row, message_id| {
+        row.push_bind(&auth.user_id)
+            .push_bind(*message_id)
+            .push_bind(&access.id)
+            .push_bind(now);
+    });
+    qb.build().execute(&state.pool).await?;
+    state.events.publish_chat(
+        &auth.user_id,
+        ChatEventPayload::MessagesHidden {
+            conversation_id: access.id.clone(),
+            message_ids: found.clone(),
+        },
+    );
+    Ok(Json(HideChatMessagesResponse {
+        conversation_id: access.id,
+        message_ids: found,
+    }))
+}
+
+/// v3.2.4：清空聊天记录（只对本人），已读水位同时推进到最后一条消息。
+pub async fn clear_conversation(
+    State(state): State<AppState>,
+    ChatUser(auth): ChatUser,
+    Path(id): Path<String>,
+) -> ServerResult<Json<ClearChatResponse>> {
+    let access = require_access(&state, &auth.user_id, &id).await?;
+    sqlx::query(
+        "UPDATE chat_members m
+         INNER JOIN chat_conversations c ON c.id = m.conversation_id
+         SET m.cleared_before_id = GREATEST(m.cleared_before_id, COALESCE(c.last_message_id, 0)),
+             m.last_read_msg_id = GREATEST(m.last_read_msg_id, COALESCE(c.last_message_id, 0))
+         WHERE m.conversation_id = ? AND m.user_id = ?",
+    )
+    .bind(&access.id)
+    .bind(&auth.user_id)
+    .execute(&state.pool)
+    .await?;
+    let row = sqlx::query(
+        "SELECT cleared_before_id, last_read_msg_id FROM chat_members
+         WHERE conversation_id = ? AND user_id = ?",
+    )
+    .bind(&access.id)
+    .bind(&auth.user_id)
+    .fetch_one(&state.pool)
+    .await?;
+    let cleared_before_id: i64 = row.try_get("cleared_before_id")?;
+    // 清空水位以前的单条删除记录已经没有意义。
+    sqlx::query(
+        "DELETE FROM chat_message_hidden
+         WHERE user_id = ? AND conversation_id = ? AND message_id <= ?",
+    )
+    .bind(&auth.user_id)
+    .bind(&access.id)
+    .bind(cleared_before_id)
+    .execute(&state.pool)
+    .await?;
+    state.events.publish_chat(
+        &auth.user_id,
+        ChatEventPayload::ConversationCleared {
+            conversation_id: access.id.clone(),
+            cleared_before_id,
+        },
+    );
+    state.events.publish_chat(
+        &auth.user_id,
+        ChatEventPayload::ConversationRead {
+            conversation_id: access.id.clone(),
+            user_id: auth.user_id.clone(),
+            last_read_msg_id: row.try_get("last_read_msg_id")?,
+        },
+    );
+    Ok(Json(ClearChatResponse {
+        conversation_id: access.id,
+        cleared_before_id,
+    }))
 }
 
 async fn find_by_client_id<'e, E>(

@@ -1,6 +1,6 @@
 <template>
   <div class="notification-shell" :class="{ 'light-theme': isLightTheme, 'linux-platform': isLinuxPlatform }">
-    <div class="notification-window" :class="{ 'is-nudging': nudging }" v-if="visible">
+    <div class="notification-window" :class="{ 'is-nudging': nudging }" v-if="visible && payload">
       <div class="notification-header">
         <div class="notification-heading">
           <div class="notification-eyebrow">
@@ -19,6 +19,16 @@
           </div>
         </div>
         <div class="notification-header-actions">
+          <!-- 同时有聊天新消息（v3.2.4）：提醒优先，这里给个入口。 -->
+          <button
+            v-if="chatUnread"
+            class="notification-dismiss-all notification-chat-chip"
+            type="button"
+            :title="`有 ${chatUnread} 条聊天新消息，点击查看`"
+            @click="openChat(null)"
+          >
+            新消息 {{ chatUnread > 99 ? "99+" : chatUnread }}
+          </button>
           <button
             v-if="queue.length > 1"
             class="notification-dismiss-all"
@@ -87,6 +97,50 @@
         <button v-if="!payload?.advanceOf" class="button" title="选择推迟时长" @click="openSnoozePicker">稍后提醒</button>
       </div>
     </div>
+
+    <!-- 聊天“新消息”卡片（v3.2.4）：没有待处理的提醒时复用这个窗口显示，按会话合并。 -->
+    <div v-else-if="visible && chatCardVisible && chatDigest" class="notification-window is-chat" role="alert">
+      <div class="notification-header">
+        <div class="notification-heading">
+          <div class="notification-eyebrow">
+            <span class="notification-pulse-dot" aria-hidden="true"></span>
+            <span class="notification-status">聊天新消息</span>
+            <span v-if="chatDigest.totalConversations > 1" class="notification-queue-count">
+              {{ chatDigest.totalConversations }} 个会话
+            </span>
+          </div>
+          <div class="notification-title">{{ chatDigest.totalMessages }} 条新消息</div>
+        </div>
+        <div class="notification-header-actions">
+          <button class="notification-close" type="button" title="忽略" aria-label="忽略" @click="dismissChat">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M6 6l12 12M18 6L6 18" />
+            </svg>
+          </button>
+        </div>
+      </div>
+      <div class="chat-alert-list">
+        <button
+          v-for="item in chatDigest.items"
+          :key="item.conversationId"
+          class="chat-alert-item"
+          type="button"
+          :title="`打开「${item.name}」`"
+          @click="openChat(item.conversationId)"
+        >
+          <span class="chat-alert-line">
+            <strong class="chat-alert-name">{{ item.kind === "channel" ? `# ${item.name}` : item.name }}</strong>
+            <span v-if="item.count > 1" class="chat-alert-count">{{ item.count > 99 ? "99+" : item.count }}</span>
+          </span>
+          <span class="chat-alert-preview">{{ item.preview }}</span>
+        </button>
+        <div v-if="moreConversations" class="chat-alert-more">还有 {{ moreConversations }} 个会话有新消息</div>
+      </div>
+      <div class="notification-actions">
+        <button class="button secondary" type="button" title="收起，2 分钟内不再弹出" @click="dismissChat">忽略</button>
+        <button class="button" type="button" @click="openChat(null)">查看</button>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -98,7 +152,7 @@ import { getCurrentWindow, type Window as TauriWindow } from "@tauri-apps/api/wi
 import { api } from "./api";
 import { markdownToPreviewText, stripLeadingListMarker } from "./markdown";
 import { safeStorage } from "./safeStorage";
-import type { NotificationPayload } from "./types";
+import type { ChatDigestView, NotificationPayload } from "./types";
 import { nextSoundState, playChime } from "./notificationSound";
 import { parseRescheduleTime } from "./nlp";
 import { formatAdvanceLabel } from "./recurring";
@@ -138,6 +192,15 @@ let unlistenDataUpdated: (() => void) | null = null;
 let unlistenSettings: (() => void) | null = null;
 let unlistenQueue: (() => void) | null = null;
 let unlistenNudge: (() => void) | null = null;
+let unlistenChatDigest: (() => void) | null = null;
+
+// 聊天“新消息”摘要（v3.2.4），由后端合并后推送。
+const chatDigest = ref<ChatDigestView | null>(null);
+const chatUnread = computed(() => (chatDigest.value?.items.length ? chatDigest.value.totalMessages : 0));
+const chatCardVisible = computed(() => Boolean(chatDigest.value?.popup && chatDigest.value.items.length));
+const moreConversations = computed(() =>
+  chatDigest.value ? Math.max(0, chatDigest.value.totalConversations - chatDigest.value.items.length) : 0
+);
 let nudgeTimer: number | null = null;
 let mediaQuery: MediaQueryList | null = null;
 let mediaHandler: ((event: MediaQueryListEvent) => void) | null = null;
@@ -483,12 +546,62 @@ const applyQueue = async (items: NotificationPayload[] | null | undefined) => {
     void playChime();
   }
   if (!payload.value) {
-    await hide();
+    // 提醒都处理完了，但还有聊天新消息卡片：换成卡片，不隐藏窗口。
+    if (chatCardVisible.value) {
+      await showChat();
+    } else {
+      await hide();
+    }
     return;
   }
   if (!visible.value || payload.value.recordId !== previousHead) {
     snoozePickerOpen.value = false;
     await show();
+  }
+};
+
+// 显示聊天“新消息”卡片：不自动关闭、不计时、不抢焦点。
+const showChat = async () => {
+  const sequence = ++showSequence;
+  stopAutoClose();
+  stopElapsedTicker();
+  shownAt.value = null;
+  autoCloseFrom.value = null;
+  const wasVisible = visible.value;
+  visible.value = true;
+  if (wasVisible) return;
+  await loadNotificationSettings();
+  await applyThemeByMode();
+  if (sequence !== showSequence) return;
+  if (appWindow) {
+    await appWindow.show();
+  }
+};
+
+const applyChatDigest = async (view: ChatDigestView | null | undefined) => {
+  chatDigest.value = view ?? null;
+  // 有提醒时提醒优先，头部的“新消息”入口随之更新即可。
+  if (payload.value) return;
+  if (chatCardVisible.value) {
+    await showChat();
+  } else if (visible.value) {
+    await hide();
+  }
+};
+
+const openChat = async (conversationId: string | null) => {
+  try {
+    await api.chatAlertOpen(conversationId);
+  } catch (error) {
+    console.error("[notification] 打开聊天失败", error);
+  }
+};
+
+const dismissChat = async () => {
+  try {
+    await api.chatAlertDismiss();
+  } catch (error) {
+    console.error("[notification] 忽略聊天新消息失败", error);
   }
 };
 
@@ -621,9 +734,21 @@ onMounted(async () => {
   await loadNotificationSettings();
   await applyThemeByMode();
   try {
+    chatDigest.value = await api.chatAlertSnapshot();
+  } catch (error) {
+    console.error("[notification] 读取聊天新消息失败", error);
+  }
+  try {
     await applyQueue(await api.getNotificationQueue());
   } catch (error) {
     console.error("[notification] 读取提醒队列失败", error);
+  }
+  try {
+    unlistenChatDigest = await listen<ChatDigestView>("chat-digest", async event => {
+      await applyChatDigest(event.payload);
+    });
+  } catch (error) {
+    console.error("[notification] 监听 chat-digest 失败", error);
   }
   try {
     unlistenQueue = await listen<NotificationPayload[]>("notification-queue", async event => {
@@ -671,6 +796,7 @@ onBeforeUnmount(() => {
     unlistenQueue();
   }
   unlistenNudge?.();
+  unlistenChatDigest?.();
   unlistenSettings?.();
   if (nudgeTimer !== null) {
     clearTimeout(nudgeTimer);

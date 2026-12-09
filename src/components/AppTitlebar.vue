@@ -36,6 +36,17 @@
         </span>
       </button>
       <button
+        v-if="showChangelogHint"
+        type="button"
+        class="app-version app-version-news is-clickable"
+        title="已升级到新版本，点击查看本次更新内容"
+        aria-label="查看本次更新内容"
+        @click="openChangelog()"
+        @dblclick.stop
+      >
+        新
+      </button>
+      <button
         type="button"
         class="tag tag-button mode-badge"
         :class="[`is-${modeBadge.tone}`, { 'is-busy': modeBadge.busy }]"
@@ -140,6 +151,7 @@ import { useUiPrefs } from "../composables/useUiPrefs";
 import { useUpdater } from "../composables/useUpdater";
 import { useSearchPalette } from "../composables/useSearchPalette";
 import { buildVersionBadge } from "../update";
+import { useChangelog } from "../composables/useChangelog";
 
 const props = defineProps<{
   appVersion: string;
@@ -151,7 +163,7 @@ const emit = defineEmits<{ (e: "create-sticky-note"): void }>();
 
 const { openSettings } = useSettings();
 const {
-  isCloudMode, cloudMerging, syncIndicator, modeBadge, startSwitchToLocal, syncCloudNow
+  isCloudMode, cloudMerging, syncIndicator, modeBadge, reconnectCloud, syncCloudNow
 } = useCloud();
 const { isLightTheme, toggleTheme } = useUiPrefs();
 const { status, badgeFeedback, badgeChecking, openUpdateDialog, checkAndDownload } = useUpdater();
@@ -159,6 +171,12 @@ const versionBadge = computed(() => buildVersionBadge(
   status.value, props.appVersion, badgeFeedback.value, badgeChecking.value
 ));
 const { openSearch } = useSearchPalette();
+const { fresh: changelogFresh, openChangelog } = useChangelog();
+// 只在版本号处没有更新相关提示时显示“新”，避免与“有新版本 / 下载中”混在一起。
+const showChangelogHint = computed(() => {
+  const badge = versionBadge.value;
+  return changelogFresh.value && !badge.highlight && !badge.busy && !badge.danger && !badge.hint;
+});
 
 const isWindowMaximized = ref(false);
 
@@ -186,8 +204,12 @@ const handleModeBadgeClick = async () => {
   const action = modeBadge.value.action;
   if (action === "sync") {
     await handleCloudSync();
-  } else if (action === "switch-local") {
-    await startSwitchToLocal();
+  } else if (action === "reconnect") {
+    try {
+      await reconnectCloud();
+    } catch (error) {
+      console.error("[cloud] 立即重连失败", error);
+    }
   } else if (action === "settings") {
     await openSettings();
   }

@@ -208,6 +208,8 @@ async fn full_auth_admin_sync_and_isolation_flow() {
     let health: HealthResponse = parse_json(&bytes);
     assert_eq!(health.status, "ok");
     assert_eq!(health.schema_version, "3.0.0");
+    assert!(health.chat_features.iter().any(|f| f == "chat.search"));
+    assert!(health.chat_features.iter().any(|f| f == "chat.hide"));
 
     // 2. 管理员登录 & Token 轮换
     let (st, bytes) = send_json(

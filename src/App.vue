@@ -32,6 +32,7 @@
     <!-- 放在最后：确认框需要叠在设置类弹窗之上。 -->
     <SharedDialogs />
     <UpdateDialogs />
+    <ChangelogModal />
   </div>
 </template>
 
@@ -50,6 +51,8 @@ import ModeSwitchModal from "./components/ModeSwitchModal.vue";
 import AdminUsersModal from "./components/AdminUsersModal.vue";
 import AdminReleasesModal from "./components/AdminReleasesModal.vue";
 import UpdateDialogs from "./components/UpdateDialogs.vue";
+import ChangelogModal from "./components/ChangelogModal.vue";
+import { useChangelog } from "./composables/useChangelog";
 import type { CloudMergeFinished, UpdaterSnapshot } from "./types";
 import AccountProfileModal from "./components/AccountProfileModal.vue";
 import ChatCreateGroupModal from "./components/ChatCreateGroupModal.vue";
@@ -110,13 +113,14 @@ watch(activeTab, tab => {
 });
 
 const appVersion = ref("");
+const { initChangelog } = useChangelog();
 const isDevMode = ref(false);
 const creatingQuickStickyNote = ref(false);
 
 const { refreshAll, loadHolidayYears } = useAppData();
 const { isLightTheme, uiScale, windowOpacity, emitCurrentUiState } = useUiPrefs();
 const { loadSettings, applyQuickAddShortcut, openSettings } = useSettings();
-const { cloudStatus, refreshCloudStatus, handleMergeFinished } = useCloud();
+const { cloudStatus, refreshCloudStatus, handleMergeFinished, installAutoReconnect } = useCloud();
 const { openSearch } = useSearchPalette();
 const { initializeChat } = useChat();
 const { initializeFocus } = useFocus();
@@ -229,6 +233,7 @@ onMounted(async () => {
   try {
     const { getVersion } = await import("@tauri-apps/api/app");
     appVersion.value = await getVersion();
+    initChangelog(appVersion.value);
     isDevMode.value = await api.isDevMode();
   } catch {
     // 浏览器直接访问 http://127.0.0.1:5173/ 时没有 Tauri API，忽略即可。
@@ -256,6 +261,7 @@ onMounted(async () => {
   await listenSafely<CloudStatus>("cloud-status", payload => {
     cloudStatus.value = payload;
   });
+  installAutoReconnect();
   await listenSafely<CloudMergeFinished>("cloud-merge-finished", handleMergeFinished);
   await listenSafely("data-updated", async () => {
     await refreshAll();

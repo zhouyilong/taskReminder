@@ -5,10 +5,16 @@ import { listen } from "@tauri-apps/api/event";
 import { api } from "../api";
 import {
   applyRecall,
+  AROUND_PAGE,
+  capMessages,
   CATCH_UP_PAGE,
+  CHAT_FEATURE_HIDE,
+  CHAT_FEATURE_SEARCH,
   MAX_MESSAGE_CHARS,
+  MAX_THREAD_MESSAGES,
   MESSAGE_PAGE,
   mergeMessages,
+  withoutMessages,
   reconcilePending,
   sortConversations,
   totalUnread,
@@ -27,13 +33,19 @@ import type {
   ChatReplyPreview
 } from "../types";
 import { useCloud } from "./useCloud";
+import { useNavigation } from "./useNavigation";
 
 export interface ChatThread {
   messages: ChatMessage[];
   hasMore: boolean;
+  /** v3.2.4：正在看历史上下文（搜索结果、引用定位），后面还有更新的消息未加载。 */
+  hasNewer: boolean;
   loaded: boolean;
   loading: boolean;
   loadingOlder: boolean;
+  loadingNewer: boolean;
+  /** 向上翻到内存上限（200 条）：更早的消息请用搜索。 */
+  capped: boolean;
   error: string;
 }
 
@@ -42,6 +54,8 @@ const MAX_CATCH_UP_PAGES = 10;
 
 /** `null` 表示尚未确认服务端是否提供聊天。 */
 const available = ref<boolean | null>(null);
+/** 服务端声明的聊天能力（v3.2.4）：删除、搜索。 */
+const features = ref<string[]>([]);
 const loading = ref(false);
 const loadError = ref("");
 const notice = ref("");
@@ -76,6 +90,10 @@ const currentUserId = computed(() => cloudStatus.value?.userId ?? "");
 const online = computed(() => ["connected", "syncing"].includes(cloudStatus.value?.state ?? ""));
 const unreadTotal = computed(() => (sessionKey.value ? totalUnread(conversations.value) : 0));
 const activeConversation = computed(() => conversations.value.find(item => item.id === activeId.value) ?? null);
+const canHide = computed(() => features.value.includes(CHAT_FEATURE_HIDE));
+const canSearch = computed(() => features.value.includes(CHAT_FEATURE_SEARCH));
+/** 上次完整刷新会话列表的时间，主窗口重新激活时据此决定是否校准未读数。 */
+let lastConversationsReload = 0;
 
 const clearRecord = (record: Record<string, unknown>) => Object.keys(record).forEach(key => delete record[key]);
 
@@ -88,6 +106,7 @@ const reportActive = () => {
 const reset = () => {
   generation += 1;
   available.value = null;
+  features.value = [];
   loading.value = false;
   loadError.value = "";
   notice.value = "";
@@ -124,6 +143,7 @@ const reloadConversations = async () => {
   const list = await api.chatListConversations();
   if (gen !== generation) return;
   conversations.value = sortConversations(list);
+  lastConversationsReload = Date.now();
   if (activeId.value && !findConversation(activeId.value)) dropConversation(activeId.value);
 };
 
@@ -143,10 +163,11 @@ const load = async () => {
   loading.value = true;
   loadError.value = "";
   try {
-    const enabled = await api.chatCheckAvailability();
+    const info = await api.chatCheckAvailability();
     if (gen !== generation) return;
-    available.value = enabled;
-    if (!enabled) return;
+    available.value = info.enabled;
+    features.value = info.features ?? [];
+    if (!info.enabled) return;
     const [list, people, prefs] = await Promise.all([
       api.chatListConversations(),
       api.chatListContacts(),
@@ -154,6 +175,7 @@ const load = async () => {
     ]);
     if (gen !== generation) return;
     conversations.value = sortConversations(list);
+    lastConversationsReload = Date.now();
     contacts.value = people;
     preferences.value = prefs;
   } catch (error) {
@@ -166,7 +188,17 @@ const load = async () => {
 };
 
 const ensureThread = (id: string): ChatThread => {
-  threads[id] ??= { messages: [], hasMore: false, loaded: false, loading: false, loadingOlder: false, error: "" };
+  threads[id] ??= {
+    messages: [],
+    hasMore: false,
+    hasNewer: false,
+    loaded: false,
+    loading: false,
+    loadingOlder: false,
+    loadingNewer: false,
+    capped: false,
+    error: ""
+  };
   return threads[id];
 };
 
@@ -183,9 +215,13 @@ const loadLatest = async (id: string) => {
   try {
     const page = await api.chatListMessages(id, { limit: MESSAGE_PAGE });
     if (gen !== generation) return;
-    // 请求期间实时推送来的消息已经在 messages 里，合并而不是覆盖。
-    thread.messages = mergeMessages(thread.messages, page.messages);
-    thread.hasMore = page.hasMore;
+    // 请求期间实时推送来的消息已经在 messages 里，合并而不是覆盖；正在看历史上下文时直接换成最新一页。
+    const base = thread.hasNewer ? [] : thread.messages;
+    const capped = capMessages(mergeMessages(base, page.messages), "newest");
+    thread.messages = capped.messages;
+    thread.hasMore = page.hasMore || capped.trimmed;
+    thread.hasNewer = false;
+    thread.capped = false;
     thread.loaded = true;
     confirmPending(id, page.messages);
   } catch (error) {
@@ -195,17 +231,27 @@ const loadLatest = async (id: string) => {
   }
 };
 
+/**
+ * 向上翻页。内存中最多保留 200 条：停在最新位置时到上限就不再加载（提示改用搜索）；
+ * 在历史上下文中继续向上翻时，从新的一端裁掉。
+ */
 const loadOlder = async (id: string) => {
   const thread = threads[id];
   if (!thread?.loaded || !thread.hasMore || thread.loadingOlder || !thread.messages.length) return;
+  if (!thread.hasNewer && thread.messages.length >= MAX_THREAD_MESSAGES) {
+    thread.capped = true;
+    return;
+  }
   const gen = generation;
   thread.loadingOlder = true;
   thread.error = "";
   try {
     const page = await api.chatListMessages(id, { beforeId: thread.messages[0].id, limit: MESSAGE_PAGE });
     if (gen !== generation) return;
-    thread.messages = mergeMessages(page.messages, thread.messages);
+    const capped = capMessages(mergeMessages(page.messages, thread.messages), "oldest");
+    thread.messages = capped.messages;
     thread.hasMore = page.hasMore;
+    if (capped.trimmed) thread.hasNewer = true;
   } catch (error) {
     if (gen === generation) thread.error = errorMessage(error);
   } finally {
@@ -213,10 +259,67 @@ const loadOlder = async (id: string) => {
   }
 };
 
+/** 在历史上下文中向下翻页（v3.2.4）；追上最新消息后回到正常的实时模式。 */
+const loadNewer = async (id: string) => {
+  const thread = threads[id];
+  if (!thread?.loaded || !thread.hasNewer || thread.loadingNewer || !thread.messages.length) return;
+  const gen = generation;
+  thread.loadingNewer = true;
+  thread.error = "";
+  try {
+    const last = thread.messages[thread.messages.length - 1].id;
+    const page = await api.chatListMessages(id, { afterId: last, limit: MESSAGE_PAGE });
+    if (gen !== generation) return;
+    const capped = capMessages(mergeMessages(thread.messages, page.messages), "newest");
+    thread.messages = capped.messages;
+    if (capped.trimmed) thread.hasMore = true;
+    thread.hasNewer = page.hasMore;
+    confirmPending(id, page.messages);
+  } catch (error) {
+    if (gen === generation) thread.error = errorMessage(error);
+  } finally {
+    thread.loadingNewer = false;
+  }
+};
+
+/** 加载某条消息前后的上下文（搜索结果、引用定位，v3.2.4）。已在内存中时不重新加载。 */
+const loadAround = async (id: string, messageId: number) => {
+  const thread = ensureThread(id);
+  if (thread.messages.some(item => item.id === messageId)) return true;
+  if (!canSearch.value) return false;
+  const gen = generation;
+  thread.loading = true;
+  thread.error = "";
+  try {
+    const page = await api.chatListMessages(id, { aroundId: messageId, limit: AROUND_PAGE });
+    if (gen !== generation) return false;
+    thread.messages = page.messages;
+    thread.hasMore = page.hasMore;
+    thread.hasNewer = Boolean(page.hasNewer);
+    thread.capped = false;
+    thread.loaded = true;
+    return page.messages.some(item => item.id === messageId);
+  } catch (error) {
+    if (gen === generation) thread.error = errorMessage(error);
+    return false;
+  } finally {
+    thread.loading = false;
+  }
+};
+
+/** 从历史上下文回到最新消息。 */
+const backToLatest = async (id: string) => {
+  const thread = ensureThread(id);
+  thread.hasNewer = true;
+  await loadLatest(id);
+};
+
 /** 断线期间的消息按 `afterId` 补齐；再取一次最新页，应用期间发生的撤回。 */
 const catchUp = async (id: string) => {
   const thread = threads[id];
   if (!thread) return;
+  // 正在看历史上下文：新消息由“回到最新”时再取。
+  if (thread.hasNewer) return;
   if (!thread.messages.length) {
     await loadLatest(id);
     return;
@@ -231,7 +334,7 @@ const catchUp = async (id: string) => {
     }
     const page = await api.chatListMessages(id, { afterId: after, limit: CATCH_UP_PAGE });
     if (gen !== generation) return;
-    thread.messages = mergeMessages(thread.messages, page.messages);
+    thread.messages = capMessages(mergeMessages(thread.messages, page.messages), "newest").messages;
     confirmPending(id, page.messages);
     if (!page.hasMore || !page.messages.length) break;
     after = page.messages[page.messages.length - 1].id;
@@ -264,14 +367,15 @@ const resync = async () => {
   const gen = generation;
   resyncing = true;
   try {
-    // 重连可能意味着服务端重启过：聊天可能已被关闭。
-    const enabled = await api.chatCheckAvailability();
+    // 重连可能意味着服务端重启过：聊天可能已被关闭，或换成了别的版本。
+    const info = await api.chatCheckAvailability();
     if (gen !== generation) return;
-    if (!enabled) {
+    if (!info.enabled) {
       reset();
       available.value = false;
       return;
     }
+    features.value = info.features ?? [];
     do {
       resyncRequested = false;
       const current = activeId.value;
@@ -286,6 +390,7 @@ const resync = async () => {
       if (activeId.value && threads[activeId.value]) await catchUp(activeId.value);
       if (activeId.value && details[activeId.value]) await loadDetail(activeId.value);
     } while (resyncRequested && gen === generation);
+    if (gen === generation) retryFailed();
   } catch (error) {
     console.warn("[chat] 重连后补拉失败", error);
   } finally {
@@ -326,7 +431,12 @@ const handleEvent = (event: ChatEvent) => {
     case "message_created": {
       const { conversationId, message } = event;
       const thread = threads[conversationId];
-      if (thread) thread.messages = mergeMessages(thread.messages, [message]);
+      // 正在看历史上下文时不追加（“回到最新”时再取），否则合并并限制在 200 条以内。
+      if (thread && !thread.hasNewer) {
+        const capped = capMessages(mergeMessages(thread.messages, [message]), "newest");
+        thread.messages = capped.messages;
+        if (capped.trimmed) thread.hasMore = true;
+      }
       confirmPending(conversationId, [message]);
       const conversation = findConversation(conversationId);
       if (conversation) {
@@ -364,13 +474,58 @@ const handleEvent = (event: ChatEvent) => {
     case "presence_changed":
       setPresence(event.userId, event.online);
       break;
+    case "messages_hidden":
+      applyHidden(event.conversationId, event.messageIds);
+      break;
+    case "conversation_cleared":
+      applyCleared(event.conversationId, event.clearedBeforeId);
+      break;
   }
+};
+
+/** 本人删除了消息（本机或其他设备）：从缓存中去掉，最后一条变化时刷新会话摘要。 */
+const applyHidden = (id: string, messageIds: readonly number[]) => {
+  const thread = threads[id];
+  if (thread) thread.messages = withoutMessages(thread.messages, messageIds);
+  if (replies[id] && messageIds.includes(replies[id]!.id)) replies[id] = null;
+  const conversation = findConversation(id);
+  if (conversation?.lastMessage && messageIds.includes(conversation.lastMessage.id)) {
+    quietly(reloadConversations(), "刷新会话");
+  }
+};
+
+const applyCleared = (id: string, clearedBeforeId: number) => {
+  const thread = threads[id];
+  if (thread) {
+    thread.messages = thread.messages.filter(item => item.id > clearedBeforeId);
+    thread.hasMore = false;
+    thread.capped = false;
+  }
+  replies[id] = null;
+  const conversation = findConversation(id);
+  if (conversation && (conversation.lastMessage?.id ?? 0) <= clearedBeforeId) {
+    upsertConversation({ ...conversation, lastMessage: null, unreadCount: 0 });
+  }
+};
+
+/** 删除消息，只对自己（v3.2.4）。 */
+const hideMessages = async (id: string, messageIds: number[]) => {
+  const result = await api.chatHideMessages(id, messageIds);
+  applyHidden(id, result.messageIds);
+};
+
+/** 清空聊天记录，只对自己（v3.2.4）。 */
+const clearConversation = async (id: string) => {
+  const result = await api.chatClearConversation(id);
+  applyCleared(id, result.clearedBeforeId);
 };
 
 const openConversation = async (id: string) => {
   activeId.value = id;
   notice.value = "";
   reportActive();
+  // 打开即视为看过：“新消息”卡片与托盘闪动中去掉它。
+  api.chatAlertMarkSeen(id).catch(error => console.warn("[chat] 更新新消息提醒失败", error));
   const thread = threads[id];
   if (!thread?.loaded) await loadLatest(id);
 };
@@ -449,6 +604,26 @@ const send = (id: string): boolean => {
   return true;
 };
 
+/** 连接恢复后自动重发失败的消息（每条只自动重试一次，之后仍可手动重试）。 */
+const autoRetried = new Set<string>();
+const retryFailed = () => {
+  if (!online.value) return;
+  for (const [id, items] of Object.entries(pending)) {
+    for (const item of items ?? []) {
+      if (item.status !== "failed" || autoRetried.has(item.clientMsgId)) continue;
+      autoRetried.add(item.clientMsgId);
+      void deliver(id, item.clientMsgId);
+    }
+  }
+};
+
+/** 主窗口重新激活：距上次刷新超过 1 分钟时静默校准会话列表与未读数。 */
+const refreshIfStale = () => {
+  if (!sessionKey.value || available.value !== true || !online.value) return;
+  if (Date.now() - lastConversationsReload < 60_000) return;
+  quietly(reloadConversations(), "刷新会话");
+};
+
 const discardPending = (id: string, clientMsgId: string) => {
   pending[id] = (pending[id] ?? []).filter(entry => entry.clientMsgId !== clientMsgId);
 };
@@ -523,10 +698,24 @@ const initializeChat = async () => {
     },
     { immediate: true }
   );
+  watch(online, isOnline => {
+    if (isOnline) retryFailed();
+  });
+  window.addEventListener("focus", refreshIfStale);
+  const { navigateTo } = useNavigation();
   const subscriptions: Array<[string, (payload: unknown) => void]> = [
     ["chat-event", payload => handleEvent(payload as ChatEvent)],
     ["chat-resync", () => void resync()],
-    ["chat-chime", () => void playChatChime()]
+    ["chat-chime", () => void playChatChime()],
+    // 从“新消息”卡片或闪动的托盘图标打开会话（v3.2.4）。
+    [
+      "chat-open-conversation",
+      payload => {
+        navigateTo("chat");
+        const id = typeof payload === "string" ? payload : null;
+        if (id && sessionKey.value) void openConversation(id);
+      }
+    ]
   ];
   for (const [name, handler] of subscriptions) {
     try {
@@ -539,6 +728,9 @@ const initializeChat = async () => {
 
 export const useChat = () => ({
   available,
+  features,
+  canHide,
+  canSearch,
   loading,
   loadError,
   notice,
@@ -564,6 +756,11 @@ export const useChat = () => ({
   setViewVisible,
   loadLatest,
   loadOlder,
+  loadNewer,
+  loadAround,
+  backToLatest,
+  hideMessages,
+  clearConversation,
   loadDetail,
   markRead,
   send,

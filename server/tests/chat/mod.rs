@@ -1,5 +1,6 @@
 //! v3.1.1 在线聊天集成测试：通讯录与私聊去重、消息收发与分页、撤回、已读水位、
-//! 群聊生命周期与越权、公共大厅、实时事件与 SSE、开关 / 限流 / 保留期。
+//! 群聊生命周期与越权、公共大厅、实时事件与 SSE、开关 / 限流 / 保留期；
+//! v3.2.4 删除（只对自己）、清空聊天记录、历史搜索与上下文定位。
 
 use std::time::Duration;
 
@@ -7,7 +8,8 @@ use serde_json::{json, Value};
 use task_reminder_core::chat::{
     ChatContact, ChatConversationChange, ChatConversationDetail, ChatConversationKind,
     ChatConversationSummary, ChatEventPayload, ChatMemberRole, ChatMessage, ChatMessagePage,
-    ChatMessageType, MarkChatReadResponse, CHAT_DISABLED_CODE, PUBLIC_LOBBY_ID,
+    ChatMessageType, ChatSearchPage, ClearChatResponse, HideChatMessagesResponse,
+    MarkChatReadResponse, CHAT_DISABLED_CODE, PUBLIC_LOBBY_ID,
 };
 use task_reminder_core::protocol::ApiErrorBody;
 use task_reminder_server::events::{ServerEvent, Subscription};
@@ -477,6 +479,123 @@ async fn recall_window_and_group_owner_recall() {
         .await,
         StatusCode::BAD_REQUEST
     );
+}
+
+#[tokio::test]
+async fn hide_clear_search_and_context() {
+    chat_test!(ctx);
+    let Chat { alice, bob, .. } = &ctx;
+    let id = ctx.direct(alice, bob).await.id;
+    let mut sent = Vec::new();
+    for i in 1..=12 {
+        let content = if i % 4 == 0 {
+            format!("第 {} 条 发布清单 100%", i)
+        } else {
+            format!("第 {} 条 闲聊", i)
+        };
+        sent.push(ctx.send(alice, &id, &content).await);
+    }
+
+    // 历史搜索：多词同时包含、最新的在前、按 beforeId 翻页；% 按字面匹配。
+    let search = |query: &str| format!("/conversations/{}/messages/search?{}", id, query);
+    let page: ChatSearchPage = ctx
+        .ok(
+            Method::GET,
+            &search("q=%E5%8F%91%E5%B8%83%20100%25&limit=2"),
+            bob,
+            None,
+        )
+        .await;
+    let ids: Vec<i64> = page.messages.iter().map(|m| m.id).collect();
+    assert_eq!(ids, vec![sent[11].id, sent[7].id]);
+    assert!(page.has_more);
+    let next: ChatSearchPage = ctx
+        .ok(
+            Method::GET,
+            &search(&format!("q=%E5%8F%91%E5%B8%83&beforeId={}", sent[7].id)),
+            bob,
+            None,
+        )
+        .await;
+    assert_eq!(next.messages.len(), 1);
+    assert!(!next.has_more);
+    assert_eq!(
+        ctx.status(Method::GET, &search("q=%20"), bob, None).await,
+        StatusCode::BAD_REQUEST
+    );
+
+    // 上下文：目标消息前后各取一半。
+    let around = ctx
+        .messages(bob, &id, &format!("?aroundId={}&limit=4", sent[5].id))
+        .await;
+    let ids: Vec<i64> = around.messages.iter().map(|m| m.id).collect();
+    assert_eq!(ids, vec![sent[4].id, sent[5].id, sent[6].id, sent[7].id]);
+    assert!(around.has_more && around.has_newer);
+
+    // 删除只对自己：bob 看不到，alice 仍能看到；会话预览回退到上一条；事件只发给本人。
+    let mut bob_events = ctx.listen(bob);
+    let mut alice_events = ctx.listen(alice);
+    let hidden: HideChatMessagesResponse = ctx
+        .ok(
+            Method::POST,
+            &format!("/conversations/{}/messages/hide", id),
+            bob,
+            Some(json!({ "messageIds": [sent[11].id, sent[10].id, 999_999_999] })),
+        )
+        .await;
+    assert_eq!(hidden.message_ids, vec![sent[10].id, sent[11].id]);
+    assert!(matches!(
+        next_chat_event(&mut bob_events).await,
+        ChatEventPayload::MessagesHidden { message_ids, .. } if message_ids.len() == 2
+    ));
+    assert_silent(&mut alice_events).await;
+    let bob_latest = ctx.messages(bob, &id, "?limit=3").await;
+    assert_eq!(bob_latest.messages.last().unwrap().id, sent[9].id);
+    assert_eq!(
+        ctx.messages(alice, &id, "?limit=1").await.messages[0].id,
+        sent[11].id
+    );
+    assert_eq!(
+        ctx.conversation(bob, &id).await.last_message.unwrap().id,
+        sent[9].id
+    );
+    let after_hide: ChatSearchPage = ctx
+        .ok(Method::GET, &search("q=%E5%8F%91%E5%B8%83"), bob, None)
+        .await;
+    assert_eq!(after_hide.messages[0].id, sent[7].id);
+    // 其他会话的消息不能借道删除。
+    let other = ctx.direct(alice, &ctx.carol).await.id;
+    let foreign = ctx.send(alice, &other, "别处").await;
+    assert_eq!(
+        ctx.status(
+            Method::POST,
+            &format!("/conversations/{}/messages/hide", id),
+            bob,
+            Some(json!({ "messageIds": [foreign.id] }))
+        )
+        .await,
+        StatusCode::NOT_FOUND
+    );
+
+    // 清空聊天记录：只对自己，已读同时推进；之后的新消息照常可见。
+    let cleared: ClearChatResponse = ctx
+        .ok(
+            Method::POST,
+            &format!("/conversations/{}/clear", id),
+            bob,
+            None,
+        )
+        .await;
+    assert_eq!(cleared.cleared_before_id, sent[11].id);
+    assert!(ctx.messages(bob, &id, "").await.messages.is_empty());
+    let summary = ctx.conversation(bob, &id).await;
+    assert!(summary.last_message.is_none());
+    assert_eq!(summary.unread_count, 0);
+    assert_eq!(ctx.messages(alice, &id, "").await.messages.len(), 12);
+    let fresh = ctx.send(alice, &id, "清空之后").await;
+    let after_clear = ctx.messages(bob, &id, "").await;
+    assert_eq!(after_clear.messages.len(), 1);
+    assert_eq!(after_clear.messages[0].id, fresh.id);
 }
 
 #[tokio::test]

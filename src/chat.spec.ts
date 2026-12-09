@@ -2,6 +2,10 @@ import { describe, expect, it } from "vitest";
 import {
   applyRecall,
   buildMessageRows,
+  capMessages,
+  highlightParts,
+  searchSnippet,
+  withoutMessages,
   canRecall,
   conversationPreview,
   formatDividerTime,
@@ -200,5 +204,45 @@ describe("消息转待办", () => {
     const long = todoDraftFromMessage({ content: "长".repeat(80), senderName: "李四" });
     expect(long.description).toBe(`${"长".repeat(60)}…`);
     expect(long.stickyContent).toContain("长".repeat(80));
+  });
+});
+
+describe("限量加载、删除与搜索（v3.2.4）", () => {
+  const list = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => message(from + i));
+
+  it("超出上限时按方向裁剪", () => {
+    const newest = capMessages(list(1, 5), "newest", 3);
+    expect(newest.messages.map(item => item.id)).toEqual([3, 4, 5]);
+    expect(newest.trimmed).toBe(true);
+    const oldest = capMessages(list(1, 5), "oldest", 3);
+    expect(oldest.messages.map(item => item.id)).toEqual([1, 2, 3]);
+    expect(capMessages(list(1, 3), "newest", 3).trimmed).toBe(false);
+  });
+
+  it("删除只去掉指定的消息", () => {
+    expect(withoutMessages(list(1, 4), [2, 4, 9]).map(item => item.id)).toEqual([1, 3]);
+  });
+
+  it("搜索高亮忽略大小写并转义正则字符", () => {
+    expect(highlightParts("发布 Build 清单 build", "build")).toEqual([
+      { text: "发布 ", match: false },
+      { text: "Build", match: true },
+      { text: " 清单 ", match: false },
+      { text: "build", match: true }
+    ]);
+    expect(highlightParts("a+b=c", "a+b")).toEqual([
+      { text: "a+b", match: true },
+      { text: "=c", match: false }
+    ]);
+    expect(highlightParts("文字", "")).toEqual([{ text: "文字", match: false }]);
+  });
+
+  it("搜索摘要从命中处附近开始", () => {
+    const long = `${"前".repeat(100)}关键字${"后".repeat(100)}`;
+    const snippet = searchSnippet(long, "关键字", 40);
+    expect(snippet.startsWith("…")).toBe(true);
+    expect(snippet.endsWith("…")).toBe(true);
+    expect(snippet).toContain("关键字");
+    expect(searchSnippet("短消息\n第二行", "第二")).toBe("短消息 第二行");
   });
 });

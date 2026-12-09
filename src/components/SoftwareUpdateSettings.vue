@@ -36,6 +36,7 @@
         type="button" class="button secondary" :disabled="phase === 'checking'" @click="checkForUpdates">
         {{ phase === "checking" ? "检查中…" : showRelease ? "重新检查" : "检查更新" }}
       </button>
+      <button type="button" class="button ghost" @click="openChangelog()">查看更新日志</button>
     </div>
   </div>
 </template>
@@ -46,10 +47,12 @@ import { formatBytes, formatDateTime } from "../format";
 import MarkdownView from "./MarkdownView.vue";
 import { useSettings } from "../composables/useSettings";
 import { useUpdater } from "../composables/useUpdater";
+import { useChangelog } from "../composables/useChangelog";
 
 const props = defineProps<{ appVersion: string }>();
 const { settingsDraft } = useSettings();
 const { status, actionError, downloadProgress, checkForUpdates, downloadUpdate, cancelUpdateDownload, openUpdateDialog } = useUpdater();
+const { openChangelog } = useChangelog();
 const phase = computed(() => status.value?.phase ?? "idle");
 const version = computed(() => status.value?.currentVersion || props.appVersion);
 const showRelease = computed(() => ["available", "ready", "error"].includes(phase.value));

@@ -107,7 +107,7 @@ async fn load_summaries(
     ensure_lobby_member(&state.pool, user_id).await?;
     let mut qb = QueryBuilder::new(
         "SELECT c.id, c.kind, c.name, c.owner_id, c.last_message_id, c.last_message_at, c.created_at,
-                m.last_read_msg_id, m.muted, m.role,
+                m.last_read_msg_id, m.muted, m.role, m.cleared_before_id,
                 (SELECT COUNT(*) FROM chat_messages x
                   WHERE x.conversation_id = c.id AND x.id > m.last_read_msg_id
                     AND (x.sender_id IS NULL OR x.sender_id <> m.user_id)
@@ -128,15 +128,38 @@ async fn load_summaries(
     let rows = qb.build().fetch_all(&state.pool).await?;
 
     let mut direct_ids = Vec::new();
-    let mut last_ids = Vec::new();
+    // 会话 ID → 本人可见的最后一条消息 ID（v3.2.4：跳过已清空与本人删除的消息）。
+    let mut visible_last: HashMap<String, i64> = HashMap::new();
+    let mut candidates = Vec::new();
     for row in &rows {
+        let id: String = row.try_get("id")?;
         if row.try_get::<String, _>("kind")? == "direct" {
-            direct_ids.push(row.try_get::<String, _>("id")?);
+            direct_ids.push(id.clone());
         }
-        if let Some(id) = row.try_get::<Option<i64>, _>("last_message_id")? {
-            last_ids.push(id);
+        let cleared: i64 = row.try_get("cleared_before_id")?;
+        if let Some(last) = row.try_get::<Option<i64>, _>("last_message_id")? {
+            if last > cleared {
+                candidates.push((id, last, cleared));
+            }
         }
     }
+    let hidden = hidden_among(
+        state,
+        user_id,
+        &candidates.iter().map(|c| c.1).collect::<Vec<_>>(),
+    )
+    .await?;
+    for (conversation_id, last, cleared) in candidates {
+        let visible = if hidden.contains(&last) {
+            previous_visible(state, user_id, &conversation_id, last, cleared).await?
+        } else {
+            Some(last)
+        };
+        if let Some(message_id) = visible {
+            visible_last.insert(conversation_id, message_id);
+        }
+    }
+    let last_ids: Vec<i64> = visible_last.values().copied().collect();
     let mut peers = load_peers(state, user_id, &direct_ids).await?;
     let mut last_messages: HashMap<i64, _> = load_messages_by_ids(&state.pool, &last_ids)
         .await?
@@ -156,9 +179,9 @@ async fn load_summaries(
                 (ChatConversationKind::Direct, None) => "已删除账号".to_string(),
                 _ => row.try_get("name")?,
             };
-            let last_message = row
-                .try_get::<Option<i64>, _>("last_message_id")?
-                .and_then(|id| last_messages.remove(&id));
+            let last_message = visible_last
+                .get(&id)
+                .and_then(|message_id| last_messages.remove(message_id));
             Ok(ChatConversationSummary {
                 kind,
                 name,
@@ -178,6 +201,55 @@ async fn load_summaries(
             })
         })
         .collect()
+}
+
+/// 给定消息中本人删除过的（v3.2.4）。
+async fn hidden_among(
+    state: &AppState,
+    user_id: &str,
+    message_ids: &[i64],
+) -> ServerResult<HashSet<i64>> {
+    if message_ids.is_empty() {
+        return Ok(HashSet::new());
+    }
+    let mut qb = QueryBuilder::new("SELECT message_id FROM chat_message_hidden WHERE user_id = ");
+    qb.push_bind(user_id);
+    qb.push(" AND message_id IN (");
+    let mut list = qb.separated(", ");
+    for id in message_ids {
+        list.push_bind(*id);
+    }
+    qb.push(")");
+    qb.build()
+        .fetch_all(&state.pool)
+        .await?
+        .iter()
+        .map(|row| Ok(row.try_get::<i64, _>("message_id")?))
+        .collect()
+}
+
+/// 最后一条消息被本人删除时，向前找本人可见的上一条。
+async fn previous_visible(
+    state: &AppState,
+    user_id: &str,
+    conversation_id: &str,
+    before: i64,
+    cleared: i64,
+) -> ServerResult<Option<i64>> {
+    let row = sqlx::query(
+        "SELECT x.id FROM chat_messages x
+         WHERE x.conversation_id = ? AND x.id < ? AND x.id > ?
+           AND NOT EXISTS (SELECT 1 FROM chat_message_hidden h
+                           WHERE h.user_id = ? AND h.message_id = x.id)
+         ORDER BY x.id DESC LIMIT 1",
+    )
+    .bind(conversation_id)
+    .bind(before)
+    .bind(cleared)
+    .bind(user_id)
+    .fetch_optional(&state.pool)
+    .await?;
+    Ok(row.map(|row| row.try_get("id")).transpose()?)
 }
 
 async fn load_summary(

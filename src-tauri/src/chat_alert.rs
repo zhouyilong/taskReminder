@@ -1,0 +1,515 @@
+//! 聊天新消息提醒（v3.2.4）：复用提醒弹窗窗口显示合并后的“新消息”卡片，托盘图标闪动。
+//!
+//! - 按会话合并未查看的新消息（[`ChatDigest`]），弹窗只原位更新、不抢焦点；
+//! - 用户关掉卡片后冷却 [`POPUP_COOLDOWN`]，期间只累计、闪动；
+//! - 提示音全局 [`SOUND_THROTTLE`]、系统通知全局 [`NATIVE_THROTTLE`] 最多一次；
+//! - 不播全屏效果、不写提醒记录、不参与“再次提醒”。
+
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+use serde::Serialize;
+use tauri::{AppHandle, Emitter, Manager};
+
+use task_reminder_core::chat::ChatConversationKind;
+
+/// 推送给提醒弹窗与主窗口的合并摘要。
+pub const CHAT_DIGEST_EVENT: &str = "chat-digest";
+/// 请主窗口切到聊天页并打开某个会话。
+pub const CHAT_OPEN_EVENT: &str = "chat-open-conversation";
+
+/// 关掉“新消息”卡片后，这段时间内的新消息不再弹出。
+pub const POPUP_COOLDOWN: Duration = Duration::from_secs(120);
+/// 提示音全局最短间隔。
+pub const SOUND_THROTTLE: Duration = Duration::from_secs(10);
+/// 系统通知全局最短间隔。
+pub const NATIVE_THROTTLE: Duration = Duration::from_secs(60);
+/// 卡片里最多列出的会话数。
+pub const DIGEST_VISIBLE_ITEMS: usize = 3;
+/// 托盘图标闪动的半周期。
+const FLASH_INTERVAL: Duration = Duration::from_millis(500);
+
+/// 一个会话里未查看的新消息。
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatDigestItem {
+    pub conversation_id: String,
+    /// 群名 / 频道名；私聊为对方昵称。
+    pub name: String,
+    pub kind: ChatConversationKind,
+    pub count: u32,
+    /// 最后一条的摘要（群聊带发送人）。
+    pub preview: String,
+}
+
+/// 发给前端的摘要视图。
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatDigestView {
+    /// 最近有消息的在前，最多 [`DIGEST_VISIBLE_ITEMS`] 个。
+    pub items: Vec<ChatDigestItem>,
+    pub total_messages: u32,
+    pub total_conversations: u32,
+    /// 是否显示“新消息”卡片（关掉或打开后为 false，摘要可能仍在、托盘继续闪动）。
+    pub popup: bool,
+}
+
+/// 按会话合并的未查看新消息，最近的在前。
+#[derive(Clone, Debug, Default)]
+pub struct ChatDigest {
+    items: Vec<ChatDigestItem>,
+}
+
+impl ChatDigest {
+    /// 记一条新消息：同一会话累加条数并移到最前。
+    pub fn add(
+        &mut self,
+        conversation_id: &str,
+        name: &str,
+        kind: ChatConversationKind,
+        preview: &str,
+    ) {
+        let count = match self
+            .items
+            .iter()
+            .position(|item| item.conversation_id == conversation_id)
+        {
+            Some(index) => self.items.remove(index).count.saturating_add(1),
+            None => 1,
+        };
+        self.items.insert(
+            0,
+            ChatDigestItem {
+                conversation_id: conversation_id.to_string(),
+                name: name.to_string(),
+                kind,
+                count,
+                preview: preview.to_string(),
+            },
+        );
+    }
+
+    /// 移除某个会话，返回是否有变化。
+    pub fn remove(&mut self, conversation_id: &str) -> bool {
+        let before = self.items.len();
+        self.items
+            .retain(|item| item.conversation_id != conversation_id);
+        self.items.len() != before
+    }
+
+    pub fn clear(&mut self) -> bool {
+        let changed = !self.items.is_empty();
+        self.items.clear();
+        changed
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+
+    pub fn latest_conversation(&self) -> Option<String> {
+        self.items.first().map(|item| item.conversation_id.clone())
+    }
+
+    pub fn total_messages(&self) -> u32 {
+        self.items
+            .iter()
+            .fold(0u32, |sum, item| sum.saturating_add(item.count))
+    }
+
+    pub fn view(&self, popup: bool) -> ChatDigestView {
+        ChatDigestView {
+            items: self
+                .items
+                .iter()
+                .take(DIGEST_VISIBLE_ITEMS)
+                .cloned()
+                .collect(),
+            total_messages: self.total_messages(),
+            total_conversations: self.items.len() as u32,
+            popup: popup && !self.items.is_empty(),
+        }
+    }
+
+    /// 合并后的系统通知文字：只有一个会话时显示它的最后一条，否则汇总。
+    pub fn native_text(&self) -> Option<(String, String)> {
+        match self.items.as_slice() {
+            [] => None,
+            [only] => {
+                let body = if only.count > 1 {
+                    format!("[{} 条] {}", only.count, only.preview)
+                } else {
+                    only.preview.clone()
+                };
+                Some((only.name.clone(), body))
+            }
+            items => Some((
+                "新消息".to_string(),
+                format!(
+                    "{} 个会话有 {} 条新消息",
+                    items.len(),
+                    self.total_messages()
+                ),
+            )),
+        }
+    }
+}
+
+/// 一条需要提醒的新消息带来的动作。
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct AlertPlan {
+    /// 记入摘要并闪动托盘。
+    pub record: bool,
+    /// 显示“新消息”卡片（窗口没在显示时弹出）。
+    pub show_popup: bool,
+    pub sound: bool,
+    pub native: bool,
+}
+
+/// 决定动作所需的状态（纯数据，便于测试）。卡片、冷却与节流字段由 [`ChatAlertCenter::record`] 填写。
+#[derive(Debug, Clone, Copy)]
+pub struct PlanInput {
+    /// 主窗口在前台：用户正在用应用，只响提示音，不弹卡片、不闪动。
+    pub window_focused: bool,
+    /// 聊天页“新消息弹窗提醒”开关。
+    pub popup_enabled: bool,
+    pub sound_enabled: bool,
+    /// 提醒设置中的“同时发送系统通知”。
+    pub native_enabled: bool,
+    pub popup_visible: bool,
+    pub in_cooldown: bool,
+    pub since_sound: Option<Duration>,
+    pub since_native: Option<Duration>,
+}
+
+pub fn plan_alert(input: PlanInput) -> AlertPlan {
+    let sound = input.sound_enabled && input.since_sound.is_none_or(|d| d >= SOUND_THROTTLE);
+    if input.window_focused {
+        return AlertPlan {
+            sound,
+            ..AlertPlan::default()
+        };
+    }
+    AlertPlan {
+        record: true,
+        show_popup: input.popup_enabled && (input.popup_visible || !input.in_cooldown),
+        sound,
+        native: input.native_enabled
+            && input.popup_enabled
+            && input.since_native.is_none_or(|d| d >= NATIVE_THROTTLE),
+    }
+}
+
+#[derive(Default)]
+struct Inner {
+    digest: ChatDigest,
+    popup: bool,
+    cooldown_until: Option<Instant>,
+    last_sound: Option<Instant>,
+    last_native: Option<Instant>,
+}
+
+/// 聊天新消息提醒中心：摘要、卡片显示状态、节流与托盘闪动。
+#[derive(Clone, Default)]
+pub struct ChatAlertCenter {
+    inner: Arc<Mutex<Inner>>,
+    /// 当前闪动线程的代号；0 表示没有在闪动。
+    flash_generation: Arc<AtomicU64>,
+}
+
+/// 一条新消息的展示信息。
+pub struct IncomingAlert<'a> {
+    pub conversation_id: &'a str,
+    pub name: &'a str,
+    pub kind: ChatConversationKind,
+    pub preview: &'a str,
+}
+
+impl ChatAlertCenter {
+    fn lock(&self) -> MutexGuard<'_, Inner> {
+        self.inner.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// 记下一条新消息并返回要执行的动作；系统通知的文字一并返回。
+    /// `prefs` 只需填开关与窗口焦点，卡片状态、冷却与节流由这里补上。
+    pub fn record(
+        &self,
+        alert: &IncomingAlert<'_>,
+        prefs: PlanInput,
+    ) -> (AlertPlan, Option<(String, String)>) {
+        let mut inner = self.lock();
+        let now = Instant::now();
+        let plan = plan_alert(PlanInput {
+            popup_visible: inner.popup && !inner.digest.is_empty(),
+            in_cooldown: inner.cooldown_until.is_some_and(|until| now < until),
+            since_sound: inner.last_sound.map(|at| now.duration_since(at)),
+            since_native: inner.last_native.map(|at| now.duration_since(at)),
+            ..prefs
+        });
+        if plan.sound {
+            inner.last_sound = Some(now);
+        }
+        if !plan.record {
+            return (plan, None);
+        }
+        inner
+            .digest
+            .add(alert.conversation_id, alert.name, alert.kind, alert.preview);
+        if plan.show_popup {
+            inner.popup = true;
+        }
+        let native = if plan.native {
+            inner.last_native = Some(now);
+            inner.digest.native_text()
+        } else {
+            None
+        };
+        (plan, native)
+    }
+
+    pub fn view(&self) -> ChatDigestView {
+        let inner = self.lock();
+        inner.digest.view(inner.popup)
+    }
+
+    /// 卡片是否在显示（提醒队列清空时据此决定是否隐藏弹窗）。
+    pub fn popup_active(&self) -> bool {
+        let inner = self.lock();
+        inner.popup && !inner.digest.is_empty()
+    }
+
+    pub fn has_unseen(&self) -> bool {
+        !self.lock().digest.is_empty()
+    }
+
+    pub fn total_unseen(&self) -> u32 {
+        self.lock().digest.total_messages()
+    }
+
+    pub fn latest_conversation(&self) -> Option<String> {
+        self.lock().digest.latest_conversation()
+    }
+
+    /// 某个会话已经看过（打开了它、上报了已读，或在其他设备上读过）。
+    pub fn mark_seen(&self, conversation_id: &str) -> bool {
+        let mut inner = self.lock();
+        let changed = inner.digest.remove(conversation_id);
+        if inner.digest.is_empty() {
+            inner.popup = false;
+        }
+        changed
+    }
+
+    /// 全部看过 / 打开了聊天：清空摘要并收起卡片。
+    pub fn clear(&self) {
+        let mut inner = self.lock();
+        inner.digest.clear();
+        inner.popup = false;
+    }
+
+    /// 用户点“忽略”：清空并进入冷却期。
+    pub fn dismiss(&self) {
+        let mut inner = self.lock();
+        inner.digest.clear();
+        inner.popup = false;
+        inner.cooldown_until = Some(Instant::now() + POPUP_COOLDOWN);
+    }
+
+    /// 账号或运行模式变化：全部丢弃。
+    pub fn reset(&self) {
+        *self.lock() = Inner::default();
+    }
+
+    /// 把最新摘要推给提醒弹窗与主窗口；没有提醒也没有卡片时隐藏弹窗。
+    pub fn publish(&self, app: &AppHandle) {
+        let view = self.view();
+        let _ = app.emit(CHAT_DIGEST_EVENT, &view);
+        if !view.popup {
+            let reminders_pending = app
+                .try_state::<crate::state::AppState>()
+                .is_some_and(|state| !state.scheduler.queue().snapshot().is_empty());
+            if !reminders_pending {
+                if let Some(window) = app.get_webview_window("notification") {
+                    window.hide().ok();
+                }
+            }
+        }
+        self.sync_flash(app);
+        crate::tray::request_refresh(app);
+    }
+
+    /// 有未查看的新消息时让托盘图标闪动，否则停止并恢复正常图标。
+    fn sync_flash(&self, app: &AppHandle) {
+        if !self.has_unseen() {
+            // 闪动线程退出时会恢复正常图标。
+            self.flash_generation.store(0, Ordering::SeqCst);
+            return;
+        }
+        if self.flash_generation.load(Ordering::SeqCst) != 0 {
+            return;
+        }
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        let generation = NEXT.fetch_add(1, Ordering::SeqCst);
+        if self
+            .flash_generation
+            .compare_exchange(0, generation, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            return;
+        }
+        let center = self.clone();
+        let app = app.clone();
+        // 托盘接口会等主线程执行完，放在独立线程里，不占用异步运行时。
+        std::thread::spawn(move || {
+            let mut visible = false;
+            while center.flash_generation.load(Ordering::SeqCst) == generation {
+                crate::tray::set_flash_frame(&app, visible);
+                visible = !visible;
+                std::thread::sleep(FLASH_INTERVAL);
+            }
+            // 停止信号可能在画出空白帧之后才到：退出前再恢复一次，保证最后留下的是正常图标
+            // （又开始了新一轮闪动时，托盘刷新不会改图标）。
+            crate::tray::restore_icon(&app);
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn input() -> PlanInput {
+        PlanInput {
+            window_focused: false,
+            popup_enabled: true,
+            sound_enabled: true,
+            native_enabled: true,
+            popup_visible: false,
+            in_cooldown: false,
+            since_sound: None,
+            since_native: None,
+        }
+    }
+
+    #[test]
+    fn digest_merges_by_conversation_and_keeps_recent_first() {
+        let mut digest = ChatDigest::default();
+        digest.add("a", "张三", ChatConversationKind::Direct, "在吗");
+        digest.add("b", "项目组", ChatConversationKind::Group, "李四：收到");
+        digest.add("a", "张三", ChatConversationKind::Direct, "看下这个");
+        let view = digest.view(true);
+        assert_eq!(view.total_messages, 3);
+        assert_eq!(view.total_conversations, 2);
+        assert_eq!(view.items[0].conversation_id, "a");
+        assert_eq!(view.items[0].count, 2);
+        assert_eq!(view.items[0].preview, "看下这个");
+        assert_eq!(
+            digest.native_text().unwrap(),
+            ("新消息".to_string(), "2 个会话有 3 条新消息".to_string())
+        );
+        assert!(digest.remove("b"));
+        assert!(!digest.remove("b"));
+        assert_eq!(
+            digest.native_text().unwrap(),
+            ("张三".to_string(), "[2 条] 看下这个".to_string())
+        );
+        assert!(digest.clear());
+        assert!(!digest.view(true).popup, "没有内容时不显示卡片");
+    }
+
+    #[test]
+    fn digest_view_lists_at_most_three_conversations() {
+        let mut digest = ChatDigest::default();
+        for id in ["a", "b", "c", "d"] {
+            digest.add(id, id, ChatConversationKind::Group, "hi");
+        }
+        let view = digest.view(true);
+        assert_eq!(view.items.len(), DIGEST_VISIBLE_ITEMS);
+        assert_eq!(view.total_conversations, 4);
+        assert_eq!(view.items[0].conversation_id, "d");
+    }
+
+    #[test]
+    fn focused_window_only_chimes() {
+        let plan = plan_alert(PlanInput {
+            window_focused: true,
+            ..input()
+        });
+        assert_eq!(
+            plan,
+            AlertPlan {
+                sound: true,
+                ..AlertPlan::default()
+            }
+        );
+    }
+
+    #[test]
+    fn cooldown_blocks_new_popups_but_visible_card_keeps_updating() {
+        let cooling = plan_alert(PlanInput {
+            in_cooldown: true,
+            ..input()
+        });
+        assert!(cooling.record && !cooling.show_popup);
+        let visible = plan_alert(PlanInput {
+            in_cooldown: true,
+            popup_visible: true,
+            ..input()
+        });
+        assert!(visible.show_popup);
+        let disabled = plan_alert(PlanInput {
+            popup_enabled: false,
+            ..input()
+        });
+        assert!(disabled.record && !disabled.show_popup && !disabled.native);
+    }
+
+    #[test]
+    fn sound_and_native_notifications_are_throttled_globally() {
+        let throttled = plan_alert(PlanInput {
+            since_sound: Some(Duration::from_secs(3)),
+            since_native: Some(Duration::from_secs(30)),
+            ..input()
+        });
+        assert!(!throttled.sound && !throttled.native);
+        let later = plan_alert(PlanInput {
+            since_sound: Some(SOUND_THROTTLE),
+            since_native: Some(NATIVE_THROTTLE),
+            ..input()
+        });
+        assert!(later.sound && later.native);
+        let no_native = plan_alert(PlanInput {
+            native_enabled: false,
+            ..input()
+        });
+        assert!(!no_native.native);
+    }
+
+    #[test]
+    fn center_tracks_popup_cooldown_and_seen_conversations() {
+        let center = ChatAlertCenter::default();
+        let alert = IncomingAlert {
+            conversation_id: "a",
+            name: "张三",
+            kind: ChatConversationKind::Direct,
+            preview: "在吗",
+        };
+        let (plan, native) = center.record(&alert, input());
+        assert!(plan.show_popup && plan.sound);
+        assert_eq!(native.unwrap().0, "张三");
+        assert!(center.popup_active());
+        assert_eq!(center.latest_conversation().as_deref(), Some("a"));
+
+        assert!(center.mark_seen("a"));
+        assert!(!center.popup_active() && !center.has_unseen());
+
+        let (second, _) = center.record(&alert, input());
+        assert!(!second.sound, "提示音 10 秒内只响一次");
+        center.dismiss();
+        let (plan, _) = center.record(&alert, input());
+        assert!(plan.record && !plan.show_popup, "忽略后冷却期内不再弹出");
+        assert!(center.has_unseen() && !center.popup_active());
+        assert_eq!(center.total_unseen(), 1);
+    }
+}
