@@ -26,6 +26,9 @@ importers:
       unified:
         specifier: ^11.0.5
         version: 11.0.5
+      uqr:
+        specifier: 0.1.2
+        version: 0.1.2
       vue:
         specifier: 3.5.27
         version: 3.5.27(typescript@5.9.3)
@@ -60,6 +63,9 @@ importers:
       markdown-it:
         specifier: ^14.1.0
         version: 14.3.3
+      uqr:
+        specifier: 0.1.2
+        version: 0.1.2
       vue:
         specifier: 3.5.27
         version: 3.5.27(typescript@5.9.3)
@@ -1297,6 +1303,9 @@ packages:
 
   unist-util-visit@5.1.0:
     resolution: {integrity: sha512-m+vIdyeCOpdr/QeQCu2EzxX/ohgS8KbnPDgFni4dQsfSCtpz8UqDyY5GjRru8PDKuYn7Fq19j1CQ+nJSsGKOzg==}
+
+  uqr@0.1.2:
+    resolution: {integrity: sha512-MJu7ypHq6QasgF5YRTjqscSzQp/W11zoUk6kvmlH+fmWEs63Y0Eib13hYFwAzagRJcVY8WVnlV+eBDUGMJ5IbA==}
 
   vfile-message@4.0.3:
     resolution: {integrity: sha512-QTHzsGd1EhbZs4AsQ20JX1rC3cOlt/IWJruk893DfLRr57lcnOeMaWG4K0JrRta4mIJZKth2Au3mM3u03/JWKw==}
@@ -3160,6 +3169,8 @@ snapshots:
       '@types/unist': 3.0.3
       unist-util-is: 6.0.1
       unist-util-visit-parents: 6.0.2
+
+  uqr@0.1.2: {}
 
   vfile-message@4.0.3:
     dependencies:

@@ -16,6 +16,56 @@
         data-tauri-drag-region
         :class="{ 'paper-note-header-pinned': isPinned }"
       >
+        <div class="paper-note-heading" data-tauri-drag-region>
+        <!-- 优先级与加急（v3.2.7，只有待办便签） -->
+        <div v-if="!note.isNote" class="paper-note-priority" @mousedown.stop @dblclick.stop>
+          <button
+            class="paper-note-priority-trigger"
+            :class="{ 'is-empty': !notePriority && !note.urgent }"
+            type="button"
+            :title="priorityTriggerTitle"
+            :aria-label="priorityTriggerTitle"
+            aria-haspopup="menu"
+            :aria-expanded="priorityMenuOpen"
+            @click.stop="togglePriorityMenu"
+          >
+            <span v-if="notePriority" class="paper-note-priority-chip" :class="`is-p${notePriority}`">{{ priorityLabel(notePriority) }}</span>
+            <span v-if="note.urgent" class="paper-note-urgent-chip">急</span>
+            <svg v-if="!notePriority && !note.urgent" viewBox="0 0 24 24" aria-hidden="true" stroke="currentColor" fill="none" stroke-width="2" stroke-linecap="round">
+              <line x1="6" y1="18" x2="6" y2="14"></line>
+              <line x1="12" y1="18" x2="12" y2="10"></line>
+              <line x1="18" y1="18" x2="18" y2="6"></line>
+            </svg>
+          </button>
+          <div v-if="priorityMenuOpen" class="paper-note-priority-menu" role="menu" @keydown.esc.stop="priorityMenuOpen = false">
+            <span class="paper-note-priority-label">优先级</span>
+            <div class="paper-note-priority-choices">
+              <button
+                v-for="value in STICKY_PRIORITY_CHOICES"
+                :key="value"
+                class="paper-note-priority-choice"
+                :class="[`is-p${value}`, { active: notePriority === value }]"
+                type="button"
+                role="menuitemradio"
+                :aria-checked="notePriority === value"
+                @click.stop="chooseNotePriority(value)"
+              >
+                {{ priorityLabel(value) }}
+              </button>
+            </div>
+            <button
+              class="paper-note-urgent-switch"
+              :class="{ active: note.urgent }"
+              type="button"
+              role="menuitemcheckbox"
+              :aria-checked="Boolean(note.urgent)"
+              @click.stop="toggleNoteUrgent"
+            >
+              <span class="paper-note-urgent-switch-box" aria-hidden="true"></span>
+              加急
+            </button>
+          </div>
+        </div>
         <span class="paper-note-title-field" :data-value="note.title || '便签标题'">
           <input
             ref="titleInputRef"
@@ -30,6 +80,7 @@
             @input="handleTitleInput"
           />
         </span>
+        </div>
         <div class="paper-note-actions">
           <button
             class="paper-note-action copy"
@@ -316,6 +367,7 @@ import DateTimeInput from "./components/DateTimeInput.vue";
 import { checklistProgress, markdownToCopyText } from "./markdown";
 import { NOTE_TEXT_COLORS, type NoteTextColor } from "./noteTextColor";
 import { copyText } from "./clipboard";
+import { STICKY_PRIORITY_CHOICES, priorityLabel } from "./tasks";
 import type { AppSettings, StickyNote, UiStatePayload } from "./types";
 import { STICKY_COLOR_OPTIONS, resolveStickyColor, stickyColorClass, stickyDotClass as dotClass } from "./stickies";
 import { caretIndexAt, exceedsDragThreshold } from "./stickyTitleDrag";
@@ -400,7 +452,51 @@ const textColorMenuOpen = ref(false);
 const textColorTrigger = ref<HTMLButtonElement | null>(null);
 const textColorPalette = ref<HTMLDivElement | null>(null);
 
+// 优先级与加急（v3.2.7）：标题前的标记，点击弹出“高 / 中 / 低 / 无”与加急开关；只有待办便签显示。
+const priorityMenuOpen = ref(false);
+const notePriority = computed(() => Math.min(3, Math.max(0, note.value?.priority ?? 0)));
+const priorityTriggerTitle = computed(() => {
+  const parts: string[] = [];
+  if (notePriority.value) parts.push(`优先级：${priorityLabel(notePriority.value)}`);
+  if (note.value?.urgent) parts.push("加急");
+  return parts.length ? `${parts.join(" · ")}（点击修改）` : "设置优先级与加急";
+});
+
+const togglePriorityMenu = () => {
+  colorMenuOpen.value = false;
+  textColorMenuOpen.value = false;
+  priorityMenuOpen.value = !priorityMenuOpen.value;
+};
+
+const chooseNotePriority = async (priority: number) => {
+  priorityMenuOpen.value = false;
+  const current = note.value;
+  if (!current || notePriority.value === priority) return;
+  const previous = current.priority ?? 0;
+  note.value = { ...current, priority };
+  try {
+    await api.setTaskPriority(current.taskId, priority);
+  } catch (error) {
+    console.warn("[sticky-note-item] 修改优先级失败", error);
+    if (note.value?.taskId === current.taskId) note.value = { ...note.value, priority: previous };
+  }
+};
+
+const toggleNoteUrgent = async () => {
+  const current = note.value;
+  if (!current) return;
+  const urgent = !current.urgent;
+  note.value = { ...current, urgent };
+  try {
+    await api.setTaskUrgent(current.taskId, urgent);
+  } catch (error) {
+    console.warn("[sticky-note-item] 修改加急失败", error);
+    if (note.value?.taskId === current.taskId) note.value = { ...note.value, urgent: !urgent };
+  }
+};
+
 const togglePaperColorMenu = () => {
+  priorityMenuOpen.value = false;
   textColorMenuOpen.value = false;
   colorMenuOpen.value = !colorMenuOpen.value;
 };
@@ -454,6 +550,7 @@ const chooseColor = async (color: string) => {
 };
 
 const closeColorMenu = () => {
+  priorityMenuOpen.value = false;
   colorMenuOpen.value = false;
   textColorMenuOpen.value = false;
 };
@@ -625,7 +722,14 @@ const syncNoteMeta = async (taskId: string) => {
   try {
     const fresh = await api.getStickyNote(taskId);
     if (!fresh || !note.value || note.value.taskId !== taskId) return;
-    note.value = { ...note.value, isNote: fresh.isNote, dueAt: fresh.dueAt ?? null, reminderTime: fresh.reminderTime ?? null };
+    note.value = {
+      ...note.value,
+      isNote: fresh.isNote,
+      dueAt: fresh.dueAt ?? null,
+      reminderTime: fresh.reminderTime ?? null,
+      priority: fresh.priority ?? 0,
+      urgent: Boolean(fresh.urgent)
+    };
   } catch (error) {
     console.warn("[sticky-note-item] 刷新便签信息失败", error);
   }

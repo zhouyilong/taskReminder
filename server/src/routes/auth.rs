@@ -131,7 +131,42 @@ pub async fn login(
         return Err(ServerError::Forbidden("该账号已被管理员禁用".to_string()));
     }
 
-    let role = legacy_role(&role_str);
+    let auth = issue_login(
+        &state,
+        LoginGrant {
+            user_id: &user_id,
+            username: &db_username,
+            role_key: &role_str,
+            device_id,
+            device_name: &device_name,
+            client: &client,
+            method: "password",
+        },
+    )
+    .await?;
+    Ok(Json(auth))
+}
+
+/// 签发登录会话所需的信息（密码登录与扫码登录共用，v3.2.7）。
+pub(crate) struct LoginGrant<'a> {
+    pub user_id: &'a str,
+    pub username: &'a str,
+    pub role_key: &'a str,
+    pub device_id: &'a str,
+    pub device_name: &'a str,
+    /// 发起登录的一方（扫码登录时是显示二维码的设备，不是手机）。
+    pub client: &'a ClientMeta,
+    /// `password` / `qr`，写入后台登录审计。
+    pub method: &'a str,
+}
+
+/// 新建登录会话：写 `user_sessions`、更新最后登录时间、签发令牌；后台登录（设备 ID 以
+/// `web-console-` 开头）写审计。调用方须先确认账号存在且已启用。
+pub(crate) async fn issue_login(
+    state: &AppState,
+    grant: LoginGrant<'_>,
+) -> ServerResult<AuthTokenResponse> {
+    let role = legacy_role(grant.role_key);
     let session_id = Uuid::new_v4().to_string();
     let refresh_token = generate_refresh_token();
     let refresh_hash = hash_refresh_token(&refresh_token);
@@ -143,9 +178,9 @@ pub async fn login(
          VALUES (?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&session_id)
-    .bind(&user_id)
-    .bind(device_id)
-    .bind(&device_name)
+    .bind(grant.user_id)
+    .bind(grant.device_id)
+    .bind(grant.device_name)
     .bind(&refresh_hash)
     .bind(expires_at)
     .bind(now)
@@ -154,38 +189,39 @@ pub async fn login(
 
     sqlx::query("UPDATE users SET last_login_at = ? WHERE id = ?")
         .bind(now)
-        .bind(&user_id)
+        .bind(grant.user_id)
         .execute(&state.pool)
         .await?;
 
     let (access_token, expires_in_seconds) = issue_access_token(
         &state.config.jwt_secret,
-        &user_id,
-        &db_username,
+        grant.user_id,
+        grant.username,
         role,
         &session_id,
         state.config.access_token_ttl_minutes,
     )?;
 
-    let user = fetch_user_info(&state, &user_id).await?;
-    if is_console {
+    let user = fetch_user_info(state, grant.user_id).await?;
+    if grant.device_id.starts_with(CONSOLE_DEVICE_PREFIX) {
         audit::record(
             &state.pool,
-            AuditEvent::anonymous(&db_username, &client, "auth.console_login")
+            AuditEvent::anonymous(grant.username, grant.client, "auth.console_login")
                 .target("session", Some(&session_id))
                 .summary(json!({
-                    "deviceName": device_name,
+                    "deviceName": grant.device_name,
+                    "method": grant.method,
                     "hasConsoleAccess": user.permissions.iter().any(|p| p == permissions::CONSOLE_ACCESS),
                 })),
         )
         .await;
     }
-    Ok(Json(AuthTokenResponse {
+    Ok(AuthTokenResponse {
         access_token,
         refresh_token,
         expires_in_seconds,
         user,
-    }))
+    })
 }
 
 pub async fn refresh(

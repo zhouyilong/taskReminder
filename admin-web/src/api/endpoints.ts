@@ -11,7 +11,12 @@ import type {
   ChatConversation,
   ChatMessage,
   ChatMessagePage,
+  ChatMessageType,
+  ChatUploadedFile,
   HealthInfo,
+  QrLoginCreateResponse,
+  QrLoginPollResponse,
+  QrLoginStatus,
   DataBatchAction,
   DataBatchResponse,
   PagedResponse,
@@ -46,7 +51,18 @@ export const authApi = {
   changePassword: (currentPassword: string, newPassword: string) =>
     request<UserInfo>("PUT", "/auth/password", { body: { currentPassword, newPassword } }),
   sessions: () => request<SessionInfo[]>("GET", "/auth/sessions"),
-  revokeSession: (id: string) => request<void>("DELETE", `/auth/sessions/${encodeURIComponent(id)}`)
+  revokeSession: (id: string) => request<void>("DELETE", `/auth/sessions/${encodeURIComponent(id)}`),
+  /** 扫码登录（v3.2.7）：创建会话、长轮询（最长 25 秒）、放弃。 */
+  qrCreate: (deviceId: string, deviceName: string) =>
+    request<QrLoginCreateResponse>("POST", "/auth/qr/sessions", { anonymous: true, body: { deviceId, deviceName } }),
+  qrPoll: (sessionId: string, pollToken: string, knownStatus: QrLoginStatus | null, waitSeconds = 25) =>
+    request<QrLoginPollResponse>("POST", "/auth/qr/poll", {
+      anonymous: true,
+      body: { sessionId, pollToken, knownStatus, waitSeconds }
+    }),
+  qrCancel: (sessionId: string, pollToken: string) =>
+    request<unknown>("POST", "/auth/qr/cancel", { anonymous: true, body: { sessionId, pollToken } }),
+  health: () => request<HealthInfo>("GET", "/health", { anonymous: true })
 };
 
 // ---------- 概览、权限点、角色 ----------
@@ -197,8 +213,29 @@ export const chatApi = {
   conversations: () => request<ChatConversation[]>("GET", "/chat/conversations"),
   messages: (id: string, query: { beforeId?: number; afterId?: number; limit?: number } = {}) =>
     request<ChatMessagePage>("GET", `${conversationPath(id)}/messages`, { query }),
-  send: (id: string, content: string, clientMsgId: string, replyToId: number | null = null) =>
-    request<ChatMessage>("POST", `${conversationPath(id)}/messages`, { body: { content, clientMsgId, replyToId } }),
+  send: (
+    id: string,
+    content: string,
+    clientMsgId: string,
+    replyToId: number | null = null,
+    file: { msgType: ChatMessageType; fileId: string } | null = null
+  ) =>
+    request<ChatMessage>("POST", `${conversationPath(id)}/messages`, {
+      body: { content, clientMsgId, replyToId, ...(file ?? {}) }
+    }),
+  /** 秒传（v3.2.6）：服务端已有同一内容时直接返回，否则 404。 */
+  lookupFile: (sha256: string, size: number, name: string) =>
+    request<ChatUploadedFile>("POST", "/chat/files/lookup", { body: { sha256, size, name } }),
+  /** 上传文件（multipart；`sha256` 可选，填写时服务端校验）。 */
+  uploadFile: (file: Blob, name: string, sha256: string | null) => {
+    const form = new FormData();
+    if (sha256) form.append("sha256", sha256);
+    form.append("file", file, name);
+    return request<ChatUploadedFile>("POST", "/chat/files", { body: form });
+  },
+  /** 图片 / 文件消息的原始字节（须对本人可见、未撤回）。 */
+  messageFile: (id: string, messageId: number) =>
+    request<Response>("GET", `${conversationPath(id)}/messages/${messageId}/file`, { raw: true }),
   recall: (id: string, messageId: number) =>
     request<ChatMessage>("POST", `${conversationPath(id)}/messages/${messageId}/recall`),
   markRead: (id: string, lastReadMsgId: number) =>

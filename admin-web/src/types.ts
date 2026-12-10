@@ -278,6 +278,13 @@ export interface AdminChatFileStats {
   totalCount: number;
   totalBytes: number;
   imageCount: number;
+  /** v3.2.7：图片占用；旧服务端不返回。 */
+  imageBytes?: number;
+  /** v3.2.7：近 7 天上传的文件数与大小。 */
+  recentCount?: number;
+  recentBytes?: number;
+  /** v3.2.7：最近一次上传时间。 */
+  lastUploadedAt?: string | null;
   orphanCount: number;
   orphanBytes: number;
   cleanableCount: number;
@@ -350,6 +357,40 @@ export interface HealthInfo {
   version: string;
   chatEnabled?: boolean;
   chatFeatures?: string[];
+  /** v3.2.6：聊天图片与文件的大小上限。 */
+  chatFileLimits?: { imageMaxBytes: number; fileMaxBytes: number };
+  /** v3.2.7：认证能力（`auth.qr` = 扫码登录）。 */
+  authFeatures?: string[];
+}
+
+/** 聊天上传或秒传后的文件（v3.2.6）。 */
+export interface ChatUploadedFile {
+  id: string;
+  name: string;
+  size: number;
+  mime: string;
+  kind: "image" | "file";
+  sha256: string;
+  deduplicated: boolean;
+}
+
+/** 扫码登录（v3.2.7）。 */
+export type QrLoginStatus = "pending" | "scanned" | "confirmed" | "cancelled" | "expired";
+
+export interface QrLoginCreateResponse {
+  sessionId: string;
+  pollToken: string;
+  code: string;
+  qrContent: string;
+  expiresAt: string;
+  expiresInSeconds: number;
+}
+
+export interface QrLoginPollResponse {
+  status: QrLoginStatus;
+  expiresAt?: string | null;
+  scannerName?: string | null;
+  auth?: AuthTokenResponse | null;
 }
 
 /** SSE `event: chat` 的载荷（只列出后台页用到的字段）。 */

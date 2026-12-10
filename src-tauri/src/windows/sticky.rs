@@ -747,6 +747,8 @@ mod tests {
             color: String::new(),
             due_at: None,
             is_note: false,
+            priority: 0,
+            urgent: false,
         }
     }
 

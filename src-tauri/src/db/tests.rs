@@ -838,6 +838,31 @@ fn urgent_flag_roundtrips_and_only_writes_changes() {
 }
 
 #[test]
+fn priority_only_changes_priority_and_shows_on_sticky() {
+    let (db, dir) = temp_db();
+    let task = db.create_task("便签优先级", None).unwrap();
+    assert!(db.set_task_urgent(&task.id, true).unwrap());
+    assert!(db.set_task_priority(&task.id, 3).unwrap());
+    assert!(!db.set_task_priority(&task.id, 3).unwrap(), "不变不写");
+    let saved = db.get_task(&task.id).unwrap().unwrap();
+    assert_eq!((saved.priority, saved.urgent), (3, true), "不动加急");
+    let note = db.get_sticky_note(&task.id).unwrap().unwrap();
+    assert_eq!((note.priority, note.urgent), (3, true));
+    assert!(db.set_task_priority(&task.id, 1).unwrap());
+    assert!(db.set_task_priority(&task.id, 9).unwrap());
+    assert_eq!(
+        db.get_task(&task.id).unwrap().unwrap().priority,
+        3,
+        "超出范围夹紧"
+    );
+    assert!(db.set_task_priority(&task.id, 0).unwrap());
+    assert_eq!(db.list_sticky_notes().unwrap()[0].priority, 0);
+    db.delete_task(&task.id).unwrap();
+    assert!(!db.set_task_priority(&task.id, 2).unwrap(), "已删除的不改");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn quadrant_writes_priority_and_urgent_together() {
     let (db, dir) = temp_db();
     db.switch_to_account("user-1").unwrap();

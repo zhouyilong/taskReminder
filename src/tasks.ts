@@ -15,6 +15,9 @@ export const isTodo = (task: Pick<Task, "isNote">) => !task.isNote;
 
 export const priorityOf = (task: Pick<Task, "priority">) => Math.min(3, Math.max(0, task.priority ?? 0));
 
+/** 便签里优先级菜单的选项顺序：高、中、低、无（v3.2.7）。 */
+export const STICKY_PRIORITY_CHOICES = [3, 2, 1, 0] as const;
+
 export const priorityLabel = (value: number) => PRIORITY_OPTIONS.find(item => item.value === value)?.label ?? "无";
 
 /** 与后端 normalize_tags 一致：去掉前导 #、逗号，按不区分大小写去重。 */

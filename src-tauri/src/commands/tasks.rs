@@ -622,6 +622,24 @@ pub fn set_task_urgent(
     let changed = into_api(state.db.set_task_urgent(&id, urgent))?;
     if changed {
         let _ = app.emit("data-updated", ());
+        let _ = app.emit("sticky-note-changed", id.clone());
+        into_api(state.sync.notify_local_change())?;
+    }
+    Ok(changed)
+}
+
+/// 只改优先级（v3.2.7，便签与便签集合）。
+#[tauri::command]
+pub fn set_task_priority(
+    app: tauri::AppHandle,
+    state: State<AppState>,
+    id: String,
+    priority: i64,
+) -> ApiResult<bool> {
+    let changed = into_api(state.db.set_task_priority(&id, priority))?;
+    if changed {
+        let _ = app.emit("data-updated", ());
+        let _ = app.emit("sticky-note-changed", id.clone());
         into_api(state.sync.notify_local_change())?;
     }
     Ok(changed)
@@ -666,6 +684,7 @@ pub fn set_task_quadrant(
     let changed = into_api(state.db.set_task_quadrant(&id, priority, urgent))?;
     if changed {
         let _ = app.emit("data-updated", ());
+        let _ = app.emit("sticky-note-changed", id.clone());
         into_api(state.sync.notify_local_change())?;
     }
     Ok(changed)

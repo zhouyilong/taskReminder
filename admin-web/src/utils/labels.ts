@@ -167,6 +167,7 @@ function describeBaseRule(task: RepeatRuleSource): string {
 export const AUDIT_ACTION_LABELS: Record<string, string> = {
   "auth.console_login": "登录后台",
   "auth.login_failed": "登录失败",
+  "auth.qr_login": "扫码登录桌面端",
   "user.create": "新建账号",
   "user.update": "修改账号",
   "user.reset_password": "重置密码",

@@ -54,8 +54,11 @@ import type {
   ChatServerInfo,
   ChatDigestView,
   ChatPreferences,
-  ChatReadState
+  ChatReadState,
+  QrLoginProgress,
+  QrLoginTicket,
 } from "./types";
+import type { QrLoginStatus } from "./qrLogin";
 
 /** 新建循环提醒、按草稿预览时提交的字段（见 `recurring.ts` 的 `buildRecurringPayload`）。 */
 export interface RecurringPayload {
@@ -175,6 +178,10 @@ export const api = {
   },
   async setTaskUrgent(id: string, urgent: boolean): Promise<boolean> {
     return invoke("set_task_urgent", { id, urgent });
+  },
+  /** 只改优先级（v3.2.7，便签与便签集合），返回是否有改动。 */
+  async setTaskPriority(id: string, priority: number): Promise<boolean> {
+    return invoke("set_task_priority", { id, priority });
   },
   /** 转为记事便签或待办（v3.2.5），返回是否有改动。 */
   async setTaskNote(id: string, isNote: boolean): Promise<boolean> {
@@ -428,6 +435,17 @@ export const api = {
   },
   async cloudTestConnection(serverUrl: string): Promise<CloudHealthResponse> {
     return invoke("cloud_test_connection", { serverUrl });
+  },
+  /** 扫码登录（v3.2.7）：申请二维码。 */
+  async cloudQrLoginStart(serverUrl?: string): Promise<QrLoginTicket> {
+    return invoke("cloud_qr_login_start", { serverUrl: serverUrl || null });
+  },
+  /** 扫码登录：长轮询一次（最长约 20 秒），确认后完成登录。 */
+  async cloudQrLoginPoll(sessionId: string, knownStatus: QrLoginStatus | null): Promise<QrLoginProgress> {
+    return invoke("cloud_qr_login_poll", { sessionId, knownStatus });
+  },
+  async cloudQrLoginCancel(sessionId: string): Promise<void> {
+    return invoke("cloud_qr_login_cancel", { sessionId });
   },
   async cloudSetServerUrl(serverUrl: string): Promise<CloudStatus> {
     return invoke("cloud_set_server_url", { serverUrl });

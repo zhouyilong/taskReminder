@@ -77,8 +77,59 @@
           </div>
         </form>
 
+        <div
+          v-if="!mustChangePasswordMode && qrSupported"
+          class="segmented cloud-auth-method"
+          role="tablist"
+          aria-label="登录方式"
+        >
+          <button
+            type="button"
+            role="tab"
+            class="segmented-item"
+            :class="{ active: loginMethod === 'password' }"
+            :aria-selected="loginMethod === 'password'"
+            @click="loginMethod = 'password'"
+          >
+            账号密码
+          </button>
+          <button
+            type="button"
+            role="tab"
+            class="segmented-item"
+            :class="{ active: loginMethod === 'qr' }"
+            :aria-selected="loginMethod === 'qr'"
+            @click="loginMethod = 'qr'"
+          >
+            扫码登录
+          </button>
+        </div>
+
+        <!-- 扫码登录（v3.2.7） -->
+        <div v-if="!mustChangePasswordMode && loginMethod === 'qr'" class="cloud-auth-form">
+          <div v-if="authNotice && isAuthBlocking" class="cloud-banner is-warning">
+            {{ authNotice }}
+          </div>
+          <CloudQrLoginPanel :server-url="serverUrlDraft" @logged-in="handleQrLoggedIn" />
+          <div v-if="errorMsg" class="cloud-banner is-danger">{{ errorMsg }}</div>
+          <div class="cloud-auth-actions">
+            <button
+              v-if="isAuthBlocking"
+              class="button secondary"
+              type="button"
+              @click="handleEscapeToLocal"
+            >
+              切换至本地模式
+            </button>
+            <button v-else class="button secondary" type="button" @click="closeLoginModal">
+              取消
+            </button>
+          </div>
+          <p class="cloud-auth-note">服务器：{{ effectiveUrlDisplay }}。手机 App 需登录同一服务器的账号。</p>
+        </div>
+
         <!-- 登录表单 -->
-        <form v-else class="cloud-auth-form" @submit.prevent="handleLogin">
+        <form v-else-if="!mustChangePasswordMode" class="cloud-auth-form" @submit.prevent="handleLogin">
           <div v-if="authNotice && isAuthBlocking" class="cloud-banner is-warning">
             {{ authNotice }}
           </div>
@@ -191,9 +242,12 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
+import CloudQrLoginPanel from "./CloudQrLoginPanel.vue";
 import { api } from "../api";
 import { isInsecureRemoteUrl } from "../cloudMode";
 import { errorMessage } from "../format";
+import { supportsQrLogin } from "../qrLogin";
+import type { CloudStatus } from "../types";
 import { useCloud } from "../composables/useCloud";
 import { useSettings } from "../composables/useSettings";
 
@@ -224,6 +278,31 @@ const testing = ref(false);
 const testHint = ref("");
 const testError = ref(false);
 
+// 登录方式（v3.2.7）：服务端在健康接口声明支持扫码登录时才显示切换。
+const loginMethod = ref<"password" | "qr">("password");
+const qrSupported = ref(false);
+let qrCheck = 0;
+
+const checkQrSupport = async () => {
+  const mine = ++qrCheck;
+  try {
+    const health = await api.cloudTestConnection(serverUrlDraft.value.trim());
+    if (mine === qrCheck) qrSupported.value = supportsQrLogin(health);
+  } catch {
+    if (mine === qrCheck) qrSupported.value = false;
+  }
+  if (!qrSupported.value) loginMethod.value = "password";
+};
+
+const handleQrLoggedIn = async (status: CloudStatus) => {
+  errorMsg.value = "";
+  try {
+    await handleLoginCompleted(status);
+  } catch (error) {
+    errorMsg.value = errorMessage(error);
+  }
+};
+
 const currentPassword = ref("");
 const newPassword = ref("");
 const confirmPassword = ref("");
@@ -253,6 +332,8 @@ watch(visible, open => {
     confirmPassword.value = "";
     username.value = settingsDraft.cloudUsername || cloudStatus.value?.username || "";
     serverUrlDraft.value = settingsDraft.cloudServerUrl || "";
+    loginMethod.value = "password";
+    void checkQrSupport();
   }
 });
 
@@ -263,6 +344,8 @@ const handleTestServer = async () => {
   try {
     const res = await api.cloudTestConnection(serverUrlDraft.value.trim());
     testHint.value = `连接成功（服务端 v${res.version}）`;
+    qrCheck += 1;
+    qrSupported.value = supportsQrLogin(res);
   } catch (error) {
     testError.value = true;
     testHint.value = errorMessage(error);

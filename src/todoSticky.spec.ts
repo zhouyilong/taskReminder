@@ -66,6 +66,11 @@ describe("待办清单便签", () => {
     expect(todoStickySummary(items.slice(2))).toBe("1 项");
   });
 
+  it("每项带上规范化后的优先级（v3.2.7）", () => {
+    const items = todoStickyItems([task("a", { priority: 3 }), task("b"), task("c", { priority: 7 })], now);
+    expect(Object.fromEntries(items.map(item => [item.task.id, item.priority]))).toEqual({ a: 3, b: 0, c: 3 });
+  });
+
   it("按指针位置计算插入位置", () => {
     const rows = [
       { top: 0, height: 32 },

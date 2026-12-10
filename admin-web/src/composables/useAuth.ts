@@ -93,6 +93,11 @@ export function useAuth() {
       consoleDeviceId(),
       consoleDeviceName(navigator.userAgent)
     );
+    await loginWithTokens(response);
+  }
+
+  /** 已拿到令牌（密码登录或扫码登录，v3.2.7）：没有后台权限时吊销会话并报错。 */
+  async function loginWithTokens(response: AuthTokenResponse) {
     if (!response.user.permissions.includes(PERM.consoleAccess)) {
       // 没有后台权限：立即吊销刚建立的会话
       accessToken.value = response.accessToken;
@@ -146,6 +151,7 @@ export function useAuth() {
     accessToken,
     can,
     login,
+    loginWithTokens,
     logout,
     restore,
     reloadUser,
