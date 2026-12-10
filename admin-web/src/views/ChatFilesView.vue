@@ -182,10 +182,20 @@ async function download(row: AdminChatFile) {
   }
 }
 
+/** 读成 data URL：部署的 CSP 只允许 `img-src 'self' data:`，`blob:` 地址的图片会被拦截。 */
+function toDataUrl(blob: Blob) {
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(reader.error ?? new Error("读取图片失败"));
+    reader.readAsDataURL(blob);
+  });
+}
+
 async function preview(row: AdminChatFile) {
   try {
     closePreview();
-    previewUrl.value = URL.createObjectURL(await fetchBlob(row));
+    previewUrl.value = await toDataUrl(await fetchBlob(row));
     previewName.value = row.name || "图片";
   } catch (error) {
     toast.error(error);
@@ -193,7 +203,6 @@ async function preview(row: AdminChatFile) {
 }
 
 function closePreview() {
-  if (previewUrl.value) URL.revokeObjectURL(previewUrl.value);
   previewUrl.value = "";
 }
 
