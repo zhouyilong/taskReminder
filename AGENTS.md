@@ -12,21 +12,21 @@
   - 桌面便签：`sticky-note-item.html` → `src/stickyNoteItem.ts` → `src/StickyNoteItemApp.vue`（每张便签独立窗口，标签 `sticky-note-item-<编码后的 id>`）。
   - 快速添加：`quick-add.html` → `src/quickAdd.ts` → `src/QuickAddApp.vue`（标签 `quick-add`，由全局快捷键或托盘打开）。
   - 便签集合（v3.2.3 前叫“待办清单便签”，内部标识沿用 `todo-sticky`）：`sticky-todo-list.html` → `src/stickyTodoList.ts` → `src/StickyTodoListApp.vue`（单例窗口 `sticky-todo-list`，列出未完成待办，双击打开对应便签）。
-- **`src/views/`**（Tab 定义在 `src/navigation.ts`，上次页签存 `localStorage.activeTab`）：
+- **`src/views/`**（Tab 定义在 `src/navigation.ts`，上次页签存 `localStorage.activeTab`；v3.2.6 起侧边栏按 `NAV_GROUPS` 分组（计划 / 任务 / 工具 + 底部 `NAV_FOOTER`），组折叠状态存 `localStorage.sidebarCollapsedGroups`，当前页所在组不能折叠；新增页签须登记到某个组或底部，单测会校验）：
   - `TodayView`（今天时间线）、`CalendarView`（月/周视图，支持拖动改期）、`TasksView`（搜索、标签/项目/优先级筛选与排序）、`QuadrantView`（四象限，拖动修改优先级与加急）、`FocusView`（番茄钟、正计时与计时记录）、`CompletedView`、`RecurringView`、`StickiesView`（便签管理）、`RecordsView`、`StatsView`（统计）、`TrashView`（回收站）、`ChatView`（在线聊天，仅云端模式显示入口）。
 - **`src/composables/`**（模块级单例状态）：
   - `useAppData`（核心列表、`refreshAll`、`dataVersion`）、`useCloud`（本地/云端运行模式、登录态、同步状态与模式切换流程）、`useSettings`（本机设置草稿与弹窗开关）、`useUpdater`（应用更新状态）、`useUiPrefs`（主题、缩放、透明度、侧边栏）、`useDialogs`（编辑/详情/确认弹窗）、`useItemActions`、`useSmartAdd`（自然语言新建）、`useContextMenu`、`usePagination`、`useNow`、`useSearchPalette`、`useLabelManager`、`useListSelection`（提醒记录与已办多选）、`useChat`（聊天会话、消息缓存、实时事件与断线补拉）、`useFocus`（计时快照与每秒推算）、`useReview`（回顾弹出判断与卡片数据）、`useNavigation`（跨组件请求切换页签）。
 - **`src/components/`**（可复用组件）：
   - 外壳与全局弹窗：`AppTitlebar.vue`、`AppSidebar.vue`、`Modal.vue`、`SharedDialogs.vue`（`TaskEditModal`、`RecurringEditModal`、`RecurringTempModal`、详情、确认框、`ContextMenu`）、`SettingsModal.vue`、`DataModal.vue`、`SearchPalette.vue`（`Ctrl+K`）、`TagProjectManager.vue`。
   - 回顾：`ReviewModal.vue`（今日回顾 / 每周回顾卡片，v3.2.2）。
-  - 设置分组：`SoftwareUpdateSettings.vue`（软件更新）、`LocalApiSettings.vue`（AI 与本地接口，v3.2.3，改动立即保存）。
+  - 设置分组：`SoftwareUpdateSettings.vue`（软件更新）、`LocalApiSettings.vue`（AI 与本地接口，v3.2.3，改动立即保存）。v3.2.6 起设置弹窗按 `src/settingsTabs.ts` 分页（上次分页存 `localStorage.settingsTab`），外部跳转用 `useSettings().openSettings(分页)`；模板里直接绑定点击事件时要写 `openSettings()`（否则事件对象会被当成分页参数）。
   - 云端与账号：`CloudAuthOverlay.vue`（云端登录拦截层）、`ModeSwitchModal.vue`（本地/云端切换与合并确认）、`AccountProfileModal.vue`（昵称与改密）、`AdminUsersModal.vue`（管理员账号管理）。
-  - 聊天（v3.1.1）：`ChatThread.vue`、`ChatMessageContent.vue`、`ChatContactPicker.vue`、`ChatCreateGroupModal.vue`、`ChatGroupModal.vue`、`ChatSearchPanel.vue`（历史消息搜索，v3.2.4）；样式在 `src/chat.css`（由 `App.vue` 引入）。
+  - 聊天（v3.1.1）：`ChatThread.vue`、`ChatMessageContent.vue`、`ChatContactPicker.vue`、`ChatCreateGroupModal.vue`、`ChatGroupModal.vue`、`ChatSearchPanel.vue`（历史消息搜索，v3.2.4）、`ChatAttachmentView.vue`（图片 / 文件，v3.2.6）、`ChatEmojiPicker.vue`（表情，数据在 `src/emoji.ts`）；样式在 `src/chat.css`（由 `App.vue` 引入）；图片对象 URL 缓存在 `src/chatFileCache.ts`（按 SHA-256 复用，账号切换时清空）。
   - 更新日志：`ChangelogModal.vue`（v3.2.4，状态在 `useChangelog`，数据由 `src/changelog.ts` 在构建时打包 `docs/release-notes/v*.md`）。
   - 业务控件：`MarkdownNoteEditor.vue`（Milkdown Crepe，`card`/`ghost` 两种样式，200ms 防抖，提交前必须先调 `flush()`；`focus()` 将光标移至末尾）、`RecurringFields.vue`、`RecurringEndFields.vue`、`WeekdayPicker.vue`、`TaskBadges.vue`、`TagInput.vue`、`PriorityPicker.vue`、`SmartParseHint.vue`、`ChecklistProgress.vue`、`TaskBatchBar.vue`、`ListBatchBar.vue`、`Pagination.vue`、`StatsBarChart.vue`。
 - **工具与纯函数模块**（含同名 `*.spec.ts` 单测）：
   - 接口与类型：`src/api.ts`（全部 Tauri `invoke` 封装）、`src/types.ts`。
-  - 业务纯函数：`timeline.ts`、`calendar.ts`、`tasks.ts`、`stickies.ts`、`stats.ts`、`recurring.ts`、`nlp.ts`、`search.ts`（多词为“且”，`#标签` / `@项目` 前缀匹配）、`due.ts`、`reorder.ts`、`selection.ts`、`records.ts`、`retention.ts`、`todoSticky.ts`、`pagination.ts`、`attentionEffect.ts`、`cloudMode.ts`、`syncStatus.ts`、`quietHours.ts`、`keyboard.ts`、`modalStack.ts`、`notificationSound.ts`、`chat.ts`、`quadrant.ts`、`focus.ts`、`review.ts`、`localApi.ts`（本地接口接入配置文本）、`changelog.ts`（更新日志）。
+  - 业务纯函数：`navigation.ts`（页签与侧边栏分组）、`settingsTabs.ts`（设置分页）、`emoji.ts`（聊天表情）、`timeline.ts`、`calendar.ts`、`tasks.ts`、`stickies.ts`、`stats.ts`、`recurring.ts`、`nlp.ts`、`search.ts`（多词为“且”，`#标签` / `@项目` 前缀匹配）、`due.ts`、`reorder.ts`、`selection.ts`、`records.ts`、`retention.ts`、`todoSticky.ts`、`pagination.ts`、`attentionEffect.ts`、`cloudMode.ts`、`syncStatus.ts`、`quietHours.ts`、`keyboard.ts`、`modalStack.ts`、`notificationSound.ts`、`chat.ts`、`quadrant.ts`、`focus.ts`、`review.ts`、`localApi.ts`（本地接口接入配置文本）、`changelog.ts`（更新日志）。
   - 编辑器与基础工具：`markdown.ts`、`markdownBaseline.ts`、`noteTextColor.ts`（便签文字颜色）、`stickyStrikeThrough.ts`（删除线移底）、`clipboard.ts`、`format.ts`、`weekdays.ts`、`shortcut.ts`、`safeStorage.ts`、`startupError.ts`、`update.ts`。
   - `src/styles.css`：全部窗口共用的全局样式表与主题设计令牌；组件私有样式写在 `.vue` 内。
 
@@ -42,7 +42,7 @@
 ### 2.1 云端 Web 管理后台（`admin-web/`，v3.1.0）
 - pnpm workspace 成员，Vue 3 + Vite + vue-router（hash 路由、`base: "./"`），无第三方 UI 库；由维护者构建后自行用 Nginx 部署到**不对外公开的私密机器**（参考配置见 `admin-web/README.md`）。
 - **与客户端、服务端镜像完全解耦**：桌面端不得出现任何指向后台的入口、链接或地址；`server/Dockerfile` 与镜像工作流不构建、不托管后台。
-- 结构：`src/api/`（`client.ts` 统一请求、401 自动续期、`authorizedFetch` 读原始流；`endpoints.ts` 全部接口）、`src/composables/`（`useAuth` 令牌只存内存 + 刷新令牌存 `sessionStorage`、`usePagedList`、`useSelection`、`useBatchAction`、`useConfirm`、`useToast`、`useTheme`、`useChatConsole`）、`src/views/`（概览、账号、账号详情、角色、数据维护、更新包、审计、在线聊天（v3.2.5，以当前账号收发 + 事件调试面板）、个人中心、登录、强制改密）、`src/components/data/`（待办、循环提醒、提醒记录、回收站面板）、`src/utils/`（纯函数 + `*.spec.ts`）。
+- 结构：`src/api/`（`client.ts` 统一请求、401 自动续期、`authorizedFetch` 读原始流；`endpoints.ts` 全部接口）、`src/composables/`（`useAuth` 令牌只存内存 + 刷新令牌存 `sessionStorage`、`usePagedList`、`useSelection`、`useBatchAction`、`useConfirm`、`useToast`、`useTheme`、`useChatConsole`）、`src/views/`（概览、账号、账号详情、角色、数据维护、更新包、审计、在线聊天（v3.2.5，以当前账号收发 + 事件调试面板）、聊天文件（v3.2.6，权限点 `chat_files.manage`）、个人中心、登录、强制改密）、`src/components/data/`（待办、循环提醒、提醒记录、回收站面板）、`src/utils/`（纯函数 + `*.spec.ts`）。
 - 设计令牌维护在 `admin-web/src/styles/tokens.css`，命名与取值同 `src/styles.css`（改桌面端令牌时同步）。
 - 构建时 `VITE_API_BASE_URL` 指定接口前缀（默认 `/api/v1`，由 Nginx 反向代理）；后台登录的设备 ID 以 `web-console-` 开头（服务端据此审计后台登录）。
 - **部署以 `docs/guide/admin-web-deploy.md` 为准**：线上挂在 Nginx 子路径 `/task-admin/`，打包必须用 `VITE_API_BASE_URL=./api/v1 pnpm admin:build`（默认的 `/api/v1` 会把请求发到站点根路径），包内容为 `dist/` 下的文件（`tar -czf … -C admin-web/dist .`）。事件流 `/task-admin/api/v1/sync/events` 须单独关闭 Nginx 缓冲（v3.2.5 在线聊天依赖）。改动部署方式时同步更新该指南。
@@ -53,7 +53,7 @@
   - `db/`：`mod.rs`（双库句柄管理：本机设置固定在主库 `taskreminder.db`，业务库按模式切换至 `taskreminder.db` 或 `accounts/<user_id>.db`）、`tasks`、`recurring`、`records`、`sticky`、`settings`、`tombstones`、`import`、`labels`、`cloud_sync`、`time_sessions`、`migrations`、`tests`。
   - `src-tauri/migrations/`：SQLite 迁移脚本；新增后必须在 `db/migrations.rs` 的 `migration_scripts()` 中登记，新增同步列还须同步登记到 `sync_schema.rs` 的 `SYNC_TABLES`（单测会校验一致）。
   - `sync/`（`mod.rs`、`merge.rs`、`tests.rs`）：SQLite 行级 LWW 合并（供本地备份恢复与模式切换合并复用）；`sync_schema.rs` 定义同步表与列的前向兼容规则。
-- **云端同步引擎**：`cloud/mod.rs`（登录、写穿防抖 Push、游标 Pull、SSE 实时通知、双模式切换合并、管理员账号接口）；`cloud/token.rs`（访问令牌缓存与刷新，v3.2.3）；`cloud/chat.rs`（聊天 REST 代理、`event: chat` 分发与新消息提醒判定）；`chat_alert.rs`（聊天新消息合并卡片、节流与托盘闪动，v3.2.4）；`cloud/sse.rs`（事件流增量解析）；`http.rs`（统一的 `reqwest` + `rustls/ring` 客户端构造器）；`secrets.rs`（系统凭据库，存放云端 Refresh Token）。
+- **云端同步引擎**：`cloud/chat_files.rs`（聊天图片与文件，v3.2.6：SHA-256 秒传 → 上传、按哈希缓存到 `<数据目录>/cache/chat-files`（500 MB 修剪）、“正在输入”上报）；`cloud/mod.rs`（登录、写穿防抖 Push、游标 Pull、SSE 实时通知、双模式切换合并、管理员账号接口）；`cloud/token.rs`（访问令牌缓存与刷新，v3.2.3）；`cloud/chat.rs`（聊天 REST 代理、`event: chat` 分发与新消息提醒判定）；`chat_alert.rs`（聊天新消息合并卡片、节流与托盘闪动，v3.2.4）；`cloud/sse.rs`（事件流增量解析）；`http.rs`（统一的 `reqwest` + `rustls/ring` 客户端构造器）；`secrets.rs`（系统凭据库，存放云端 Refresh Token）。
 - **提醒、窗口与系统能力**：
   - `scheduler.rs`、`notification_queue.rs`、`attention.rs`、`recurrence.rs`、`quiet_hours.rs`、`time.rs`。
   - `focus.rs`（专注计时，v3.2.2）、`review.rs`（下班时间触发回顾，v3.2.2）。
@@ -272,12 +272,15 @@
 ### 5. 在线聊天（v3.1.1）
 - **只存云端**：聊天数据在 MySQL（`chat_conversations` / `chat_members` / `chat_messages`），不进入 SQLite 业务库、同步表、备份与导出，也与 `SCHEMA_VERSION` 无关。本机仅有提醒开关（`settings.chat_notification_enabled` / `chat_sound_enabled`），单独读写，不放进 `AppSettings`。
 - **服务端**：每个会话接口都经 `routes/chat` 的成员校验；写消息前用 `lock_conversation` 锁会话行，保证自增 ID 按提交顺序可见（客户端依赖 `afterId` 补拉不漏）。聊天时间一律 UTC。公共大厅固定 ID `public-lobby`，由启动初始化创建。账号禁用或会话下线后，SSE 连接在 15 秒内关闭。
-- **环境变量**：`CHAT_ENABLED`（默认 `true`）、`CHAT_RETENTION_DAYS`（默认 0）、`CHAT_RATE_LIMIT_PER_10S`（默认 20）；开关状态经健康接口 `chatEnabled` 返回，旧服务端缺省视为关闭。
+- **环境变量**：`CHAT_ENABLED`（默认 `true`）、`CHAT_RETENTION_DAYS`（默认 0）、`CHAT_RATE_LIMIT_PER_10S`（默认 20，上传另行按同一上限计数）、`CHAT_FILES_STORAGE_DIR`（默认 `/var/lib/task-reminder/chat-files`，compose 卷 `chat_files`）、`CHAT_IMAGE_MAX_MB`（10）、`CHAT_FILE_MAX_MB`（50），上限经健康接口 `chatFileLimits` 返回，集成测试构造 `ServerConfig` 时需补齐；开关状态经健康接口 `chatEnabled` 返回，旧服务端缺省视为关闭。
 - **事件流**：`/api/v1/sync/events` 上聊天用独立事件名 `chat`，旧客户端自动忽略；客户端按字节缓冲、整行解码（中文可能跨网络分块）。
 - **客户端提醒（v3.2.4）**：是否提醒由后端 `alert_for` 判定（本人与系统消息、免打扰、勿扰时段、正在查看的会话一律不提醒）；合并与节流统一在 `chat_alert::ChatAlertCenter`：按会话合并成提醒弹窗窗口里的“新消息”卡片（`scheduler::show_chat_popup`，不抢焦点；有待处理提醒时提醒优先，`publish_queue` 在卡片还在时不隐藏窗口），用户“忽略”后冷却 2 分钟，提示音全局 10 秒、系统通知全局 60 秒最多一次（系统通知跟随 `native_notification_enabled`），主窗口在前台时只响提示音。有未查看的新消息时托盘图标闪动（独立线程调 `tray::set_flash_frame`，停止后 `tray::restore_icon`）；打开会话、上报已读、其他设备读过 / 清空都会经 `chat_alert_mark_seen` 移除。聊天**仍不得**播全屏效果、写提醒记录或参与“再次提醒”。
 - **删除与历史（v3.2.4）**：“删除”只对本人（`chat_message_hidden`），“清空聊天记录”推进 `chat_members.cleared_before_id`；所有按会话取消息的查询都要经 `messages.rs::visible_messages` 过滤，会话摘要的最后一条也要跳过（`previous_visible`）。新事件 `messages_hidden` / `conversation_cleared` 只发本人。健康接口 `chatFeatures`（`chat.hide`、`chat.search`）决定客户端是否显示删除与搜索。客户端每个会话内存中最多 200 条（`capMessages`），`hasNewer` 表示正在看历史上下文（`aroundId`），此时实时消息不追加。
 - **请求与稳定性（v3.2.5）**：聊天 REST 经 `chat_json`（网络瞬断重试 2 次，发送依赖 `clientMsgId` 幂等）；会产生副作用的建群用 `chat_json_once`。离线时前端仍允许发送，失败项在连接恢复后自动重发一次；聊天页可见时每 30 秒按 `afterId` 兜底补拉当前会话。SSE 无数据 45 秒判定断线。
 - **渲染安全**：消息正文只经 `parseMessageSegments` 分段后用文本节点渲染，禁止 `v-html`；链接经 `chat_open_link`（仅 `http(s)`）交给系统浏览器，不要用会让应用窗口跳转的链接。
+- **图片与文件（v3.2.6）**：服务端表 `chat_files`（`sha256` 唯一，文件存 `<CHAT_FILES_STORAGE_DIR>/<前两位>/<哈希>`，同一内容只存一份），消息经 `chat_messages.file_id` 引用，`content` 为文件名；撤回时清空 `file_id`。图片由服务端按文件头判定（PNG / JPEG / GIF / WebP / BMP，SVG 一律按文件），下载只经 `…/messages/{msgId}/file`（须对本人可见、未撤回），非图片一律 `application/octet-stream` + `nosniff`。客户端先 `POST /chat/files/lookup` 秒传，404 再 multipart 上传（带 `sha256` 字段由服务端校验）；必须在健康接口声明 `chat.files` 时才显示入口（旧服务端会把文件名当文本发出去）。粘贴的截图经 `chat_upload_bytes` 以原始字节请求体传给后端，文件名放请求头 `x-file-name`（UTF-8 十六进制）。后台“聊天文件”页（权限点 `chat_files.manage`）可删除与一键清理未引用文件（上传超过 24 小时），删除后消息的 `attachment.available = false`。
+- **正在输入（v3.2.6）**：`POST /chat/conversations/{id}/typing` 不落库，经 SSE `typing` 事件发给其他成员（服务端 `TypingThrottle` 2 秒节流）；客户端输入时最多每 3 秒上报一次，显示 6 秒，收到对方消息即清除；不得触发任何提醒。
+- **Esc（v3.2.6）**：聊天页的 Esc 由 `ChatView` 处理视图级 `escape`：先关右键菜单，再交给 `ChatThread.handleEscape()`（图片预览 → 表情 → 搜索 → 引用），都没有时 `getCurrentWindow().hide()`。
 
 ### 6. 四象限、专注计时与回顾（v3.2.2）
 - **四象限**：不新增字段，重要 = 优先级 ≥ 中（2），紧急 = `urgent`（`src/quadrant.ts`）。拖动只经 `set_task_quadrant` 一次写入两列；只在跨过“重要”边界时改优先级。
@@ -296,7 +299,7 @@
 ### 8. 前端、托盘、快捷键与打包陷阱
 - **Vue Proxy 与 Tauri 插件实例**：凡是 Tauri 插件返回、带 JS 私有字段（`#field`）的类实例（如 `Channel`、`Update`），一律使用 `shallowRef` 而非 `ref` 存储。
 - **`onMounted` 异常隔离**：多个相互独立的异步初始化操作必须分别用独立的 `try/catch` 包裹，避免单点失败阻断后续初始化。
-- **托盘与全局快捷键**：托盘刷新走 `tray::request_refresh`（后台线程，勿在持锁或主线程同步调菜单 API）；所有全局快捷键集中在 `shortcuts::apply_shortcuts` 统一注销后注册。
+- **托盘与全局快捷键**：托盘刷新走 `tray::request_refresh`（后台线程，勿在持锁或主线程同步调菜单 API）；所有全局快捷键集中在 `shortcuts::apply_shortcuts` 统一注销后注册（`plan` 负责去重，重复的组合键报错不注册）。v3.2.6 的“显示/隐藏主窗口”存本机 `settings.main_window_shortcut`：`NULL` 为默认 `CommandOrControl+Alt+T`，空字符串为用户清除；动作是 `tray::toggle_main`（在最前面时隐藏，否则显示并置前）。
 - **Tauri 版本须成对升级**：`src-tauri/Cargo.lock` 中的 `tauri` 与 `@tauri-apps/api` 的主、次版本必须一致，否则 `tauri build` 会直接报错；升级 Rust 依赖（`cargo update`）时同步升级 npm 包。
 - **不可修改的应用内部标识**：`productName` 显示为“任务提醒”，但**严禁修改** `identifier`（`ylfty.top`）、数据目录名 `TaskReminderApp`（`paths.rs`）、凭据库服务名（`secrets.rs`）、自启项名（`autostart.rs`）、Cargo 包名，以及 `bundle.windows.wix.upgradeCode`（`c07d9d18-1428-57a1-8abe-04831ec6eead`，改了会被 Windows 识别为两个应用）。安装目录通过 `wix/install-dir.wxs` 保持在 `Program Files\TaskReminderApp`。
 

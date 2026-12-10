@@ -59,6 +59,10 @@ async fn setup_test_app() -> Option<TestApp> {
         .execute(&pool)
         .await
         .unwrap();
+    sqlx::query("DELETE FROM chat_files")
+        .execute(&pool)
+        .await
+        .unwrap();
     sqlx::query("DELETE FROM audit_logs")
         .execute(&pool)
         .await
@@ -104,6 +108,9 @@ async fn setup_test_app() -> Option<TestApp> {
         chat_enabled: true,
         chat_retention_days: 0,
         chat_rate_limit_per_10s: 100,
+        chat_files_storage_dir: storage.path().join("chat-files"),
+        chat_image_max_bytes: 1024 * 1024,
+        chat_file_max_bytes: 2 * 1024 * 1024,
     };
     ensure_initial_admin(&pool, &config)
         .await

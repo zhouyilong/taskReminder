@@ -150,8 +150,7 @@ const editTask = async (task: Task) => {
 
 const openSettingsFromReview = async () => {
   await closeReview();
-  await openSettings();
-  document.getElementById("review-settings")?.scrollIntoView({ block: "center" });
+  await openSettings("review");
 };
 </script>
 

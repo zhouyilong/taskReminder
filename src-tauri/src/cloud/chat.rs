@@ -48,6 +48,8 @@ pub struct ChatPreferences {
 pub struct ChatServerInfo {
     pub enabled: bool,
     pub features: Vec<String>,
+    /// v3.2.6：图片与文件的大小上限；旧服务端为空。
+    pub file_limits: Option<task_reminder_core::chat::ChatFileLimits>,
 }
 
 impl Default for ChatPreferences {
@@ -138,6 +140,11 @@ pub fn open_chat_from_alert(app: &AppHandle, conversation_id: Option<String>) {
 
 /// 通知正文：压成一行并截断。
 fn summarize(message: &ChatMessage) -> String {
+    if let Some(summary) =
+        task_reminder_core::chat::attachment_summary(message.msg_type, &message.content)
+    {
+        return summary;
+    }
     let line = message
         .content
         .split_whitespace()
@@ -153,7 +160,7 @@ fn summarize(message: &ChatMessage) -> String {
 }
 
 /// 会话与账号 ID 会拼进请求路径，只接受服务端实际使用的字符。
-fn path_id(id: &str) -> Result<&str, AppError> {
+pub(super) fn path_id(id: &str) -> Result<&str, AppError> {
     if !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
         Ok(id)
     } else {
@@ -224,7 +231,7 @@ fn search_path(
 }
 
 impl CloudSyncService {
-    fn ensure_chat_session(&self) -> Result<(), AppError> {
+    pub(super) fn ensure_chat_session(&self) -> Result<(), AppError> {
         let settings = self.db.load_settings()?;
         if settings.app_mode != AppMode::Cloud || settings.cloud_user_id.trim().is_empty() {
             return Err(AppError::Invalid(
@@ -280,6 +287,7 @@ impl CloudSyncService {
         Ok(ChatServerInfo {
             enabled: health.chat_enabled,
             features: health.chat_features,
+            file_limits: health.chat_file_limits,
         })
     }
 
@@ -591,6 +599,7 @@ mod tests {
             reply_to_id: None,
             reply_to: None,
             client_msg_id: None,
+            attachment: None,
             created_at: "2026-12-03T01:00:00.000Z".to_string(),
             recalled_at: None,
             recalled_by: None,

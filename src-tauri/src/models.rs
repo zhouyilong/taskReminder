@@ -52,6 +52,9 @@ pub struct AppSettings {
     /// 显示/隐藏全部便签的全局快捷键，为空表示不启用。
     #[serde(default)]
     pub sticky_toggle_shortcut: String,
+    /// 显示/隐藏主窗口的全局快捷键（v3.2.6），为空表示不启用。
+    #[serde(default = "default_main_window_shortcut")]
+    pub main_window_shortcut: String,
     /// 拖动便签后贴边吸附（屏幕边缘与其他便签）。
     #[serde(default = "default_true")]
     pub sticky_snap_enabled: bool,
@@ -254,6 +257,10 @@ pub fn normalize_attention_repeat_minutes(value: i64) -> i64 {
 
 pub fn default_quick_add_shortcut() -> String {
     "CommandOrControl+Alt+N".to_string()
+}
+
+pub fn default_main_window_shortcut() -> String {
+    "CommandOrControl+Alt+T".to_string()
 }
 
 #[derive(Clone, Serialize, Deserialize)]

@@ -43,11 +43,18 @@ export function conversationTitle(item: ChatConversation) {
   return item.name || (item.kind === "channel" ? "公共大厅" : "群聊");
 }
 
+/** 消息正文：图片 / 文件消息显示类型与文件名（v3.2.6）。 */
+export function messageText(message: Pick<ChatMessage, "msgType" | "content">) {
+  if (message.msgType === "image") return `[图片] ${message.content}`;
+  if (message.msgType === "file") return `[文件] ${message.content}`;
+  return message.content;
+}
+
 /** 一行摘要：撤回的显示“消息已撤回”，压缩空白并截断。 */
 export function messagePreview(message: ChatMessage | null, max = 40) {
   if (!message) return "";
   if (message.recalledAt) return "消息已撤回";
-  const text = message.content.replace(/\s+/g, " ").trim();
+  const text = messageText(message).replace(/\s+/g, " ").trim();
   return text.length > max ? `${text.slice(0, max)}…` : text;
 }
 

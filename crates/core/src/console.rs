@@ -218,3 +218,56 @@ pub struct UserDataExport {
     pub server_seq: i64,
     pub changes: SyncChangeSet,
 }
+
+/// 后台“聊天文件”列表项（v3.2.6）。
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AdminChatFile {
+    pub id: String,
+    /// 首次上传时的文件名。
+    pub name: String,
+    pub size: i64,
+    pub mime: String,
+    /// `image` 或 `file`。
+    pub kind: String,
+    pub sha256: String,
+    pub uploaded_by: Option<String>,
+    pub uploader_name: Option<String>,
+    pub created_at: String,
+    pub last_uploaded_at: String,
+    /// 引用该文件的消息条数（未撤回）。
+    pub ref_count: i64,
+    pub last_referenced_at: Option<String>,
+}
+
+/// 后台“聊天文件”统计（v3.2.6）。
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AdminChatFileStats {
+    pub total_count: i64,
+    pub total_bytes: i64,
+    pub image_count: i64,
+    /// 没有任何消息引用的文件（含刚上传、还没发出的）。
+    pub orphan_count: i64,
+    pub orphan_bytes: i64,
+    /// 可以一键清理的：没有引用且上传超过保护期。
+    pub cleanable_count: i64,
+    pub cleanable_bytes: i64,
+    /// 图片与文件的大小上限（字节）。
+    pub image_max_bytes: u64,
+    pub file_max_bytes: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatFileBatchDeleteRequest {
+    pub ids: Vec<String>,
+}
+
+/// 删除或清理聊天文件的结果。
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatFileDeleteResponse {
+    pub deleted_count: i64,
+    pub freed_bytes: i64,
+}

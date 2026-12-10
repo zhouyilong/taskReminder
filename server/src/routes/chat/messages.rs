@@ -10,12 +10,13 @@ use chrono::{Duration, NaiveDateTime};
 use serde::Deserialize;
 use sqlx::{MySqlPool, QueryBuilder, Row};
 use task_reminder_core::chat::{
-    like_pattern, normalize_hide_ids, normalize_message_content, normalize_search_terms,
-    ChatConversationKind, ChatEventPayload, ChatMessage, ChatMessagePage, ChatMessageType,
-    ChatReplyPreview, ChatSearchPage, ClearChatResponse, HideChatMessagesRequest,
-    HideChatMessagesResponse, MarkChatReadRequest, MarkChatReadResponse, SendChatMessageRequest,
-    DEFAULT_MESSAGE_PAGE, DEFAULT_SEARCH_PAGE, MAX_CLIENT_MSG_ID_CHARS, MAX_MESSAGE_PAGE,
-    MAX_SEARCH_PAGE, RECALL_WINDOW_SECONDS,
+    attachment_summary, like_pattern, normalize_file_name, normalize_hide_ids,
+    normalize_message_content, normalize_search_terms, ChatAttachment, ChatConversationKind,
+    ChatEventPayload, ChatMessage, ChatMessagePage, ChatMessageType, ChatReplyPreview,
+    ChatSearchPage, ClearChatResponse, HideChatMessagesRequest, HideChatMessagesResponse,
+    MarkChatReadRequest, MarkChatReadResponse, SendChatMessageRequest, DEFAULT_MESSAGE_PAGE,
+    DEFAULT_SEARCH_PAGE, MAX_CLIENT_MSG_ID_CHARS, MAX_MESSAGE_PAGE, MAX_SEARCH_PAGE,
+    RECALL_WINDOW_SECONDS,
 };
 
 use super::{
@@ -31,16 +32,31 @@ const REPLY_PREVIEW_CHARS: usize = 100;
 const PURGE_BATCH: i64 = 2000;
 
 const MESSAGE_COLS: &str = "id, conversation_id, sender_id, sender_name_snap, msg_type, content,
-    reply_to_id, client_msg_id, recalled_at, recalled_by, created_at";
+    reply_to_id, client_msg_id, file_id, recalled_at, recalled_by, created_at";
 
 fn message_from_row(row: &sqlx::mysql::MySqlRow) -> Result<ChatMessage, sqlx::Error> {
+    let msg_type = ChatMessageType::parse(&row.try_get::<String, _>("msg_type")?);
+    let content: String = row.try_get("content")?;
+    // 附件的大小与哈希由 `attach_files` 补齐；文件已被清理时保持 `available = false`。
+    let attachment = row
+        .try_get::<Option<String>, _>("file_id")?
+        .filter(|_| matches!(msg_type, ChatMessageType::Image | ChatMessageType::File))
+        .map(|id| ChatAttachment {
+            id,
+            name: content.clone(),
+            size: 0,
+            mime: String::new(),
+            sha256: String::new(),
+            available: false,
+        });
     Ok(ChatMessage {
         id: row.try_get("id")?,
         conversation_id: row.try_get("conversation_id")?,
         sender_id: row.try_get("sender_id")?,
         sender_name: row.try_get("sender_name_snap")?,
-        msg_type: ChatMessageType::parse(&row.try_get::<String, _>("msg_type")?),
-        content: row.try_get("content")?,
+        msg_type,
+        content,
+        attachment,
         reply_to_id: row.try_get("reply_to_id")?,
         reply_to: None,
         client_msg_id: row.try_get("client_msg_id")?,
@@ -72,8 +88,47 @@ async fn fetch_by_ids(pool: &MySqlPool, ids: &[i64]) -> ServerResult<Vec<ChatMes
         .collect::<Result<Vec<_>, _>>()?)
 }
 
-/// 补齐引用摘要（只引用同一会话内的消息；原消息已清理时摘要为空）。
+/// 补齐附件的大小、类型与哈希（v3.2.6）。
+async fn attach_files(pool: &MySqlPool, messages: &mut [ChatMessage]) -> ServerResult<()> {
+    let ids: Vec<&str> = messages
+        .iter()
+        .filter_map(|m| m.attachment.as_ref().map(|a| a.id.as_str()))
+        .collect();
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let mut qb = QueryBuilder::new("SELECT id, size, mime, sha256 FROM chat_files WHERE id IN (");
+    let mut list = qb.separated(", ");
+    for id in &ids {
+        list.push_bind(id.to_string());
+    }
+    qb.push(")");
+    let rows = qb.build().fetch_all(pool).await?;
+    let mut files = HashMap::new();
+    for row in &rows {
+        files.insert(
+            row.try_get::<String, _>("id")?,
+            (
+                row.try_get::<i64, _>("size")?,
+                row.try_get::<String, _>("mime")?,
+                row.try_get::<String, _>("sha256")?,
+            ),
+        );
+    }
+    for attachment in messages.iter_mut().filter_map(|m| m.attachment.as_mut()) {
+        if let Some((size, mime, sha256)) = files.get(&attachment.id) {
+            attachment.size = *size;
+            attachment.mime = mime.clone();
+            attachment.sha256 = sha256.clone();
+            attachment.available = true;
+        }
+    }
+    Ok(())
+}
+
+/// 补齐引用摘要与附件信息（只引用同一会话内的消息；原消息已清理时摘要为空）。
 async fn attach_replies(pool: &MySqlPool, messages: &mut [ChatMessage]) -> ServerResult<()> {
+    attach_files(pool, messages).await?;
     let ids: Vec<i64> = messages.iter().filter_map(|m| m.reply_to_id).collect();
     let originals: HashMap<i64, ChatMessage> = fetch_by_ids(pool, &ids)
         .await?
@@ -89,7 +144,9 @@ async fn attach_replies(pool: &MySqlPool, messages: &mut [ChatMessage]) -> Serve
                 id: original.id,
                 sender_id: original.sender_id.clone(),
                 sender_name: original.sender_name.clone(),
-                content: original.content.chars().take(REPLY_PREVIEW_CHARS).collect(),
+                content: attachment_summary(original.msg_type, &original.content).unwrap_or_else(
+                    || original.content.chars().take(REPLY_PREVIEW_CHARS).collect(),
+                ),
                 recalled: original.recalled_at.is_some(),
             });
     }
@@ -157,7 +214,10 @@ pub struct MessageQuery {
 }
 
 /// 本人可见的消息（v3.2.4）：排除本人已删除与清空水位以前的消息。
-fn visible_messages(access: &Access, user_id: &str) -> QueryBuilder<'static, sqlx::MySql> {
+pub(super) fn visible_messages(
+    access: &Access,
+    user_id: &str,
+) -> QueryBuilder<'static, sqlx::MySql> {
     let mut qb = QueryBuilder::new(format!(
         "SELECT {} FROM chat_messages WHERE conversation_id = ",
         MESSAGE_COLS
@@ -173,7 +233,7 @@ fn visible_messages(access: &Access, user_id: &str) -> QueryBuilder<'static, sql
     qb
 }
 
-async fn fetch_rows(
+pub(super) async fn fetch_rows(
     pool: &MySqlPool,
     mut qb: QueryBuilder<'static, sqlx::MySql>,
 ) -> ServerResult<Vec<ChatMessage>> {
@@ -287,8 +347,12 @@ pub async fn search_messages(
         .clamp(1, MAX_SEARCH_PAGE);
 
     let mut qb = visible_messages(&access, &auth.user_id);
-    qb.push(" AND recalled_at IS NULL AND msg_type = ");
+    // v3.2.6：文件消息按文件名参与搜索。
+    qb.push(" AND recalled_at IS NULL AND msg_type IN (");
     qb.push_bind(ChatMessageType::Text.as_str());
+    qb.push(", ");
+    qb.push_bind(ChatMessageType::File.as_str());
+    qb.push(")");
     for term in &terms {
         qb.push(" AND content LIKE ");
         qb.push_bind(like_pattern(term));
@@ -444,7 +508,27 @@ pub async fn send_message(
     Json(payload): Json<SendChatMessageRequest>,
 ) -> ServerResult<Json<ChatMessage>> {
     let access = require_access(&state, &auth.user_id, &id).await?;
-    let content = normalize_message_content(&payload.content).map_err(ServerError::BadRequest)?;
+    let msg_type = payload.msg_type.unwrap_or(ChatMessageType::Text);
+    let content = match msg_type {
+        ChatMessageType::Text => {
+            normalize_message_content(&payload.content).map_err(ServerError::BadRequest)?
+        }
+        ChatMessageType::Image | ChatMessageType::File => normalize_file_name(&payload.content),
+        _ => return Err(ServerError::BadRequest("不支持的消息类型".to_string())),
+    };
+    let file_id = match msg_type {
+        ChatMessageType::Image | ChatMessageType::File => {
+            let file_id = payload
+                .file_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .ok_or_else(|| ServerError::BadRequest("缺少文件".to_string()))?;
+            super::files::require_sendable(&state, file_id, msg_type).await?;
+            Some(file_id.to_string())
+        }
+        _ => None,
+    };
     let client_msg_id = payload
         .client_msg_id
         .as_deref()
@@ -511,10 +595,11 @@ pub async fn send_message(
             conversation_id: &access.id,
             sender_id: &auth.user_id,
             sender_name: &sender_name,
-            msg_type: ChatMessageType::Text.as_str(),
+            msg_type: msg_type.as_str(),
             content: &content,
             reply_to_id: payload.reply_to_id,
             client_msg_id,
+            file_id: file_id.as_deref(),
         },
     )
     .await?;
@@ -564,7 +649,7 @@ pub async fn recall_message(
         ));
     }
     sqlx::query(
-        "UPDATE chat_messages SET content = '', recalled_at = ?, recalled_by = ?
+        "UPDATE chat_messages SET content = '', file_id = NULL, recalled_at = ?, recalled_by = ?
          WHERE id = ? AND recalled_at IS NULL",
     )
     .bind(now)

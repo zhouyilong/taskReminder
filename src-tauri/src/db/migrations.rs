@@ -252,6 +252,11 @@ pub(super) fn migration_scripts() -> Vec<MigrationScript> {
             description: "add task note flag and network proxy setting".to_string(),
             sql: include_str!("../../migrations/V3.2.5__add_task_note.sql"),
         },
+        MigrationScript {
+            version: "3.2.6".to_string(),
+            description: "add main window shortcut setting".to_string(),
+            sql: include_str!("../../migrations/V3.2.6__add_main_window_shortcut.sql"),
+        },
     ]
 }
 

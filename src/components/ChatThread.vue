@@ -4,7 +4,8 @@
       <button class="button ghost chat-back" type="button" @click="closeConversation">‹ 返回</button>
       <div class="chat-thread-title">
         <span class="chat-thread-name" :title="conversation.name">{{ conversation.name }}</span>
-        <span class="cell-muted chat-thread-sub">
+        <span v-if="typingLabel" class="chat-thread-sub chat-typing" role="status">{{ typingLabel }}</span>
+        <span v-else class="cell-muted chat-thread-sub">
           <span v-if="conversation.kind === 'direct'" class="chat-dot" :class="{ 'is-online': conversation.peer?.online }"></span>
           {{ subtitle }}
         </span>
@@ -92,12 +93,25 @@
             <div class="chat-column">
               <span v-if="row.showSender" class="chat-sender">{{ row.message.senderName }}</span>
               <div class="chat-line">
-                <div class="chat-bubble" @contextmenu.prevent.stop="openMenu($event, row.message)">
+                <div
+                  class="chat-bubble"
+                  :class="{ 'is-media': row.message.msgType === 'image' && row.message.attachment?.available }"
+                  @contextmenu.prevent.stop="openMenu($event, row.message)"
+                >
                   <button v-if="row.message.replyTo" class="chat-quote" type="button" @click="jumpTo(row.message.replyTo.id)">
                     <strong>{{ row.message.replyTo.senderName }}</strong>
                     <span>{{ quoteText(row.message.replyTo) }}</span>
                   </button>
                   <ChatMessageContent v-if="row.message.msgType === 'text'" :content="row.message.content" />
+                  <ChatAttachmentView
+                    v-else-if="row.message.msgType === 'image' || row.message.msgType === 'file'"
+                    :conversation-id="conversation.id"
+                    :message-id="row.message.id"
+                    :msg-type="row.message.msgType"
+                    :name="row.message.content"
+                    :attachment="row.message.attachment"
+                    @preview="preview = $event"
+                  />
                   <span v-else class="cell-muted">当前版本暂不支持这类消息，请升级应用</span>
                 </div>
                 <div class="chat-actions">
@@ -131,10 +145,25 @@
                   <strong>{{ item.replyTo.senderName }}</strong>
                   <span>{{ quoteText(item.replyTo) }}</span>
                 </div>
-                <ChatMessageContent :content="item.content" />
+                <img
+                  v-if="item.attachment?.previewUrl"
+                  class="chat-image-img is-pending"
+                  :src="item.attachment.previewUrl"
+                  :alt="item.attachment.name"
+                />
+                <div v-else-if="item.attachment" class="chat-file is-pending">
+                  <span class="chat-file-icon" aria-hidden="true">{{ fileBadge(item.attachment.name) }}</span>
+                  <span class="chat-file-body">
+                    <span class="chat-file-name" :title="item.attachment.name">{{ item.attachment.name }}</span>
+                    <span class="chat-file-meta">{{ formatFileSize(item.attachment.size) }}</span>
+                  </span>
+                </div>
+                <ChatMessageContent v-else :content="item.content" />
               </div>
             </div>
-            <div v-if="item.status === 'sending'" class="chat-send-state">发送中…</div>
+            <div v-if="item.status === 'sending'" class="chat-send-state">
+              {{ item.attachment && !item.attachment.uploaded ? "上传中…" : "发送中…" }}
+            </div>
             <div v-else class="chat-send-state is-failed" role="alert">
               <span>{{ item.error || "发送失败" }}</span>
               <button class="chat-action is-danger" type="button" @click="retry(conversation.id, item.clientMsgId)">重试</button>
@@ -144,12 +173,46 @@
         </div>
       </div>
 
+      <div v-if="dragging" class="chat-drop-overlay" aria-hidden="true">
+        <span>松开鼠标发送文件</span>
+      </div>
+    </div>
+
+    <div v-if="preview" class="chat-image-preview" role="dialog" aria-label="查看图片" @click="preview = null">
+      <img :src="preview.url" :alt="preview.name" @click.stop />
+      <span class="chat-image-preview-name">{{ preview.name }} · 点击空白处或按 Esc 关闭</span>
     </div>
 
     <form class="chat-composer" @submit.prevent="submit">
       <div v-if="reply" class="chat-reply-bar">
         <span class="chat-reply-text">回复 <strong>{{ reply.senderName }}</strong>：{{ quoteText(reply) }}</span>
         <button class="chat-action" type="button" title="取消引用" @click="replies[conversation.id] = null">✕</button>
+      </div>
+      <div class="chat-toolbar">
+        <div class="chat-toolbar-anchor">
+          <button
+            class="chat-tool"
+            :class="{ 'is-active': emojiOpen }"
+            type="button"
+            title="表情"
+            aria-label="表情"
+            :disabled="Boolean(blockedReason)"
+            @mousedown.stop
+            @click="emojiOpen = !emojiOpen"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" /><path d="M8.5 14.5c.9 1.3 2.1 2 3.5 2s2.6-.7 3.5-2" /><path d="M9 9.8h.01M15 9.8h.01" stroke-width="2.4" /></svg>
+          </button>
+          <ChatEmojiPicker v-if="emojiOpen" @select="insertEmoji" />
+        </div>
+        <template v-if="canSendFiles">
+          <button class="chat-tool" type="button" title="发送图片" aria-label="发送图片" :disabled="Boolean(blockedReason)" @click="pickFiles(true)">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="14" rx="2.5" /><circle cx="9" cy="10" r="1.6" /><path d="M4 17l5-4.5 3.5 3 3-2.5L20 17" /></svg>
+          </button>
+          <button class="chat-tool" type="button" title="发送文件" aria-label="发送文件" :disabled="Boolean(blockedReason)" @click="pickFiles(false)">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3.5H7.5A2 2 0 0 0 5.5 5.5v13a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2V8z" /><path d="M14 3.5V8h4.5" /></svg>
+          </button>
+          <span class="chat-toolbar-hint">可粘贴截图或把文件拖进来</span>
+        </template>
       </div>
       <div class="chat-input-row">
         <textarea
@@ -161,8 +224,8 @@
           :placeholder="blockedReason || (online ? '输入消息，Enter 发送，Shift+Enter 换行' : '连接中断，仍可发送：发送失败的消息会在恢复连接后自动重发')"
           aria-label="消息内容"
           @keydown.enter="onEnter"
-          @keydown.esc="onEscape"
-          @input="resize"
+          @input="onInput"
+          @paste="onPaste"
         ></textarea>
         <button class="button" type="submit" :disabled="!canSend">发送</button>
       </div>
@@ -175,9 +238,21 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
+import type { UnlistenFn } from "@tauri-apps/api/event";
+import ChatAttachmentView from "./ChatAttachmentView.vue";
+import ChatEmojiPicker from "./ChatEmojiPicker.vue";
 import ChatMessageContent from "./ChatMessageContent.vue";
 import ChatSearchPanel from "./ChatSearchPanel.vue";
+import { api } from "../api";
+import { insertAt } from "../emoji";
 import {
+  activeTypers,
+  attachmentError,
+  attachmentKindFor,
+  fileExtension,
+  formatFileSize,
+  typingText,
   avatarText,
   buildMessageRows,
   canHide as canHideMessage,
@@ -195,6 +270,7 @@ import { useContextMenu, type ContextMenuItem } from "../composables/useContextM
 import { useDialogs } from "../composables/useDialogs";
 import { useNow } from "../composables/useNow";
 import type { ChatConversation, ChatMessage } from "../types";
+import type { OutgoingFile } from "../composables/useChat";
 
 // 由父组件按会话 ID 设置 key，切换会话即重新挂载。
 const props = defineProps<{ conversation: ChatConversation }>();
@@ -209,6 +285,9 @@ const {
   groupInfoId,
   canHide,
   canSearch,
+  canSendFiles,
+  fileLimits,
+  typing,
   closeConversation,
   loadLatest,
   loadOlder,
@@ -219,6 +298,8 @@ const {
   clearConversation,
   markRead,
   send,
+  sendFiles,
+  notifyTyping,
   retry,
   discardPending,
   recall,
@@ -397,11 +478,152 @@ const onEnter = (event: KeyboardEvent) => {
   submit();
 };
 
-const onEscape = (event: KeyboardEvent) => {
-  if (!reply.value) return;
-  event.stopPropagation();
-  replies[id] = null;
+// ---- v3.2.6：表情、图片与文件、正在输入 ----
+const emojiOpen = ref(false);
+const preview = ref<{ url: string; name: string } | null>(null);
+const dragging = ref(false);
+// “正在输入”6 秒过期，需要秒级刷新。
+const typingNow = useNow(1_000);
+const typingLabel = computed(() =>
+  typingText(activeTypers(typing[id], typingNow.value.getTime()), props.conversation.kind === "direct")
+);
+
+const fileBadge = (name: string) => (fileExtension(name) || "文件").slice(0, 4).toUpperCase();
+
+const onInput = () => {
+  resize();
+  if (draft.value.trim()) notifyTyping(id);
 };
+
+const insertEmoji = (emoji: string) => {
+  const element = input.value;
+  const start = element?.selectionStart ?? draft.value.length;
+  const end = element?.selectionEnd ?? start;
+  const next = insertAt(draft.value, emoji, start, end);
+  draft.value = next.text;
+  void nextTick(() => {
+    element?.focus();
+    element?.setSelectionRange(next.cursor, next.cursor);
+    resize();
+  });
+};
+
+const closeEmoji = () => {
+  emojiOpen.value = false;
+};
+
+/** 校验大小后发送；超限的列出来提示，其余照常发送。 */
+const sendOutgoing = (files: OutgoingFile[]) => {
+  if (blockedReason.value) return;
+  const errors: string[] = [];
+  const ok = files.filter(file => {
+    const error = attachmentError(file.kind, file.size, fileLimits.value);
+    if (error) errors.push(`${file.name}：${error}`);
+    return !error;
+  });
+  if (ok.length) {
+    sendFiles(id, ok);
+    atBottom = true;
+    void nextTick(scrollToBottom);
+  }
+  if (errors.length) alert(`以下文件没有发送：\n${errors.join("\n")}`);
+};
+
+const pickFiles = async (imagesOnly: boolean) => {
+  try {
+    const files = await api.chatPickFiles(imagesOnly);
+    sendOutgoing(
+      files.map(file => ({
+        kind: imagesOnly ? "image" : "file",
+        name: file.name,
+        size: file.size,
+        path: file.path
+      }))
+    );
+  } catch (error) {
+    alert(`选择文件失败：${errorMessage(error)}`);
+  }
+};
+
+/** 粘贴截图：剪贴板里有图片时按图片发送（文字照常粘贴）。 */
+const onPaste = async (event: ClipboardEvent) => {
+  if (!canSendFiles.value || blockedReason.value) return;
+  const images = Array.from(event.clipboardData?.items ?? [])
+    .filter(item => item.kind === "file" && item.type.startsWith("image/"))
+    .map(item => item.getAsFile())
+    .filter((file): file is File => Boolean(file));
+  if (!images.length) return;
+  event.preventDefault();
+  const files = await Promise.all(
+    images.map(async (file, index) => {
+      const extension = file.type.split("/")[1]?.replace("jpeg", "jpg") || "png";
+      const name = file.name && file.name !== "image.png" ? file.name : `截图-${Date.now()}${index ? `-${index}` : ""}.${extension}`;
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      return {
+        kind: attachmentKindFor(name, bytes.length, fileLimits.value),
+        name,
+        size: bytes.length,
+        bytes,
+        previewUrl: URL.createObjectURL(file)
+      } satisfies OutgoingFile;
+    })
+  );
+  sendOutgoing(files);
+};
+
+/** 把文件拖进主窗口（聊天会话打开时）：按图片或文件发送。 */
+let unlistenDrop: UnlistenFn | null = null;
+const listenDrop = async () => {
+  try {
+    unlistenDrop = await getCurrentWebview().onDragDropEvent(async event => {
+      const usable = canSendFiles.value && !blockedReason.value;
+      if (event.payload.type === "enter" || event.payload.type === "over") {
+        dragging.value = usable;
+        return;
+      }
+      dragging.value = false;
+      if (event.payload.type !== "drop" || !usable || !event.payload.paths.length) return;
+      try {
+        const files = await api.chatInspectFiles(event.payload.paths);
+        sendOutgoing(
+          files.map(file => ({
+            kind: attachmentKindFor(file.name, file.size, fileLimits.value),
+            name: file.name,
+            size: file.size,
+            path: file.path
+          }))
+        );
+      } catch (error) {
+        alert(`发送文件失败：${errorMessage(error)}`);
+      }
+    });
+  } catch (error) {
+    console.warn("[chat] 监听文件拖放失败", error);
+  }
+};
+
+/** 聊天页按 Esc：依次关闭图片预览、表情面板、搜索、引用；都没有时返回 false（由聊天页隐藏主窗口）。 */
+const handleEscape = () => {
+  if (preview.value) {
+    preview.value = null;
+    return true;
+  }
+  if (emojiOpen.value) {
+    emojiOpen.value = false;
+    return true;
+  }
+  if (searchOpen.value) {
+    searchOpen.value = false;
+    return true;
+  }
+  if (reply.value) {
+    replies[id] = null;
+    return true;
+  }
+  return false;
+};
+
+defineExpose({ handleEscape });
 
 const startReply = (message: ChatMessage) => {
   replies[id] = toReplyPreview(message);
@@ -460,6 +682,18 @@ const actionsFor = (message: ChatMessage): ContextMenuItem[] => {
     if (!blockedReason.value) items.push({ label: "回复", action: () => startReply(message) });
     items.push({ label: "复制", action: () => void copy(message) });
     items.push({ label: "转为待办", action: () => openTaskDraft(todoDraftFromMessage(message)) });
+  } else if ((message.msgType === "image" || message.msgType === "file") && !message.recalledAt) {
+    if (!blockedReason.value) items.push({ label: "回复", action: () => startReply(message) });
+    const attachment = message.attachment;
+    if (attachment?.available) {
+      items.push({
+        label: "另存为…",
+        action: () =>
+          void api
+            .chatSaveFile(id, message.id, attachment.sha256, message.content)
+            .catch(error => alert(`保存文件失败：${errorMessage(error)}`))
+      });
+    }
   }
   const groupOwner = props.conversation.kind === "group" && props.conversation.myRole === "owner";
   if (online.value && canRecall(message, { currentUserId: currentUserId.value, groupOwner, now: now.value.getTime() })) {
@@ -483,12 +717,16 @@ const toggleMuted = async () => {
 
 onMounted(() => {
   window.addEventListener("focus", readIfSeen);
+  document.addEventListener("mousedown", closeEmoji);
+  void listenDrop();
   resize();
   void follow();
 });
 
 onBeforeUnmount(() => {
   window.removeEventListener("focus", readIfSeen);
+  document.removeEventListener("mousedown", closeEmoji);
+  unlistenDrop?.();
   window.clearTimeout(highlightTimer);
 });
 </script>

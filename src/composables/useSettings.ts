@@ -1,8 +1,10 @@
 // 应用设置草稿与快速添加快捷键（模块级单例）。
-import { reactive, ref } from "vue";
+import { computed, reactive, ref } from "vue";
 import { api } from "../api";
 import { errorMessage } from "../format";
 import type { AppSettings } from "../types";
+import { safeStorage } from "../safeStorage";
+import { isSettingsTab, parseSettingsTab, type SettingsTab } from "../settingsTabs";
 import { useUiPrefs } from "./useUiPrefs";
 
 const settingsDraft = reactive<AppSettings>({
@@ -26,6 +28,7 @@ const settingsDraft = reactive<AppSettings>({
   quietHoursEnd: "08:00",
   nativeNotificationEnabled: false,
   stickyToggleShortcut: "",
+  mainWindowShortcut: "CommandOrControl+Alt+T",
   stickySnapEnabled: true,
   holidayAutoUpdate: true,
   autoUpdateEnabled: true,
@@ -70,8 +73,22 @@ const applyQuickAddShortcut = async () => {
   }
 };
 
-const openSettings = async () => {
+// 设置分页（v3.2.6）：记住上次停留的分页。
+const SETTINGS_TAB_KEY = "settingsTab";
+const settingsTabState = ref<SettingsTab>(parseSettingsTab(safeStorage.getItem(SETTINGS_TAB_KEY)));
+const settingsTab = computed<SettingsTab>({
+  get: () => settingsTabState.value,
+  set: tab => {
+    settingsTabState.value = tab;
+    safeStorage.setItem(SETTINGS_TAB_KEY, tab);
+  },
+});
+
+/** 打开设置；指定 `tab` 时直接切到该分页。 */
+const openSettings = async (tab?: SettingsTab) => {
   await loadSettings();
+  // 直接绑定到点击事件时参数是事件对象，只认合法的分页。
+  if (isSettingsTab(tab)) settingsTab.value = tab;
   settingsOpen.value = true;
 };
 
@@ -85,6 +102,7 @@ export const useSettings = () => ({
   dataOpen,
   openData,
   openSettings,
+  settingsTab,
   settingsDraft,
   quickAddShortcutError,
   loadSettings,

@@ -291,7 +291,7 @@ impl DbManager {
                    auto_backup_keep, app_mode, cloud_server_url, cloud_user_id,
                    cloud_username, cloud_nickname, cloud_user_role, cloud_must_change_password,
                    last_merged_account_id, last_merged_username, auto_update_enabled,
-                   attention_repeat_limit
+                   attention_repeat_limit, main_window_shortcut
                    FROM settings WHERE id = 1";
         let mut stmt = conn.prepare(sql)?;
         let settings = stmt.query_row([], |row| {
@@ -385,6 +385,11 @@ impl DbManager {
                 attention_repeat_limit: normalize_attention_repeat_limit(
                     row.get::<_, Option<i64>>(41)?.unwrap_or(0),
                 ),
+                // NULL 为从未设置过（使用默认值），空字符串为用户清除了快捷键。
+                main_window_shortcut: row
+                    .get::<_, Option<String>>(42)?
+                    .map(|value| value.trim().to_string())
+                    .unwrap_or_else(default_main_window_shortcut),
             })
         })?;
         Ok(settings)
@@ -405,7 +410,8 @@ impl DbManager {
                  sticky_snap_enabled = ?, holiday_auto_update = ?, completed_retention_days = ?,
                  attention_effect = ?, attention_until_handled = ?, attention_repeat_minutes = ?,
                  notification_screen = ?, attention_intensity = ?, attention_color = ?,
-                 auto_backup_keep = ?, auto_update_enabled = ?, attention_repeat_limit = ?
+                 auto_backup_keep = ?, auto_update_enabled = ?, attention_repeat_limit = ?,
+                 main_window_shortcut = ?
              WHERE id = 1",
             params![
                 if settings.auto_start_enabled { 1 } else { 0 },
@@ -439,6 +445,7 @@ impl DbManager {
                 normalize_auto_backup_keep(settings.auto_backup_keep),
                 settings.auto_update_enabled,
                 normalize_attention_repeat_limit(settings.attention_repeat_limit),
+                settings.main_window_shortcut.trim(),
             ],
         )?;
         Ok(())

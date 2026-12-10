@@ -13,9 +13,41 @@
         </svg>
       </button>
     </div>
-    <template v-for="tab in tabs" :key="tab.key">
-      <span v-if="tab.key === 'stats'" class="sidebar-spacer" aria-hidden="true"></span>
+    <div class="sidebar-scroll">
+      <section v-for="group in groups" :key="group.key" class="sidebar-group" :class="{ folded: group.folded }">
+        <button
+          class="sidebar-group-title"
+          type="button"
+          :aria-expanded="!group.folded"
+          :disabled="group.locked"
+          :title="group.locked ? '当前页面所在的分组' : group.folded ? '展开分组' : '折叠分组'"
+          @click="toggleGroup(group.key)"
+        >
+          <svg class="sidebar-group-arrow" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M9 6l6 6-6 6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+          <span class="sidebar-group-label">{{ group.label }}</span>
+          <span v-if="group.folded && group.badge" class="sidebar-group-badge">{{ group.badge }}</span>
+        </button>
+        <div v-show="!group.folded" class="sidebar-group-items">
+          <button
+            v-for="tab in group.tabs"
+            :key="tab.key"
+            class="tab-button"
+            :class="{ active: activeTab === tab.key }"
+            :title="isSidebarCollapsed ? tab.label : undefined"
+            @click="activeTab = tab.key"
+          >
+            <span class="tab-icon" v-html="tab.icon"></span>
+            <span class="tab-text">{{ tab.label }}</span>
+            <span v-if="tab.badge" class="tab-badge">{{ tab.badge }}</span>
+          </button>
+        </div>
+      </section>
+      <span class="sidebar-spacer" aria-hidden="true"></span>
       <button
+        v-for="tab in footer"
+        :key="tab.key"
         class="tab-button"
         :class="{ active: activeTab === tab.key }"
         :title="isSidebarCollapsed ? tab.label : undefined"
@@ -25,13 +57,21 @@
         <span class="tab-text">{{ tab.label }}</span>
         <span v-if="tab.badge" class="tab-badge">{{ tab.badge }}</span>
       </button>
-    </template>
+    </div>
   </aside>
 </template>
 
 <script setup lang="ts">
-import { computed } from "vue";
-import type { TabKey } from "../navigation";
+import { computed, ref } from "vue";
+import {
+  NAV_FOOTER,
+  NAV_GROUPS,
+  isGroupFolded,
+  parseCollapsedGroups,
+  type NavGroupKey,
+  type TabKey,
+} from "../navigation";
+import { safeStorage } from "../safeStorage";
 import { formatUnread } from "../chat";
 import { useAppData } from "../composables/useAppData";
 import { useChat } from "../composables/useChat";
@@ -71,19 +111,66 @@ const ICONS: Record<TabKey, string> = {
   trash: icon('<path d="M4.5 7h15" /><path d="M9.5 7V5h5v2" /><path d="M6.5 7l1 12.5h9l1-12.5" /><path d="M10.5 11v5M13.5 11v5" />'),
 };
 
-const tabs = computed(() => [
-  { key: "today" as const, label: "今天", badge: 0 },
-  { key: "calendar" as const, label: "日历", badge: 0 },
-  { key: "tasks" as const, label: "待办事项", badge: tasks.value.length },
-  { key: "quadrant" as const, label: "四象限", badge: 0 },
-  { key: "focus" as const, label: "专注", badge: focusBadge.value },
-  { key: "completed" as const, label: "已办事项", badge: 0 },
-  { key: "recurring" as const, label: "循环提醒", badge: activeRecurringCount.value },
-  { key: "stickies" as const, label: "便签", badge: 0 },
-  { key: "records" as const, label: "提醒记录", badge: 0 },
-  // 聊天依赖云端账号，本地模式不显示入口。
-  ...(isCloudMode.value ? [{ key: "chat" as const, label: "聊天", badge: formatUnread(unreadTotal.value) }] : []),
-  { key: "stats" as const, label: "统计", badge: 0 },
-  { key: "trash" as const, label: "回收站", badge: 0 },
-].map(tab => ({ ...tab, icon: ICONS[tab.key] })));
+interface NavTab {
+  key: TabKey;
+  label: string;
+  badge: number | string;
+  icon: string;
+}
+
+const tabInfo = computed<Record<TabKey, Omit<NavTab, "key" | "icon">>>(() => ({
+  today: { label: "今天", badge: 0 },
+  calendar: { label: "日历", badge: 0 },
+  tasks: { label: "待办事项", badge: tasks.value.length },
+  quadrant: { label: "四象限", badge: 0 },
+  focus: { label: "专注", badge: focusBadge.value },
+  completed: { label: "已办事项", badge: 0 },
+  recurring: { label: "循环提醒", badge: activeRecurringCount.value },
+  stickies: { label: "便签", badge: 0 },
+  records: { label: "提醒记录", badge: 0 },
+  chat: { label: "聊天", badge: formatUnread(unreadTotal.value) },
+  stats: { label: "统计", badge: 0 },
+  trash: { label: "回收站", badge: 0 },
+}));
+
+// 聊天依赖云端账号，本地模式不显示入口。
+const toTabs = (keys: TabKey[]): NavTab[] =>
+  keys
+    .filter(key => key !== "chat" || isCloudMode.value)
+    .map(key => ({ key, ...tabInfo.value[key], icon: ICONS[key] }));
+
+// 分组折叠状态存在本机（v3.2.6）。
+const COLLAPSED_GROUPS_KEY = "sidebarCollapsedGroups";
+const collapsedGroups = ref<NavGroupKey[]>(parseCollapsedGroups(safeStorage.getItem(COLLAPSED_GROUPS_KEY)));
+
+const toggleGroup = (key: NavGroupKey) => {
+  const next = collapsedGroups.value.includes(key)
+    ? collapsedGroups.value.filter(item => item !== key)
+    : [...collapsedGroups.value, key];
+  collapsedGroups.value = next;
+  safeStorage.setItem(COLLAPSED_GROUPS_KEY, next.join(","));
+};
+
+// 折叠后的组只把“需要留意”的徽标（聊天未读、计时中的专注）提到组标题上；待办数量等统计不上浮。
+const BUBBLE_TABS: TabKey[] = ["chat", "focus"];
+const groupBadge = (items: NavTab[]): number | string =>
+  BUBBLE_TABS.map(key => items.find(item => item.key === key)?.badge).find(Boolean) ?? 0;
+
+const groups = computed(() =>
+  NAV_GROUPS.map(group => {
+    const items = toTabs(group.tabs);
+    // 收起侧边栏时只显示图标，组一律展开，避免找不到入口。
+    const folded = !isSidebarCollapsed.value && isGroupFolded(group.key, collapsedGroups.value, activeTab.value);
+    return {
+      key: group.key,
+      label: group.label,
+      tabs: items,
+      folded,
+      locked: items.some(item => item.key === activeTab.value),
+      badge: groupBadge(items),
+    };
+  }).filter(group => group.tabs.length > 0)
+);
+
+const footer = computed(() => toTabs(NAV_FOOTER));
 </script>

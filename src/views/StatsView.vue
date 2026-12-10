@@ -38,7 +38,7 @@
           <span class="stat-value">{{ stats.completedTasks }}</span>
           <span v-if="retentionLimited" class="stat-hint">
             已完成只保留 {{ retentionLabel }}，
-            <button class="link-button" type="button" @click="openSettings">调整</button>
+            <button class="link-button" type="button" @click="openSettings()">调整</button>
           </span>
         </div>
       </div>

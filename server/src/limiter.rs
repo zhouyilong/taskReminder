@@ -115,6 +115,34 @@ impl SendLimiter {
     }
 }
 
+/// “正在输入”转发节流（v3.2.6）：同一账号在同一会话里 [`TYPING_INTERVAL`] 内只转发一次。
+#[derive(Clone, Default)]
+pub struct TypingThrottle {
+    inner: Arc<Mutex<HashMap<String, Instant>>>,
+}
+
+pub const TYPING_INTERVAL: Duration = Duration::from_secs(2);
+
+impl TypingThrottle {
+    pub fn allow(&self, key: &str) -> bool {
+        self.allow_at(key, Instant::now())
+    }
+
+    fn allow_at(&self, key: &str, now: Instant) -> bool {
+        let mut map = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if map.len() > PRUNE_THRESHOLD {
+            map.retain(|_, last| now.duration_since(*last) < TYPING_INTERVAL);
+        }
+        match map.get(key) {
+            Some(last) if now.duration_since(*last) < TYPING_INTERVAL => false,
+            _ => {
+                map.insert(key.to_string(), now);
+                true
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -160,5 +188,15 @@ mod tests {
         assert!(!limiter.record_failure_at(&key, start + FAILURE_WINDOW + Duration::from_secs(1)));
         limiter.record_success(&key);
         assert!(limiter.locked_for_at(&key, start).is_none());
+    }
+
+    #[test]
+    fn typing_throttle_forwards_once_per_interval() {
+        let throttle = TypingThrottle::default();
+        let start = Instant::now();
+        assert!(throttle.allow_at("u:c", start));
+        assert!(!throttle.allow_at("u:c", start + Duration::from_millis(500)));
+        assert!(throttle.allow_at("u:other", start));
+        assert!(throttle.allow_at("u:c", start + TYPING_INTERVAL));
     }
 }

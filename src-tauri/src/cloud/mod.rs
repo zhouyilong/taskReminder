@@ -1,6 +1,7 @@
 //! 客户端云端同步引擎（方案 B：统一本地 SQLite + 账号镜像库 + 增量推拉 + SSE 实时通知）。
 
 mod chat;
+mod chat_files;
 mod sse;
 mod token;
 

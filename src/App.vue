@@ -271,7 +271,8 @@ onMounted(async () => {
   await listenSafely("holidays-updated", () => loadHolidayYears());
   await listenSafely("tray-create-sticky-note", () => handleCreateStickyNote());
   await listenSafely("tray-check-update", async () => {
-    await openSettings();
+    await openSettings("update");
+    await nextTick();
     document.getElementById("software-update-settings")?.focus();
     await checkForUpdates();
   });

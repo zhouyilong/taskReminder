@@ -473,6 +473,7 @@ async fn system_message(
             content,
             reply_to_id: None,
             client_msg_id: None,
+            file_id: None,
         },
     )
     .await

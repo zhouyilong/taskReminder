@@ -30,6 +30,8 @@ struct Chat {
     alice: Account,
     bob: Account,
     carol: Account,
+    /// 聊天文件存放在测试临时目录里，随测试结束删除。
+    _storage: tempfile::TempDir,
 }
 
 async fn login(app: &axum::Router, username: &str, password: &str) -> Account {
@@ -95,6 +97,7 @@ async fn setup(adjust: impl FnOnce(&mut ServerConfig)) -> Option<Chat> {
         alice,
         bob,
         carol,
+        _storage: test.storage,
     })
 }
 
@@ -919,3 +922,6 @@ async fn send_rate_limit_and_retention() {
         "新消息"
     );
 }
+
+// 放在最后：宏按文本顺序可见，子模块要用到上面的 `chat_test!`。
+mod files;

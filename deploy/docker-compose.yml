@@ -19,7 +19,7 @@ services:
       retries: 10
 
   server:
-    image: ${SERVER_IMAGE:-ghcr.io/zhouyilong/task-reminder-server:3.2.5}
+    image: ${SERVER_IMAGE:-ghcr.io/zhouyilong/task-reminder-server:3.2.6}
     container_name: task-reminder-server
     restart: unless-stopped
     depends_on:
@@ -46,10 +46,15 @@ services:
       CHAT_ENABLED: ${CHAT_ENABLED:-true}
       CHAT_RETENTION_DAYS: ${CHAT_RETENTION_DAYS:-0}
       CHAT_RATE_LIMIT_PER_10S: ${CHAT_RATE_LIMIT_PER_10S:-20}
+      CHAT_FILES_STORAGE_DIR: /var/lib/task-reminder/chat-files
+      CHAT_IMAGE_MAX_MB: ${CHAT_IMAGE_MAX_MB:-10}
+      CHAT_FILE_MAX_MB: ${CHAT_FILE_MAX_MB:-50}
       RUST_LOG: ${RUST_LOG:-info,task_reminder_server=info}
     volumes:
       - updates_data:/var/lib/task-reminder/updates
+      - chat_files:/var/lib/task-reminder/chat-files
 
 volumes:
   mysql_data:
   updates_data:
+  chat_files:

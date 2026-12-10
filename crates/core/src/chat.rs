@@ -35,7 +35,21 @@ pub const CHAT_FEATURE_HIDE: &str = "chat.hide";
 /// v3.2.4：历史消息搜索与按消息定位上下文（`aroundId`）。
 pub const CHAT_FEATURE_SEARCH: &str = "chat.search";
 /// 服务端经健康接口 `chatFeatures` 声明的聊天能力；旧服务端不返回，客户端据此隐藏对应入口。
-pub const CHAT_FEATURES: &[&str] = &[CHAT_FEATURE_HIDE, CHAT_FEATURE_SEARCH];
+/// v3.2.6：图片与文件消息（上传、秒传、下载）。
+pub const CHAT_FEATURE_FILES: &str = "chat.files";
+/// v3.2.6：“正在输入”状态。
+pub const CHAT_FEATURE_TYPING: &str = "chat.typing";
+pub const CHAT_FEATURES: &[&str] = &[
+    CHAT_FEATURE_HIDE,
+    CHAT_FEATURE_SEARCH,
+    CHAT_FEATURE_FILES,
+    CHAT_FEATURE_TYPING,
+];
+/// 文件名（消息显示名）的最大字符数。
+pub const MAX_FILE_NAME_CHARS: usize = 255;
+/// 图片 / 文件的默认大小上限（MB），服务端可用环境变量调整。
+pub const DEFAULT_CHAT_IMAGE_MAX_MB: u64 = 10;
+pub const DEFAULT_CHAT_FILE_MAX_MB: u64 = 50;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -72,7 +86,11 @@ impl ChatConversationKind {
 pub enum ChatMessageType {
     Text,
     System,
-    /// 更新版本引入的消息类型（预留图片、文件、任务卡片）。
+    /// v3.2.6：图片消息，`content` 为文件名。
+    Image,
+    /// v3.2.6：文件消息，`content` 为文件名。
+    File,
+    /// 更新版本引入的消息类型（预留任务卡片）。
     #[serde(other)]
     Unknown,
 }
@@ -82,6 +100,8 @@ impl ChatMessageType {
         match self {
             Self::Text => "text",
             Self::System => "system",
+            Self::Image => "image",
+            Self::File => "file",
             Self::Unknown => "unknown",
         }
     }
@@ -90,6 +110,8 @@ impl ChatMessageType {
         match value {
             "text" => Self::Text,
             "system" => Self::System,
+            "image" => Self::Image,
+            "file" => Self::File,
             _ => Self::Unknown,
         }
     }
@@ -164,6 +186,55 @@ pub struct ChatMessage {
     pub created_at: String,
     pub recalled_at: Option<String>,
     pub recalled_by: Option<String>,
+    /// v3.2.6：图片 / 文件消息的附件；撤回后为空。旧客户端忽略该字段。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attachment: Option<ChatAttachment>,
+}
+
+/// 消息引用的文件（v3.2.6）。同一内容（SHA-256）在服务端只存一份。
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatAttachment {
+    pub id: String,
+    /// 发送时的文件名。
+    pub name: String,
+    pub size: i64,
+    pub mime: String,
+    pub sha256: String,
+    /// 文件已被后台清理时为 `false`。
+    pub available: bool,
+}
+
+/// 上传或秒传后的文件（v3.2.6）。
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatUploadedFile {
+    pub id: String,
+    pub name: String,
+    pub size: i64,
+    pub mime: String,
+    /// 可以发成的消息类型：`image`（图片）或 `file`。
+    pub kind: ChatMessageType,
+    pub sha256: String,
+    /// 服务端已有同一内容，没有重复存储。
+    pub deduplicated: bool,
+}
+
+/// 秒传：按内容哈希查询服务端是否已有该文件（v3.2.6）。
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatFileLookupRequest {
+    pub sha256: String,
+    pub size: i64,
+    pub name: String,
+}
+
+/// 图片与文件的大小上限（字节），由健康接口返回（v3.2.6）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatFileLimits {
+    pub image_max_bytes: u64,
+    pub file_max_bytes: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -277,6 +348,11 @@ pub struct SendChatMessageRequest {
     /// 客户端生成的幂等键，弱网重试不会产生重复消息。
     #[serde(default)]
     pub client_msg_id: Option<String>,
+    /// v3.2.6：`image` / `file` 消息须带 `file_id`，`content` 为文件名；缺省为文本消息。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub msg_type: Option<ChatMessageType>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_id: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -354,6 +430,12 @@ pub enum ChatEventPayload {
         conversation_id: String,
         cleared_before_id: i64,
     },
+    /// v3.2.6：有人正在输入（不落库，只发给会话里的其他在线成员）。
+    Typing {
+        conversation_id: String,
+        user_id: String,
+        user_name: String,
+    },
 }
 
 /// 私聊唯一键：两个账号 ID 排序后拼接。
@@ -372,6 +454,64 @@ pub fn normalize_message_content(raw: &str) -> Result<String, String> {
         return Err(format!("消息内容不能超过 {} 字", MAX_MESSAGE_CHARS));
     }
     Ok(content.to_string())
+}
+
+/// 规范化文件名（消息显示名）：去掉路径与控制字符，过长时保留扩展名截断。
+pub fn normalize_file_name(raw: &str) -> String {
+    let base = raw.rsplit(['/', '\\']).next().unwrap_or_default();
+    let cleaned: String = base.chars().filter(|c| !c.is_control()).collect();
+    let cleaned = cleaned.trim().trim_matches('.').trim();
+    if cleaned.is_empty() {
+        return "未命名文件".to_string();
+    }
+    if cleaned.chars().count() <= MAX_FILE_NAME_CHARS {
+        return cleaned.to_string();
+    }
+    let extension = cleaned
+        .rsplit_once('.')
+        .map(|(_, ext)| ext)
+        .filter(|ext| !ext.is_empty() && ext.chars().count() <= 16);
+    match extension {
+        Some(ext) => {
+            let keep = MAX_FILE_NAME_CHARS - ext.chars().count() - 1;
+            format!("{}.{}", cleaned.chars().take(keep).collect::<String>(), ext)
+        }
+        None => cleaned.chars().take(MAX_FILE_NAME_CHARS).collect(),
+    }
+}
+
+/// 按文件头识别可以直接显示的图片格式；其他内容（包括 SVG）一律按文件处理。
+pub fn detect_image_mime(head: &[u8]) -> Option<&'static str> {
+    if head.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("image/png")
+    } else if head.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        Some("image/jpeg")
+    } else if head.starts_with(b"GIF87a") || head.starts_with(b"GIF89a") {
+        Some("image/gif")
+    } else if head.len() >= 12 && &head[..4] == b"RIFF" && &head[8..12] == b"WEBP" {
+        Some("image/webp")
+    } else if head.starts_with(b"BM") && head.len() >= 26 {
+        Some("image/bmp")
+    } else {
+        None
+    }
+}
+
+/// 是否为 64 位小写十六进制的 SHA-256。
+pub fn is_sha256_hex(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// 消息在会话列表、引用与通知中的一行摘要（附件消息显示类型与文件名）。
+pub fn attachment_summary(msg_type: ChatMessageType, name: &str) -> Option<String> {
+    match msg_type {
+        ChatMessageType::Image => Some("[图片]".to_string()),
+        ChatMessageType::File => Some(format!("[文件] {}", name)),
+        _ => None,
+    }
 }
 
 /// 历史消息搜索关键字：按空白拆成多个词（同时包含才算匹配），去重。
@@ -525,7 +665,81 @@ mod tests {
     fn unknown_kinds_from_newer_servers_still_parse() {
         let kind: ChatConversationKind = serde_json::from_str("\"broadcast\"").unwrap();
         assert_eq!(kind, ChatConversationKind::Unknown);
-        let msg: ChatMessageType = serde_json::from_str("\"image\"").unwrap();
+        let msg: ChatMessageType = serde_json::from_str("\"card\"").unwrap();
         assert_eq!(msg, ChatMessageType::Unknown);
+    }
+
+    #[test]
+    fn file_names_drop_paths_and_keep_extensions() {
+        assert_eq!(normalize_file_name("C:\\Users\\a\\报告.docx"), "报告.docx");
+        assert_eq!(normalize_file_name("../../etc/passwd"), "passwd");
+        assert_eq!(normalize_file_name(" \u{0007} "), "未命名文件");
+        let long = format!("{}.pdf", "长".repeat(300));
+        let normalized = normalize_file_name(&long);
+        assert_eq!(normalized.chars().count(), MAX_FILE_NAME_CHARS);
+        assert!(normalized.ends_with(".pdf"));
+    }
+
+    #[test]
+    fn images_are_detected_by_header_only() {
+        assert_eq!(
+            detect_image_mime(b"\x89PNG\r\n\x1a\n...."),
+            Some("image/png")
+        );
+        assert_eq!(
+            detect_image_mime(&[0xFF, 0xD8, 0xFF, 0xE0]),
+            Some("image/jpeg")
+        );
+        assert_eq!(detect_image_mime(b"GIF89a..."), Some("image/gif"));
+        assert_eq!(
+            detect_image_mime(b"RIFF\0\0\0\0WEBPVP8 "),
+            Some("image/webp")
+        );
+        assert_eq!(detect_image_mime(b"<svg xmlns=..."), None);
+        assert_eq!(detect_image_mime(b"BM"), None, "过短的 BMP 头不算图片");
+    }
+
+    #[test]
+    fn sha256_must_be_lowercase_hex() {
+        assert!(is_sha256_hex(&"a".repeat(64)));
+        assert!(!is_sha256_hex(&"A".repeat(64)));
+        assert!(!is_sha256_hex("abc"));
+    }
+
+    #[test]
+    fn new_message_types_round_trip_and_old_ones_stay_unknown() {
+        assert_eq!(ChatMessageType::parse("image"), ChatMessageType::Image);
+        assert_eq!(ChatMessageType::File.as_str(), "file");
+        let parsed: ChatMessageType = serde_json::from_str("\"task\"").unwrap();
+        assert_eq!(parsed, ChatMessageType::Unknown);
+        assert_eq!(
+            attachment_summary(ChatMessageType::File, "a.zip").as_deref(),
+            Some("[文件] a.zip")
+        );
+        assert_eq!(attachment_summary(ChatMessageType::Text, "x"), None);
+    }
+
+    #[test]
+    fn typing_events_use_snake_case_type_and_camel_case_fields() {
+        let event = ChatEventPayload::Typing {
+            conversation_id: "c".into(),
+            user_id: "u".into(),
+            user_name: "张三".into(),
+        };
+        let json = serde_json::to_value(&event).unwrap();
+        assert_eq!(json["type"], "typing");
+        assert_eq!(json["conversationId"], "c");
+        assert_eq!(json["userName"], "张三");
+    }
+
+    #[test]
+    fn text_send_requests_omit_the_new_fields() {
+        let json = serde_json::to_value(SendChatMessageRequest {
+            content: "hi".into(),
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(json.get("msgType").is_none());
+        assert!(json.get("fileId").is_none());
     }
 }

@@ -185,7 +185,9 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   "data.record.cleanup": "清理提醒记录",
   "release.upload": "上传更新包",
   "release.update": "修改更新包",
-  "release.delete": "删除更新包"
+  "release.delete": "删除更新包",
+  "chat_file.delete": "删除聊天文件",
+  "chat_file.cleanup": "清理聊天文件"
 };
 
 export const AUDIT_ACTION_FILTERS = [
@@ -195,7 +197,8 @@ export const AUDIT_ACTION_FILTERS = [
   { value: "role.", label: "角色" },
   { value: "session.", label: "设备" },
   { value: "data.", label: "业务数据" },
-  { value: "release.", label: "更新包" }
+  { value: "release.", label: "更新包" },
+  { value: "chat_file.", label: "聊天文件" }
 ];
 
 export const BATCH_ACTION_LABELS: Record<string, string> = {
