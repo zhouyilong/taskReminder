@@ -125,7 +125,7 @@
     // 网络代理（v3.2.5）。
     network: { proxyMode: "none", effectiveProxy: null, serverUrl: "https://cloud.example.test", ...(seed.network ?? {}) },
     updater: {
-      revision: 0, phase: "idle", release: null, currentVersion: "3.2.5",
+      revision: 0, phase: "idle", release: null, currentVersion: "3.2.6",
       serverUrl: "https://updates.example.test", secureTransport: true, platformSupported: true,
       lastCheckAt: null, downloadedBytes: 0, error: null, ...(seed.updater ?? {})
     },
@@ -176,6 +176,7 @@
       quietHoursEnd: "08:00",
       nativeNotificationEnabled: false,
       stickyToggleShortcut: "",
+      mainWindowShortcut: "CommandOrControl+Alt+T",
       stickySnapEnabled: true,
       holidayAutoUpdate: true,
       autoUpdateEnabled: true,
@@ -266,7 +267,11 @@
     });
     return {
       enabled: true,
-      features: ["chat.hide", "chat.search"],
+      features: ["chat.hide", "chat.search", "chat.files", "chat.typing"],
+      fileLimits: { imageMaxBytes: 10 * 1024 * 1024, fileMaxBytes: 50 * 1024 * 1024 },
+      // v3.2.6：选择文件对话框返回的文件与已上传的文件。
+      pickFiles: [],
+      files: {},
       hidden: [],
       digest: { items: [], totalMessages: 0, totalConversations: 0, popup: false },
       preferences: { notificationEnabled: true, soundEnabled: true },
@@ -285,6 +290,24 @@
   };
   const chat = { ...defaultChat(), ...(seed.chat ?? {}) };
   let nextMessageId = 100;
+  let nextFileId = 1;
+  // 1×1 的 PNG，供图片消息显示。
+  const PNG_BASE64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+  const uploadChatFile = (name, size) => {
+    const image = /\.(png|jpe?g|gif|webp|bmp)$/i.test(name);
+    const id = `f-${nextFileId++}`;
+    const file = {
+      id,
+      name,
+      size,
+      mime: image ? "image/png" : "application/octet-stream",
+      kind: image ? "image" : "file",
+      sha256: id.padEnd(64, "0").replace(/[^0-9a-f]/g, "a"),
+      deduplicated: false
+    };
+    chat.files[id] = file;
+    return file;
+  };
   const myChatName = () => state.cloud.nickname || state.cloud.username;
   const findChat = id => {
     const found = chat.conversations.find(item => item.id === id);
@@ -755,7 +778,7 @@
     }),
     cloud_test_connection: () => ({
       status: "ok",
-      version: "3.2.5",
+      version: "3.2.6",
       schemaVersion: "3.0.0",
       syncFeatures: ["task.reminderOffsets", "recurring.repeatOptions", "time.sessions", "task.note"]
     }),
@@ -959,7 +982,7 @@
     list_backups: () => ({ backups: [], dir: "" }),
     create_backup_now: () => null,
     open_backup_dir: () => null,
-    "plugin:app|version": () => "3.2.5",
+    "plugin:app|version": () => "3.2.6",
     "plugin:app|name": () => "任务提醒",
     "plugin:event|listen": ({ event, handler }) => {
       const list = listeners.get(event) ?? [];
@@ -988,7 +1011,7 @@
     admin_list_releases: () => state.releases,
     admin_pick_release_file: () => ({
       path: "/mock/任务提醒_3.2.5_x64_zh-CN.msi",
-      fileName: "任务提醒_3.2.5_x64_zh-CN.msi", fileSize: 2048, guessedVersion: "3.2.5"
+      fileName: "任务提醒_3.2.6_x64_zh-CN.msi", fileSize: 2048, guessedVersion: "3.2.6"
     }),
     admin_upload_release: ({ upload }) => {
       const release = {
@@ -1009,7 +1032,18 @@
     admin_delete_release: ({ id }) => {
       state.releases = state.releases.filter(entry => entry.id !== id);
     },
-    chat_check_availability: () => ({ enabled: chat.enabled, features: chat.features }),
+    chat_check_availability: () => ({ enabled: chat.enabled, features: chat.features, fileLimits: chat.fileLimits }),
+    chat_send_typing: () => null,
+    chat_pick_files: () => chat.pickFiles,
+    chat_inspect_files: ({ paths }) => paths.map(path => ({ path, name: path.split(/[\\/]/).pop(), size: 2048 })),
+    chat_upload_path: ({ path }) => {
+      const picked = chat.pickFiles.find(item => item.path === path);
+      return uploadChatFile(path.split(/[\\/]/).pop(), picked?.size ?? 2048);
+    },
+    chat_upload_bytes: bytes => uploadChatFile("截图.png", bytes?.length ?? 100),
+    chat_file_bytes: () => Uint8Array.from(atob(PNG_BASE64), char => char.charCodeAt(0)).buffer,
+    chat_save_file: ({ name }) => `C:/Users/me/Downloads/${name}`,
+    chat_reveal_file: () => null,
     chat_list_contacts: () => chat.contacts,
     chat_list_conversations: () => chat.conversations.map(chatSummary),
     chat_get_conversation: ({ conversationId }) => chatDetail(conversationId),
@@ -1076,7 +1110,13 @@
         replyTo: quoted
           ? { id: quoted.id, senderId: quoted.senderId, senderName: quoted.senderName, content: quoted.content, recalled: false }
           : null,
-        createdAt: minutesAgo(0)
+        createdAt: minutesAgo(0),
+        ...(payload.fileId
+          ? {
+              msgType: payload.msgType,
+              attachment: { ...chat.files[payload.fileId], name: payload.content, available: true }
+            }
+          : {})
       });
       chat.messages.push(created);
       return created;
@@ -1182,6 +1222,8 @@
       }
       const result = await handler(args);
       if (MUTATIONS.has(cmd)) dataChanged();
+      // 原始字节（如聊天图片）按原样返回。
+      if (result instanceof ArrayBuffer) return result;
       return result === undefined ? null : JSON.parse(JSON.stringify(result));
     }
   };

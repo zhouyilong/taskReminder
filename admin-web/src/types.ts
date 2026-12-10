@@ -246,7 +246,50 @@ export interface ApiErrorBody {
 
 // ---------- 在线聊天（v3.2.5 后台聊天页，与 task_reminder_core::chat 一致） ----------
 export type ChatConversationKind = "direct" | "group" | "channel";
-export type ChatMessageType = "text" | "system";
+export type ChatMessageType = "text" | "system" | "image" | "file";
+
+/** 图片 / 文件消息的附件（v3.2.6）。 */
+export interface ChatAttachment {
+  id: string;
+  name: string;
+  size: number;
+  mime: string;
+  sha256: string;
+  available: boolean;
+}
+
+/** 后台“聊天文件”（v3.2.6）。 */
+export interface AdminChatFile {
+  id: string;
+  name: string;
+  size: number;
+  mime: string;
+  kind: "image" | "file";
+  sha256: string;
+  uploadedBy: string | null;
+  uploaderName: string | null;
+  createdAt: string;
+  lastUploadedAt: string;
+  refCount: number;
+  lastReferencedAt: string | null;
+}
+
+export interface AdminChatFileStats {
+  totalCount: number;
+  totalBytes: number;
+  imageCount: number;
+  orphanCount: number;
+  orphanBytes: number;
+  cleanableCount: number;
+  cleanableBytes: number;
+  imageMaxBytes: number;
+  fileMaxBytes: number;
+}
+
+export interface ChatFileDeleteResponse {
+  deletedCount: number;
+  freedBytes: number;
+}
 
 export interface ChatContact {
   id: string;
@@ -277,6 +320,7 @@ export interface ChatMessage {
   createdAt: string;
   recalledAt: string | null;
   recalledBy: string | null;
+  attachment?: ChatAttachment | null;
 }
 
 export interface ChatConversation {

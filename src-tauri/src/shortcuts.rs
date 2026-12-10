@@ -1,4 +1,4 @@
-//! 全局快捷键：快速添加、显示/隐藏全部便签。
+//! 全局快捷键：快速添加、显示/隐藏全部便签、显示/隐藏主窗口（v3.2.6）。
 
 use tauri::AppHandle;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
@@ -6,7 +6,69 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 use crate::errors::AppError;
 use crate::models::AppSettings;
 use crate::quick_add;
+use crate::tray;
 use crate::windows::sticky;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Action {
+    QuickAdd,
+    StickyToggle,
+    MainWindow,
+}
+
+impl Action {
+    fn name(self) -> &'static str {
+        match self {
+            Self::QuickAdd => "快速添加",
+            Self::StickyToggle => "显示/隐藏便签",
+            Self::MainWindow => "显示/隐藏主窗口",
+        }
+    }
+
+    fn run(self, app: &AppHandle) {
+        match self {
+            Self::QuickAdd => {
+                if let Err(err) = quick_add::show_window(app) {
+                    eprintln!("[quick-add] 打开快速添加窗口失败: {}", err);
+                }
+            }
+            Self::StickyToggle => sticky::toggle_all_sticky_windows(app),
+            Self::MainWindow => tray::toggle_main(app),
+        }
+    }
+}
+
+/// 要注册的快捷键：跳过未启用的；与前面已登记的组合键相同时记为错误、不注册。
+fn plan(settings: &AppSettings) -> (Vec<(Action, String)>, Vec<String>) {
+    let mut wanted = Vec::new();
+    let mut errors = Vec::new();
+    if settings.quick_add_enabled {
+        let accelerator = settings.quick_add_shortcut.trim();
+        if accelerator.is_empty() {
+            errors.push("快速添加快捷键不能为空".to_string());
+        } else {
+            wanted.push((Action::QuickAdd, accelerator.to_string()));
+        }
+    }
+    for (action, accelerator) in [
+        (Action::StickyToggle, settings.sticky_toggle_shortcut.trim()),
+        (Action::MainWindow, settings.main_window_shortcut.trim()),
+    ] {
+        if accelerator.is_empty() {
+            continue;
+        }
+        let duplicate = wanted
+            .iter()
+            .find(|(_, existing): &&(Action, String)| existing.eq_ignore_ascii_case(accelerator));
+        match duplicate {
+            Some((other, _)) => {
+                errors.push(format!("{}的快捷键与{}相同", action.name(), other.name()))
+            }
+            None => wanted.push((action, accelerator.to_string())),
+        }
+    }
+    (wanted, errors)
+}
 
 /// 按设置重新注册全部全局快捷键：先注销本应用注册过的快捷键，再逐个注册。
 /// 某个快捷键失败不影响其他快捷键，失败原因合并后返回给设置界面展示。
@@ -16,32 +78,16 @@ pub fn apply_shortcuts(app: &AppHandle, settings: &AppSettings) -> Result<(), Ap
         .unregister_all()
         .map_err(|e| AppError::System(format!("注销快捷键失败: {}", e)))?;
 
-    let mut errors = Vec::new();
-    let quick_add = settings.quick_add_shortcut.trim();
-    if settings.quick_add_enabled {
-        if quick_add.is_empty() {
-            errors.push("快速添加快捷键不能为空".to_string());
-        } else if let Err(err) = shortcuts.on_shortcut(quick_add, |app, _shortcut, event| {
-            if event.state == ShortcutState::Pressed {
-                if let Err(err) = quick_add::show_window(app) {
-                    eprintln!("[quick-add] 打开快速添加窗口失败: {}", err);
+    let (wanted, mut errors) = plan(settings);
+    for (action, accelerator) in wanted {
+        if let Err(err) =
+            shortcuts.on_shortcut(accelerator.as_str(), move |app, _shortcut, event| {
+                if event.state == ShortcutState::Pressed {
+                    action.run(app);
                 }
-            }
-        }) {
-            errors.push(register_error("快速添加", quick_add, err));
-        }
-    }
-
-    let sticky_toggle = settings.sticky_toggle_shortcut.trim();
-    if !sticky_toggle.is_empty() {
-        if settings.quick_add_enabled && sticky_toggle.eq_ignore_ascii_case(quick_add) {
-            errors.push("显示/隐藏便签的快捷键与快速添加相同".to_string());
-        } else if let Err(err) = shortcuts.on_shortcut(sticky_toggle, |app, _shortcut, event| {
-            if event.state == ShortcutState::Pressed {
-                sticky::toggle_all_sticky_windows(app);
-            }
-        }) {
-            errors.push(register_error("显示/隐藏便签", sticky_toggle, err));
+            })
+        {
+            errors.push(register_error(action.name(), &accelerator, err));
         }
     }
 
@@ -57,4 +103,70 @@ fn register_error(name: &str, accelerator: &str, err: impl std::fmt::Display) ->
         "{}快捷键 {} 注册失败（格式无效或已被其他程序占用）: {}",
         name, accelerator, err
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn settings(quick: &str, sticky: &str, main: &str) -> AppSettings {
+        let mut settings: AppSettings = serde_json::from_value(serde_json::json!({
+            "autoStartEnabled": false,
+            "soundEnabled": true,
+            "snoozeMinutes": 5,
+            "stickyNoteEnabled": false,
+            "stickyNoteContent": "",
+            "stickyNoteWidth": 360,
+            "stickyNoteHeight": 520,
+            "stickyNoteX": null,
+            "stickyNoteY": null,
+            "stickyNoteOpacity": 0.95,
+            "windowOpacity": 1.0,
+            "notificationTheme": "app"
+        }))
+        .expect("最小设置可以反序列化");
+        settings.quick_add_shortcut = quick.to_string();
+        settings.sticky_toggle_shortcut = sticky.to_string();
+        settings.main_window_shortcut = main.to_string();
+        settings
+    }
+
+    #[test]
+    fn main_window_shortcut_defaults_to_ctrl_alt_t() {
+        let settings = settings("CommandOrControl+Alt+N", "", "");
+        assert_eq!(
+            crate::models::default_main_window_shortcut(),
+            "CommandOrControl+Alt+T"
+        );
+        let (wanted, errors) = plan(&settings);
+        assert!(errors.is_empty());
+        assert_eq!(wanted.len(), 1, "清空的快捷键不注册");
+    }
+
+    #[test]
+    fn duplicated_shortcuts_are_reported_and_skipped() {
+        let settings = settings(
+            "CommandOrControl+Alt+N",
+            "commandorcontrol+alt+n",
+            "CommandOrControl+Alt+N",
+        );
+        let (wanted, errors) = plan(&settings);
+        assert_eq!(
+            wanted,
+            vec![(Action::QuickAdd, "CommandOrControl+Alt+N".to_string())]
+        );
+        assert_eq!(errors.len(), 2);
+        assert!(errors[1].contains("显示/隐藏主窗口"));
+    }
+
+    #[test]
+    fn all_three_register_when_distinct() {
+        let settings = settings("CommandOrControl+Alt+N", "Alt+S", "CommandOrControl+Alt+T");
+        let (wanted, errors) = plan(&settings);
+        assert!(errors.is_empty());
+        assert_eq!(
+            wanted.iter().map(|(action, _)| *action).collect::<Vec<_>>(),
+            vec![Action::QuickAdd, Action::StickyToggle, Action::MainWindow]
+        );
+    }
 }

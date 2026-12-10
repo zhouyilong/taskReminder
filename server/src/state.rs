@@ -7,7 +7,7 @@ use sqlx::MySqlPool;
 
 use crate::config::ServerConfig;
 use crate::events::EventHub;
-use crate::limiter::{LoginLimiter, SendLimiter};
+use crate::limiter::{LoginLimiter, SendLimiter, TypingThrottle};
 
 #[derive(Clone)]
 pub struct AppState {
@@ -16,6 +16,9 @@ pub struct AppState {
     pub events: EventHub,
     pub login_limiter: LoginLimiter,
     pub chat_send_limiter: SendLimiter,
+    /// 聊天文件上传的限流（v3.2.6），与发消息分开计数。
+    pub chat_upload_limiter: SendLimiter,
+    pub typing_throttle: TypingThrottle,
     pub started_at: DateTime<Utc>,
 }
 
@@ -27,6 +30,8 @@ impl AppState {
             events: EventHub::new(),
             login_limiter: LoginLimiter::default(),
             chat_send_limiter: SendLimiter::default(),
+            chat_upload_limiter: SendLimiter::default(),
+            typing_throttle: TypingThrottle::default(),
             started_at: Utc::now(),
         }
     }

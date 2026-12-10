@@ -35,6 +35,12 @@ const routes: RouteRecordRaw[] = [
     meta: { permission: PERM.releasesManage, title: "更新包" }
   },
   { path: "/chat", name: "chat", component: () => import("./views/ChatView.vue"), meta: { permission: PERM.consoleAccess, title: "在线聊天" } },
+  {
+    path: "/chat-files",
+    name: "chat-files",
+    component: () => import("./views/ChatFilesView.vue"),
+    meta: { permission: PERM.chatFilesManage, title: "聊天文件" }
+  },
   { path: "/audit", name: "audit", component: () => import("./views/AuditView.vue"), meta: { permission: PERM.auditView, title: "审计日志" } },
   { path: "/profile", name: "profile", component: () => import("./views/ProfileView.vue"), meta: { title: "个人中心" } },
   { path: "/:pathMatch(.*)*", redirect: "/" }

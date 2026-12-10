@@ -19,6 +19,8 @@ pub const DATA_EDIT: &str = "data.edit";
 pub const DATA_EXPORT: &str = "data.export";
 pub const RELEASES_MANAGE: &str = "releases.manage";
 pub const AUDIT_VIEW: &str = "audit.view";
+/// v3.2.6：查看与清理聊天图片 / 文件。
+pub const CHAT_FILES_MANAGE: &str = "chat_files.manage";
 
 /// 系统角色 key：超级管理员。
 pub const ADMIN_ROLE: &str = "admin";
@@ -106,6 +108,13 @@ pub const ALL_PERMISSIONS: &[PermissionDef] = &[
         name: "管理更新包",
         group: "系统",
         description: "上传、编辑说明、上下架与删除客户端更新包",
+        implies: &[CONSOLE_ACCESS],
+    },
+    PermissionDef {
+        key: CHAT_FILES_MANAGE,
+        name: "管理聊天文件",
+        group: "系统",
+        description: "查看、下载、删除与清理聊天中的图片和文件",
         implies: &[CONSOLE_ACCESS],
     },
     PermissionDef {

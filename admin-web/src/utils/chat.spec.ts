@@ -71,6 +71,8 @@ describe("显示文案", () => {
     expect(conversationTitle(conversation("d", { kind: "direct", peer: null }))).toBe("（账号已删除）");
     expect(messagePreview(message(1, { recalledAt: "x" }))).toBe("消息已撤回");
     expect(messagePreview(message(1, { content: "a\n  b" }))).toBe("a b");
+    expect(messagePreview(message(1, { msgType: "file", content: "报告.pdf" }))).toBe("[文件] 报告.pdf");
+    expect(messagePreview(message(1, { msgType: "image", content: "a.png" }))).toBe("[图片] a.png");
     expect(messagePreview(message(1, { content: "x".repeat(50) }), 10)).toBe(`${"x".repeat(10)}…`);
   });
 });

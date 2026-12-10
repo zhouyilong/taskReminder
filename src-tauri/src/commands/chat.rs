@@ -1,10 +1,12 @@
 //! 在线聊天命令：仅云端登录态可用，请求与事件处理见 `cloud/chat.rs`。
 
+use serde::Serialize;
 use task_reminder_core::chat::{
     AddChatMembersRequest, ChatContact, ChatConversationDetail, ChatConversationSummary,
-    ChatMessage, ChatMessagePage, ChatSearchPage, ClearChatResponse, CreateGroupChatRequest,
-    HideChatMessagesRequest, HideChatMessagesResponse, MarkChatReadRequest, MarkChatReadResponse,
-    OpenDirectChatRequest, SendChatMessageRequest, UpdateChatConversationRequest,
+    ChatMessage, ChatMessagePage, ChatSearchPage, ChatUploadedFile, ClearChatResponse,
+    CreateGroupChatRequest, HideChatMessagesRequest, HideChatMessagesResponse, MarkChatReadRequest,
+    MarkChatReadResponse, OpenDirectChatRequest, SendChatMessageRequest,
+    UpdateChatConversationRequest,
 };
 use tauri::{AppHandle, State};
 
@@ -232,6 +234,196 @@ pub fn chat_set_active_conversation(
     Ok(())
 }
 
+/// 选择要发送的文件（v3.2.6）。
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PickedChatFile {
+    pub path: String,
+    pub name: String,
+    pub size: u64,
+}
+
+const IMAGE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "bmp"];
+
+fn main_dialog(app: &AppHandle) -> tauri_plugin_dialog::FileDialogBuilder<tauri::Wry> {
+    use tauri::Manager;
+    use tauri_plugin_dialog::DialogExt;
+    let dialog = app.dialog().file();
+    match app.get_webview_window("main") {
+        Some(window) => dialog.set_parent(&window),
+        None => dialog,
+    }
+}
+
+/// 文件路径与大小（拖入或选择的文件），目录与读不到的跳过。
+async fn picked(paths: Vec<std::path::PathBuf>) -> Vec<PickedChatFile> {
+    let mut files = Vec::new();
+    for path in paths {
+        let Ok(meta) = tokio::fs::metadata(&path).await else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        files.push(PickedChatFile {
+            name: path
+                .file_name()
+                .map(|name| name.to_string_lossy().to_string())
+                .unwrap_or_default(),
+            path: path.to_string_lossy().to_string(),
+            size: meta.len(),
+        });
+    }
+    files
+}
+
+/// 选择要发送的图片或文件（可多选），取消时返回空列表。
+#[tauri::command]
+pub async fn chat_pick_files(app: AppHandle, images_only: bool) -> ApiResult<Vec<PickedChatFile>> {
+    let mut dialog = main_dialog(&app).set_title(if images_only {
+        "选择图片"
+    } else {
+        "选择文件"
+    });
+    if images_only {
+        dialog = dialog.add_filter("图片", IMAGE_EXTENSIONS);
+    }
+    let Some(selected) = dialog.blocking_pick_files() else {
+        return Ok(Vec::new());
+    };
+    let paths = selected
+        .into_iter()
+        .filter_map(|file| file.into_path().ok())
+        .collect();
+    Ok(picked(paths).await)
+}
+
+/// 拖进聊天窗口的文件：补上大小，过滤掉目录。
+#[tauri::command]
+pub async fn chat_inspect_files(paths: Vec<String>) -> ApiResult<Vec<PickedChatFile>> {
+    Ok(picked(paths.into_iter().map(Into::into).collect()).await)
+}
+
+#[tauri::command]
+pub async fn chat_upload_path(
+    state: State<'_, AppState>,
+    path: String,
+) -> ApiResult<ChatUploadedFile> {
+    into_api(state.sync.chat_upload_path(path.into()).await)
+}
+
+/// 解码十六进制（文件名经请求头传入时使用，避免非 ASCII 字符）。
+fn decode_hex(value: &str) -> Option<Vec<u8>> {
+    if !value.len().is_multiple_of(2) {
+        return None;
+    }
+    (0..value.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(value.get(i..i + 2)?, 16).ok())
+        .collect()
+}
+
+/// 上传粘贴的图片：请求体为原始字节，文件名经 `x-file-name` 头以 UTF-8 的十六进制传入。
+#[tauri::command]
+pub async fn chat_upload_bytes(
+    state: State<'_, AppState>,
+    request: tauri::ipc::Request<'_>,
+) -> ApiResult<ChatUploadedFile> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("文件内容格式无效".to_string());
+    };
+    let name = request
+        .headers()
+        .get("x-file-name")
+        .and_then(|value| value.to_str().ok())
+        .and_then(decode_hex)
+        .and_then(|value| String::from_utf8(value).ok())
+        .unwrap_or_else(|| "图片.png".to_string());
+    into_api(state.sync.chat_upload(&name, bytes.clone()).await)
+}
+
+/// 消息里图片或文件的原始字节（先查本机缓存）。
+#[tauri::command]
+pub async fn chat_file_bytes(
+    state: State<'_, AppState>,
+    conversation_id: String,
+    message_id: i64,
+    sha256: String,
+) -> ApiResult<tauri::ipc::Response> {
+    let bytes = into_api(
+        state
+            .sync
+            .chat_file_bytes(&conversation_id, message_id, &sha256)
+            .await,
+    )?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+/// 把消息里的文件另存到用户选择的位置，取消时返回 None。
+#[tauri::command]
+pub async fn chat_save_file(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    conversation_id: String,
+    message_id: i64,
+    sha256: String,
+    name: String,
+) -> ApiResult<Option<String>> {
+    let name = task_reminder_core::chat::normalize_file_name(&name);
+    let Some(target) = main_dialog(&app)
+        .set_title("保存文件")
+        .set_file_name(&name)
+        .blocking_save_file()
+    else {
+        return Ok(None);
+    };
+    let target = target.into_path().map_err(|e| e.to_string())?;
+    let bytes = into_api(
+        state
+            .sync
+            .chat_file_bytes(&conversation_id, message_id, &sha256)
+            .await,
+    )?;
+    tokio::fs::write(&target, bytes)
+        .await
+        .map_err(|e| format!("保存文件失败：{}", e))?;
+    Ok(Some(target.to_string_lossy().to_string()))
+}
+
+/// 在系统文件管理器中显示已保存的文件。
+#[tauri::command]
+pub fn chat_reveal_file(path: String) -> ApiResult<()> {
+    let path = std::path::PathBuf::from(path);
+    if !path.is_file() {
+        return Err("文件不存在".to_string());
+    }
+    let result = if cfg!(target_os = "windows") {
+        let mut arg = std::ffi::OsString::from("/select,");
+        arg.push(path.as_os_str());
+        std::process::Command::new("explorer.exe").arg(arg).spawn()
+    } else if cfg!(target_os = "macos") {
+        std::process::Command::new("open")
+            .arg("-R")
+            .arg(&path)
+            .spawn()
+    } else {
+        std::process::Command::new("xdg-open")
+            .arg(path.parent().unwrap_or(&path))
+            .spawn()
+    };
+    result.map_err(|e| format!("打开文件夹失败：{}", e))?;
+    Ok(())
+}
+
+/// 上报“正在输入”（v3.2.6）。
+#[tauri::command]
+pub async fn chat_send_typing(
+    state: State<'_, AppState>,
+    conversation_id: String,
+) -> ApiResult<()> {
+    into_api(state.sync.chat_typing(&conversation_id).await)
+}
+
 /// 用系统默认浏览器打开聊天消息里的链接，只放行 `http(s)`。
 #[tauri::command]
 pub fn chat_open_link(url: String) -> ApiResult<()> {
@@ -270,5 +462,18 @@ mod tests {
         for bad in ["file:///etc/passwd", "javascript:alert(1)", "calc.exe", ""] {
             assert!(web_url(bad).is_err(), "{bad}");
         }
+    }
+}
+
+#[cfg(test)]
+mod file_name_tests {
+    use super::decode_hex;
+
+    #[test]
+    fn hex_file_names_decode_to_utf8() {
+        let bytes = decode_hex("e688aa2e706e67").unwrap();
+        assert_eq!(String::from_utf8(bytes).unwrap(), "截.png");
+        assert_eq!(decode_hex("abc"), None);
+        assert_eq!(decode_hex("zz"), None);
     }
 }

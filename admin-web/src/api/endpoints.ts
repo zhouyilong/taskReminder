@@ -1,5 +1,8 @@
 import { API_BASE, ApiError, authorizedFetch, request, type QueryValue } from "./client";
 import type {
+  AdminChatFile,
+  AdminChatFileStats,
+  ChatFileDeleteResponse,
   AdminOverview,
   AdminUserSummary,
   AuditLogEntry,
@@ -170,6 +173,20 @@ export function uploadRelease(
     xhr.send(form);
   });
 }
+
+// ---------- 聊天文件（v3.2.6） ----------
+const chatFilePath = (id: string) => `/admin/chat-files/${encodeURIComponent(id)}`;
+
+export const chatFilesApi = {
+  stats: () => request<AdminChatFileStats>("GET", "/admin/chat-files/stats"),
+  list: (query: Query) => request<PagedResponse<AdminChatFile>>("GET", "/admin/chat-files", { query }),
+  remove: (id: string) => request<ChatFileDeleteResponse>("DELETE", chatFilePath(id)),
+  batchDelete: (ids: string[]) =>
+    request<ChatFileDeleteResponse>("POST", "/admin/chat-files/batch-delete", { body: { ids } }),
+  cleanup: () => request<ChatFileDeleteResponse>("POST", "/admin/chat-files/cleanup"),
+  /** 原始字节流（预览与下载）。 */
+  download: (id: string) => request<Response>("GET", `${chatFilePath(id)}/download`, { raw: true })
+};
 
 // ---------- 在线聊天（v3.2.5：以当前登录账号收发，便于联调测试） ----------
 const conversationPath = (id: string) => `/chat/conversations/${encodeURIComponent(id)}`;

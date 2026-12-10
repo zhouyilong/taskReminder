@@ -1,6 +1,7 @@
 pub mod admin;
 pub mod auth;
 pub mod chat;
+pub mod chat_files;
 pub mod console;
 pub mod data;
 pub mod roles;
@@ -38,6 +39,7 @@ pub fn clamp_page(page: Option<i64>, page_size: Option<i64>) -> Option<(i64, i64
 
 pub fn build_router(state: AppState) -> Router {
     let upload_limit = DefaultBodyLimit::max(state.config.release_upload_body_limit());
+    let chat_upload_limit = DefaultBodyLimit::max(state.config.chat_upload_body_limit());
     let api = Router::new()
         // 系统
         .route("/health", get(system::health))
@@ -94,6 +96,13 @@ pub fn build_router(state: AppState) -> Router {
             "/chat/conversations/{id}/clear",
             post(chat::clear_conversation),
         )
+        // v3.2.6：图片与文件（秒传、上传）、正在输入
+        .route("/chat/files/lookup", post(chat::lookup_file))
+        .route(
+            "/chat/files",
+            post(chat::upload_file).layer(chat_upload_limit),
+        )
+        .route("/chat/conversations/{id}/typing", post(chat::typing))
         // 管理员账号管理
         .route(
             "/admin/users",
@@ -121,6 +130,15 @@ pub fn build_router(state: AppState) -> Router {
             patch(roles::update_role).delete(roles::delete_role),
         )
         .route("/admin/audit-logs", get(console::audit_logs))
+        // 后台：聊天文件（v3.2.6）
+        .route("/admin/chat-files", get(chat_files::list))
+        .route("/admin/chat-files/stats", get(chat_files::stats))
+        .route(
+            "/admin/chat-files/batch-delete",
+            post(chat_files::batch_delete),
+        )
+        .route("/admin/chat-files/cleanup", post(chat_files::cleanup))
+        .route("/admin/chat-files/{id}", delete(chat_files::delete))
         // 后台：登录设备
         .route(
             "/admin/users/{id}/sessions",
@@ -165,7 +183,13 @@ pub fn build_router(state: AppState) -> Router {
         )
         .layer(CompressionLayer::new())
         // MSI 流保留原始长度与字节，供客户端显示进度与校验。
-        .route("/updates/download/{id}", get(updates::download));
+        .route("/updates/download/{id}", get(updates::download))
+        // 聊天文件同样按原始字节返回（客户端按长度与哈希校验）。
+        .route(
+            "/chat/conversations/{id}/messages/{msg_id}/file",
+            get(chat::download_file),
+        )
+        .route("/admin/chat-files/{id}/download", get(chat_files::download));
 
     Router::new()
         .nest("/api/v1", api)

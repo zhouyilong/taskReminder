@@ -13,8 +13,8 @@ type UpdaterMock = {
 };
 
 const release: ReleaseInfo = {
-  id: "41672844-514c-4458-bb72-710eb1e13e1e", version: "3.2.6", platform: "windows-x86_64",
-  fileName: "TaskReminderApp_3.2.6_x64_zh-CN.msi", fileSize: 2048, sha256: "ab".repeat(32),
+  id: "41672844-514c-4458-bb72-710eb1e13e1e", version: "3.2.7", platform: "windows-x86_64",
+  fileName: "TaskReminderApp_3.2.7_x64_zh-CN.msi", fileSize: 2048, sha256: "ab".repeat(32),
   notes: "## 改进便签保存\n\n- 关闭时立即写入", publishedAt: "2026-11-28T06:00:00Z", downloadUrl: "/api/v1/updates/download/package"
 };
 
@@ -26,6 +26,7 @@ test("manual download can be cancelled and can become ready without installing",
     mock.state.latestRelease = candidate;
   }, release);
   await app.getByRole("button", { name: "设置", exact: true }).click();
+  await app.getByRole("tab", { name: "软件更新" }).click();
   const settings = checkSection(app);
   const automatic = settings.getByRole("checkbox", { name: /自动更新/ });
   await expect(automatic).toBeChecked();
@@ -55,7 +56,7 @@ test("manual download can be cancelled and can become ready without installing",
 test("ready update is a quiet titlebar badge that installs on click", async ({ app }) => {
   await expect.poll(async () => (await invokeCalls(app, "get_updater_status")).length).toBeGreaterThan(0);
   const version = app.locator(".titlebar .app-version");
-  await expect(version).toHaveText("v3.2.5");
+  await expect(version).toHaveText("v3.2.6");
   await expect(version).not.toHaveClass(/has-update/);
   await app.evaluate(candidate => {
     (window as unknown as { __TAURI_MOCK__: UpdaterMock }).__TAURI_MOCK__
@@ -66,7 +67,7 @@ test("ready update is a quiet titlebar badge that installs on click", async ({ a
   await expect(app.locator(".release-banner")).toHaveCount(0);
   await expect(version).toHaveClass(/has-update/);
   await expect(version.locator(".app-version-dot")).toBeVisible();
-  await expect(version).toContainText("新版本 v3.2.6，点击安装");
+  await expect(version).toContainText("新版本 v3.2.7，点击安装");
   await app.getByTitle("收起菜单").click();
   await expect(app.locator(".sidebar")).toHaveClass(/collapsed/);
   await expect(version).toBeVisible();
@@ -96,7 +97,7 @@ test("titlebar version click checks for updates and shows download progress", as
     mock.state.settings.autoUpdateEnabled = false;
   }, release);
   const version = app.locator(".titlebar .app-version");
-  await expect(version).toHaveText("v3.2.5");
+  await expect(version).toHaveText("v3.2.6");
   await version.click();
   const progress = version.getByRole("progressbar", { name: "更新包下载进度" });
   await expect(progress).toBeVisible();
@@ -111,7 +112,7 @@ test("titlebar version click checks for updates and shows download progress", as
   await app.evaluate(() => {
     (window as unknown as { __TAURI_MOCK__: UpdaterMock }).__TAURI_MOCK__.setUpdaterStatus({ phase: "ready", downloadedBytes: 2048 });
   });
-  await expect(version).toContainText("新版本 v3.2.6，点击安装");
+  await expect(version).toContainText("新版本 v3.2.7，点击安装");
   await expect(progress).toHaveCount(0);
 });
 
@@ -146,10 +147,11 @@ test("administrator can upload, edit, take down and delete an MSI", async ({ app
     Object.assign(mock.state.cloud, { loggedIn: true, role: "admin", username: "admin", userId: "u-admin" });
     mock.emit("cloud-status", mock.state.cloud);
   });
+  await app.getByRole("tab", { name: "云端同步" }).click();
   await app.getByRole("button", { name: "更新包管理" }).click();
   const manager = app.locator(".modal").filter({ hasText: "更新包管理" });
   await manager.getByRole("button", { name: "选择 MSI 安装包" }).click();
-  await expect(manager.getByLabel("版本号")).toHaveValue("3.2.5");
+  await expect(manager.getByLabel("版本号")).toHaveValue("3.2.6");
   await manager.getByLabel("更新说明", { exact: true }).fill("测试版说明");
   await manager.getByRole("button", { name: "上传更新包" }).click();
   await expect(manager.getByText("当前最新")).toBeVisible();
@@ -162,7 +164,7 @@ test("administrator can upload, edit, take down and delete an MSI", async ({ app
   await expect(manager.getByText("已下架")).toBeVisible();
   await manager.getByRole("button", { name: "删除", exact: true }).click();
   const confirmation = app.locator(".modal").filter({ hasText: "删除更新包" });
-  await expect(confirmation.getByText(/确定删除 v3.2.5/)).toBeVisible();
+  await expect(confirmation.getByText(/确定删除 v3.2.6/)).toBeVisible();
   await confirmation.getByRole("button", { name: "确认删除" }).click();
   await expect(manager.getByText("暂无更新包")).toBeVisible();
 });
@@ -211,12 +213,14 @@ test("light theme keeps updater settings, release manager and dialogs readable",
     });
 
   await app.getByRole("button", { name: "设置", exact: true }).click();
+  await app.getByRole("tab", { name: "软件更新" }).click();
   await expect(checkSection(app).getByText("改进便签保存")).toBeVisible();
   expect(await contrastOf("#software-update-settings dd")).toBeGreaterThanOrEqual(4.5);
   expect(await contrastOf("#software-update-settings .software-release strong")).toBeGreaterThanOrEqual(4.5);
   expect(await contrastOf("#software-update-settings .software-release-notes")).toBeGreaterThanOrEqual(4.5);
   expect(await contrastOf("#software-update-settings .field-hint")).toBeGreaterThanOrEqual(4.5);
 
+  await app.getByRole("tab", { name: "云端同步" }).click();
   await app.getByRole("button", { name: "更新包管理" }).click();
   const manager = app.locator(".modal").filter({ hasText: "更新包管理" });
   await manager.getByRole("button", { name: "选择 MSI 安装包" }).click();

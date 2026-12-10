@@ -108,7 +108,7 @@
       </aside>
 
       <section class="chat-main">
-        <ChatThread v-if="activeConversation" :key="activeConversation.id" :conversation="activeConversation" />
+        <ChatThread v-if="activeConversation" ref="threadRef" :key="activeConversation.id" :conversation="activeConversation" />
         <div v-else class="table-empty chat-main-empty">
           <span class="table-empty-title">{{ notice || "选择一个会话开始聊天" }}</span>
           <span class="table-empty-hint">也可以从联系人发起私聊</span>
@@ -120,9 +120,12 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import ChatThread from "../components/ChatThread.vue";
 import { avatarText, conversationPreview, displayName, formatListTime, formatUnread, matchesKeyword } from "../chat";
 import { errorMessage } from "../format";
+import { VIEW_SHORTCUT_EVENT, type ShortcutAction } from "../keyboard";
+import { useContextMenu } from "../composables/useContextMenu";
 import { useChat } from "../composables/useChat";
 import { useNow } from "../composables/useNow";
 import type { ChatPreferences } from "../types";
@@ -190,12 +193,34 @@ const toggle = async (key: keyof ChatPreferences) => {
   }
 };
 
+// v3.2.6：聊天页按 Esc 先收起会话里的浮层（表情、引用、搜索、图片预览），都没有时隐藏主窗口到托盘。
+const threadRef = ref<InstanceType<typeof ChatThread> | null>(null);
+const { contextMenu, hideContextMenu } = useContextMenu();
+const handleViewShortcut = (event: Event) => {
+  const action = (event as CustomEvent<ShortcutAction>).detail;
+  if (action?.type !== "escape") return;
+  if (contextMenu.visible) {
+    hideContextMenu();
+    return;
+  }
+  if (threadRef.value?.handleEscape()) return;
+  try {
+    void getCurrentWindow().hide();
+  } catch (error) {
+    console.warn("[chat] 隐藏主窗口失败", error);
+  }
+};
+
 onMounted(() => {
+  window.addEventListener(VIEW_SHORTCUT_EVENT, handleViewShortcut);
   setViewVisible(true);
   // 离开页面期间缓存可能已被丢弃，回来时补上当前会话。
   if (activeId.value && !threads[activeId.value]?.loaded) void openConversation(activeId.value);
   if (available.value === null && !loading.value) void load();
 });
 
-onBeforeUnmount(() => setViewVisible(false));
+onBeforeUnmount(() => {
+  window.removeEventListener(VIEW_SHORTCUT_EVENT, handleViewShortcut);
+  setViewVisible(false);
+});
 </script>

@@ -1,5 +1,5 @@
 // 在线聊天（v3.1.1）的纯函数：列表展示、消息分组、正文分段、撤回判断与乐观发送合并（测试在 chat.spec.ts）。
-import type { ChatConversation, ChatMessage, ChatReplyPreview } from "./types";
+import type { ChatConversation, ChatFileLimits, ChatMessage, ChatReplyPreview, ChatUploadedFile } from "./types";
 
 /** 与服务端一致（crates/core/src/chat.rs）。 */
 export const PUBLIC_LOBBY_ID = "public-lobby";
@@ -17,10 +17,32 @@ export const SEARCH_PAGE = 20;
 /** v3.2.4：服务端聊天能力（健康接口 `chatFeatures`）。 */
 export const CHAT_FEATURE_HIDE = "chat.hide";
 export const CHAT_FEATURE_SEARCH = "chat.search";
+/** v3.2.6：图片与文件、正在输入。 */
+export const CHAT_FEATURE_FILES = "chat.files";
+export const CHAT_FEATURE_TYPING = "chat.typing";
+/** 输入时最多每 3 秒上报一次“正在输入”，接收方 6 秒没有新信号即隐藏。 */
+export const TYPING_SEND_INTERVAL_MS = 3_000;
+export const TYPING_DISPLAY_MS = 6_000;
+/** 服务端没有返回上限时的默认值（与 crates/core 一致）。 */
+export const DEFAULT_FILE_LIMITS: ChatFileLimits = { imageMaxBytes: 10 * 1024 * 1024, fileMaxBytes: 50 * 1024 * 1024 };
+const IMAGE_EXTENSIONS = ["png", "jpg", "jpeg", "gif", "webp", "bmp"];
 
 const DIVIDER_GAP_MS = 5 * 60_000;
 const TODO_TITLE_CHARS = 60;
 const QUOTE_CHARS = 60;
+
+/** 待发送的图片或文件（v3.2.6）：先上传，成功后记下 `uploaded`，重试时不再重复上传。 */
+export interface PendingAttachment {
+  kind: "image" | "file";
+  name: string;
+  size: number;
+  /** 本机路径（选择或拖入的文件）或内存中的字节（粘贴的截图）。 */
+  path?: string;
+  bytes?: Uint8Array;
+  /** 粘贴的截图在上传前就能预览。 */
+  previewUrl?: string;
+  uploaded?: ChatUploadedFile;
+}
 
 /** 尚未得到服务端确认的本机消息。 */
 export interface PendingMessage {
@@ -28,6 +50,7 @@ export interface PendingMessage {
   content: string;
   replyTo: ChatReplyPreview | null;
   createdAt: string;
+  attachment?: PendingAttachment;
   status: "sending" | "failed";
   error?: string;
 }
@@ -57,6 +80,54 @@ export const truncate = (text: string, limit: number) => {
 };
 
 /** 引用条中的单行摘要。 */
+/** 一行消息摘要：文本压成一行，图片 / 文件显示类型与文件名。 */
+export const messageSummary = (message: Pick<ChatMessage, "msgType" | "content">) => {
+  if (message.msgType === "text") return oneLine(message.content);
+  if (message.msgType === "image") return "[图片]";
+  if (message.msgType === "file") return `[文件] ${oneLine(message.content)}`;
+  return "[暂不支持的消息]";
+};
+
+/** 文件大小：B / KB / MB，一位小数。 */
+export const formatFileSize = (bytes: number) => {
+  if (!Number.isFinite(bytes) || bytes < 1024) return `${Math.max(0, Math.round(bytes || 0))} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+};
+
+export const fileExtension = (name: string) => {
+  const index = name.lastIndexOf(".");
+  return index > 0 ? name.slice(index + 1).toLowerCase() : "";
+};
+
+export const isImageName = (name: string) => IMAGE_EXTENSIONS.includes(fileExtension(name));
+
+/** 拖入或粘贴的文件按什么发送：常见图片格式且不超过图片上限时按图片，其余按文件。 */
+export const attachmentKindFor = (name: string, size: number, limits: ChatFileLimits): "image" | "file" =>
+  isImageName(name) && size <= limits.imageMaxBytes ? "image" : "file";
+
+/** 发送前检查大小，返回错误提示；可以发送时返回空字符串。 */
+export const attachmentError = (kind: "image" | "file", size: number, limits: ChatFileLimits) => {
+  if (size <= 0) return "不能发送空文件";
+  const max = kind === "image" ? limits.imageMaxBytes : limits.fileMaxBytes;
+  if (size > max) return `${kind === "image" ? "图片" : "文件"}不能超过 ${formatFileSize(max)}`;
+  return "";
+};
+
+/** 正在输入的人（未过期的），按开始时间先后。 */
+export const activeTypers = (entries: Record<string, { name: string; until: number }> | undefined, now: number) =>
+  Object.values(entries ?? {})
+    .filter(entry => entry.until > now)
+    .map(entry => entry.name);
+
+/** 会话标题下的“正在输入”文案。 */
+export const typingText = (names: readonly string[], direct: boolean) => {
+  if (!names.length) return "";
+  if (direct) return "对方正在输入…";
+  if (names.length <= 2) return `${names.join("、")} 正在输入…`;
+  return `${names.slice(0, 2).join("、")} 等 ${names.length} 人正在输入…`;
+};
+
 export const quoteText = (quoted: Pick<ChatReplyPreview, "content" | "recalled">) =>
   quoted.recalled ? "原消息已撤回" : truncate(oneLine(quoted.content), QUOTE_CHARS);
 
@@ -64,7 +135,7 @@ export const toReplyPreview = (message: ChatMessage): ChatReplyPreview => ({
   id: message.id,
   senderId: message.senderId,
   senderName: message.senderName,
-  content: message.content,
+  content: message.msgType === "text" ? message.content : messageSummary(message),
   recalled: Boolean(message.recalledAt)
 });
 
@@ -84,7 +155,7 @@ export const conversationPreview = (conversation: ChatConversation, currentUserI
   if (!message) return "暂无消息";
   if (message.recalledAt) return recallNotice(message, currentUserId);
   if (message.msgType === "system") return oneLine(message.content);
-  const text = message.msgType === "text" ? oneLine(message.content) : "[暂不支持的消息]";
+  const text = messageSummary(message);
   if (message.senderId === currentUserId) return `我：${text}`;
   return conversation.kind === "direct" ? text : `${message.senderName}：${text}`;
 };
@@ -235,7 +306,7 @@ export const canRecall = (
   message: ChatMessage,
   options: { currentUserId: string; groupOwner: boolean; now?: number }
 ) => {
-  if (message.recalledAt || message.msgType !== "text") return false;
+  if (message.recalledAt || !["text", "image", "file"].includes(message.msgType)) return false;
   if (options.groupOwner) return true;
   if (message.senderId !== options.currentUserId) return false;
   const sentAt = Date.parse(message.createdAt);

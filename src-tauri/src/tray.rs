@@ -389,6 +389,27 @@ pub(crate) fn show_main(app: &AppHandle) {
     }
 }
 
+/// 主窗口当前是否在最前面（可见、未最小化且有焦点）。
+fn main_in_front(visible: bool, minimized: bool, focused: bool) -> bool {
+    visible && !minimized && focused
+}
+
+/// 全局快捷键“显示/隐藏主窗口”（v3.2.6）：主窗口在最前面时隐藏到托盘，否则显示并置前。
+pub(crate) fn toggle_main(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let in_front = main_in_front(
+            window.is_visible().unwrap_or(false),
+            window.is_minimized().unwrap_or(false),
+            window.is_focused().unwrap_or(false),
+        );
+        if in_front {
+            let _ = window.hide();
+            return;
+        }
+    }
+    show_main(app);
+}
+
 fn create_sticky_note(app: &AppHandle) {
     if let Some(state) = app.try_state::<AppState>() {
         if let Err(err) = create_custom_sticky_note_via_app(
@@ -692,5 +713,18 @@ mod tests {
         assert_eq!(pixel(12, 16), [0x40, 0x80, 0xff, 0x80]);
         // 尺寸不符的数据原样返回。
         assert_eq!(add_badge(&icon[..8], width, height), icon[..8].to_vec());
+    }
+}
+
+#[cfg(test)]
+mod toggle_tests {
+    use super::main_in_front;
+
+    #[test]
+    fn only_a_visible_focused_window_is_hidden() {
+        assert!(main_in_front(true, false, true));
+        assert!(!main_in_front(true, false, false), "在后面时置前而不是隐藏");
+        assert!(!main_in_front(true, true, true), "最小化时恢复");
+        assert!(!main_in_front(false, false, false));
     }
 }

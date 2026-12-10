@@ -69,7 +69,7 @@
                   <span v-if="message.recalledAt" class="faint">消息已撤回</span>
                   <template v-else>
                     <span v-if="message.replyTo" class="msg-quote">引用 {{ message.replyTo.senderName }}：{{ message.replyTo.recalled ? "已撤回" : message.replyTo.content }}</span>
-                    <span class="msg-text">{{ message.content }}</span>
+                    <span class="msg-text">{{ messageText(message) }}</span>
                   </template>
                 </div>
               </div>
@@ -165,7 +165,7 @@ import { useAuth } from "../composables/useAuth";
 import { useChatConsole } from "../composables/useChatConsole";
 import { useToast } from "../composables/useToast";
 import type { ChatConversationKind } from "../types";
-import { conversationTitle, messagePreview } from "../utils/chat";
+import { conversationTitle, messagePreview, messageText } from "../utils/chat";
 import { formatDateTime } from "../utils/format";
 
 const { user } = useAuth();

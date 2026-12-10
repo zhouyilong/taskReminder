@@ -1,6 +1,6 @@
 // 在线聊天状态（模块级单例）：会话、联系人、按会话缓存的消息与待发消息。
 // 数据只在内存里，账号、服务地址或运行模式变化时整体丢弃并重新拉取。
-import { computed, reactive, ref, watch } from "vue";
+import { computed, markRaw, reactive, ref, watch } from "vue";
 import { listen } from "@tauri-apps/api/event";
 import { api } from "../api";
 import {
@@ -8,9 +8,14 @@ import {
   AROUND_PAGE,
   capMessages,
   CATCH_UP_PAGE,
+  CHAT_FEATURE_FILES,
   CHAT_FEATURE_HIDE,
   CHAT_FEATURE_SEARCH,
+  CHAT_FEATURE_TYPING,
+  DEFAULT_FILE_LIMITS,
   MAX_MESSAGE_CHARS,
+  TYPING_DISPLAY_MS,
+  TYPING_SEND_INTERVAL_MS,
   MAX_THREAD_MESSAGES,
   MESSAGE_PAGE,
   mergeMessages,
@@ -19,8 +24,10 @@ import {
   sortConversations,
   totalUnread,
   withNewMessage,
+  type PendingAttachment,
   type PendingMessage
 } from "../chat";
+import { clearChatFileUrls } from "../chatFileCache";
 import { errorMessage } from "../format";
 import { playChatChime } from "../notificationSound";
 import type {
@@ -29,6 +36,7 @@ import type {
   ChatConversationDetail,
   ChatEvent,
   ChatMessage,
+  ChatFileLimits,
   ChatPreferences,
   ChatReplyPreview
 } from "../types";
@@ -70,6 +78,12 @@ const details = reactive<Record<string, ChatConversationDetail>>({});
 const preferences = ref<ChatPreferences>({ notificationEnabled: true, soundEnabled: true });
 const createGroupOpen = ref(false);
 const groupInfoId = ref<string | null>(null);
+/** v3.2.6：图片与文件的大小上限（服务端声明）。 */
+const fileLimits = ref<ChatFileLimits>(DEFAULT_FILE_LIMITS);
+/** v3.2.6：每个会话里正在输入的人（userId → 昵称与过期时间）。 */
+const typing = reactive<Record<string, Record<string, { name: string; until: number }>>>({});
+/** 本机上次上报“正在输入”的时间（按会话）。 */
+const typingSentAt: Record<string, number> = {};
 
 /** 每次丢弃数据时递增，晚到的响应据此作废。 */
 let generation = 0;
@@ -92,10 +106,22 @@ const unreadTotal = computed(() => (sessionKey.value ? totalUnread(conversations
 const activeConversation = computed(() => conversations.value.find(item => item.id === activeId.value) ?? null);
 const canHide = computed(() => features.value.includes(CHAT_FEATURE_HIDE));
 const canSearch = computed(() => features.value.includes(CHAT_FEATURE_SEARCH));
+const canSendFiles = computed(() => features.value.includes(CHAT_FEATURE_FILES));
+const canTyping = computed(() => features.value.includes(CHAT_FEATURE_TYPING));
+
+const applyServerInfo = (info: { features?: string[]; fileLimits?: ChatFileLimits | null }) => {
+  features.value = info.features ?? [];
+  fileLimits.value = info.fileLimits ?? DEFAULT_FILE_LIMITS;
+};
 /** 上次完整刷新会话列表的时间，主窗口重新激活时据此决定是否校准未读数。 */
 let lastConversationsReload = 0;
 
 const clearRecord = (record: Record<string, unknown>) => Object.keys(record).forEach(key => delete record[key]);
+
+/** 释放粘贴截图的预览地址。 */
+const releasePreview = (item: PendingMessage) => {
+  if (item.attachment?.previewUrl) URL.revokeObjectURL(item.attachment.previewUrl);
+};
 
 const reportActive = () => {
   api
@@ -115,7 +141,11 @@ const reset = () => {
   activeId.value = null;
   createGroupOpen.value = false;
   groupInfoId.value = null;
-  [threads, pending, drafts, replies, details].forEach(clearRecord);
+  Object.values(pending).forEach(items => items?.forEach(releasePreview));
+  [threads, pending, drafts, replies, details, typing].forEach(clearRecord);
+  Object.keys(typingSentAt).forEach(key => delete typingSentAt[key]);
+  fileLimits.value = DEFAULT_FILE_LIMITS;
+  clearChatFileUrls();
   resyncing = false;
   resyncRequested = false;
   reportActive();
@@ -129,7 +159,8 @@ const upsertConversation = (summary: ChatConversation) => {
 
 const dropConversation = (id: string, reason = "") => {
   conversations.value = conversations.value.filter(item => item.id !== id);
-  [threads, pending, drafts, replies, details].forEach(record => delete (record as Record<string, unknown>)[id]);
+  pending[id]?.forEach(releasePreview);
+  [threads, pending, drafts, replies, details, typing].forEach(record => delete (record as Record<string, unknown>)[id]);
   if (groupInfoId.value === id) groupInfoId.value = null;
   if (activeId.value === id) {
     activeId.value = null;
@@ -166,7 +197,7 @@ const load = async () => {
     const info = await api.chatCheckAvailability();
     if (gen !== generation) return;
     available.value = info.enabled;
-    features.value = info.features ?? [];
+    applyServerInfo(info);
     if (!info.enabled) return;
     const [list, people, prefs] = await Promise.all([
       api.chatListConversations(),
@@ -203,7 +234,11 @@ const ensureThread = (id: string): ChatThread => {
 };
 
 const confirmPending = (id: string, messages: readonly ChatMessage[]) => {
-  if (pending[id]) pending[id] = reconcilePending(pending[id], messages, currentUserId.value);
+  const items = pending[id];
+  if (!items) return;
+  const remaining = reconcilePending(items, messages, currentUserId.value);
+  items.filter(item => !remaining.includes(item)).forEach(releasePreview);
+  pending[id] = remaining;
 };
 
 const loadLatest = async (id: string) => {
@@ -375,7 +410,7 @@ const resync = async () => {
       available.value = false;
       return;
     }
-    features.value = info.features ?? [];
+    applyServerInfo(info);
     do {
       resyncRequested = false;
       const current = activeId.value;
@@ -438,6 +473,8 @@ const handleEvent = (event: ChatEvent) => {
         if (capped.trimmed) thread.hasMore = true;
       }
       confirmPending(conversationId, [message]);
+      // 对方发出消息即不再“正在输入”。
+      if (message.senderId && typing[conversationId]) delete typing[conversationId][message.senderId];
       const conversation = findConversation(conversationId);
       if (conversation) {
         upsertConversation({ ...withNewMessage(conversation, message, currentUserId.value), muted: event.muted });
@@ -480,7 +517,23 @@ const handleEvent = (event: ChatEvent) => {
     case "conversation_cleared":
       applyCleared(event.conversationId, event.clearedBeforeId);
       break;
+    case "typing":
+      if (event.userId === currentUserId.value) break;
+      typing[event.conversationId] = {
+        ...(typing[event.conversationId] ?? {}),
+        [event.userId]: { name: event.userName, until: Date.now() + TYPING_DISPLAY_MS }
+      };
+      break;
   }
+};
+
+/** 输入框内容变化时调用：最多每 3 秒上报一次“正在输入”，失败忽略。 */
+const notifyTyping = (id: string) => {
+  if (!canTyping.value || !online.value || !sessionKey.value) return;
+  const now = Date.now();
+  if (now - (typingSentAt[id] ?? 0) < TYPING_SEND_INTERVAL_MS) return;
+  typingSentAt[id] = now;
+  api.chatSendTyping(id).catch(error => console.warn("[chat] 上报正在输入失败", error));
 };
 
 /** 本人删除了消息（本机或其他设备）：从缓存中去掉，最后一条变化时刷新会话摘要。 */
@@ -596,12 +649,30 @@ const deliver = async (id: string, clientMsgId: string) => {
   item.status = "sending";
   item.error = undefined;
   try {
-    const message = await api.chatSendMessage(id, {
-      content: item.content,
-      replyToId: item.replyTo?.id ?? null,
-      clientMsgId
-    });
+    const attachment = item.attachment;
+    if (attachment && !attachment.uploaded) {
+      attachment.uploaded = attachment.bytes
+        ? await api.chatUploadBytes(attachment.name, attachment.bytes)
+        : await api.chatUploadPath(attachment.path ?? "");
+      if (gen !== generation) return;
+    }
+    const uploaded = attachment?.uploaded;
+    const message = await api.chatSendMessage(
+      id,
+      attachment && uploaded
+        ? {
+            content: attachment.name,
+            replyToId: item.replyTo?.id ?? null,
+            clientMsgId,
+            // 选了图片但服务端判定不能直接显示（格式或大小）时按文件发送。
+            msgType: attachment.kind === "image" && uploaded.kind === "image" ? "image" : "file",
+            fileId: uploaded.id
+          }
+        : { content: item.content, replyToId: item.replyTo?.id ?? null, clientMsgId }
+    );
     if (gen !== generation) return;
+    const sent = pending[id]?.find(entry => entry.clientMsgId === clientMsgId);
+    if (sent) releasePreview(sent);
     pending[id] = (pending[id] ?? []).filter(entry => entry.clientMsgId !== clientMsgId);
     const thread = threads[id];
     if (thread) thread.messages = mergeMessages(thread.messages, [message]);
@@ -633,6 +704,26 @@ const send = (id: string): boolean => {
   return true;
 };
 
+/** 待发送的图片或文件（选择、拖入或粘贴）。 */
+export type OutgoingFile = Pick<PendingAttachment, "kind" | "name" | "size" | "path" | "bytes" | "previewUrl">;
+
+/** 发送图片或文件：每个文件一条消息，引用只挂在第一条上。 */
+const sendFiles = (id: string, files: OutgoingFile[]) => {
+  if (!sessionKey.value || !canSendFiles.value || !files.length) return;
+  const replyTo = replies[id] ?? null;
+  const items: PendingMessage[] = files.map((file, index) => ({
+    clientMsgId: crypto.randomUUID(),
+    content: file.name,
+    replyTo: index === 0 ? replyTo : null,
+    createdAt: new Date().toISOString(),
+    status: "sending",
+    attachment: { ...file, bytes: file.bytes ? markRaw(file.bytes) : undefined }
+  }));
+  pending[id] = [...(pending[id] ?? []), ...items];
+  replies[id] = null;
+  for (const item of items) void deliver(id, item.clientMsgId);
+};
+
 /** 连接恢复后自动重发失败的消息（每条只自动重试一次，之后仍可手动重试）。 */
 const autoRetried = new Set<string>();
 const retryFailed = () => {
@@ -654,6 +745,8 @@ const refreshIfStale = () => {
 };
 
 const discardPending = (id: string, clientMsgId: string) => {
+  const item = pending[id]?.find(entry => entry.clientMsgId === clientMsgId);
+  if (item) releasePreview(item);
   pending[id] = (pending[id] ?? []).filter(entry => entry.clientMsgId !== clientMsgId);
 };
 
@@ -760,6 +853,10 @@ export const useChat = () => ({
   features,
   canHide,
   canSearch,
+  canSendFiles,
+  canTyping,
+  fileLimits,
+  typing,
   loading,
   loadError,
   notice,
@@ -793,6 +890,8 @@ export const useChat = () => ({
   loadDetail,
   markRead,
   send,
+  sendFiles,
+  notifyTyping,
   retry: deliver,
   discardPending,
   recall,

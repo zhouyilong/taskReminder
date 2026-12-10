@@ -20,7 +20,7 @@ export const SHORTCUT_HELP: Array<{ keys: string; label: string }> = [
   { keys: "Ctrl + K", label: "全局搜索（待办、循环提醒、已办与便签内容）" },
   { keys: "Ctrl + F", label: "搜索（聚焦当前页的搜索框）" },
   { keys: "Alt + 1 … 9", label: "切换页签（今天 … 回收站，依次对应）" },
-  { keys: "Esc", label: "关闭弹窗 / 退出多选" },
+  { keys: "Esc", label: "关闭弹窗 / 退出多选；聊天页隐藏主窗口" },
   { keys: "Delete", label: "删除多选中的待办、已办或提醒记录（需确认）" }
 ];
 

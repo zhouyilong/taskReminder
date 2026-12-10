@@ -4,6 +4,7 @@
 //! 聊天表的时间一律由服务端按 UTC 写入。
 
 mod conversations;
+pub(crate) mod files;
 mod messages;
 
 use axum::{extract::FromRequestParts, http::request::Parts};
@@ -19,6 +20,7 @@ pub use conversations::{
     add_members, create_group, dissolve_group, get_conversation, list_contacts, list_conversations,
     open_direct, remove_member, update_conversation,
 };
+pub use files::{download_file, lookup_file, typing, upload_file};
 pub use messages::{
     clear_conversation, hide_messages, list_messages, mark_read, purge_expired, recall_message,
     search_messages, send_message, spawn_retention_task,
@@ -239,6 +241,8 @@ struct NewMessage<'a> {
     content: &'a str,
     reply_to_id: Option<i64>,
     client_msg_id: Option<&'a str>,
+    /// v3.2.6：图片 / 文件消息引用的文件。
+    file_id: Option<&'a str>,
 }
 
 /// 写入一条消息并更新会话的最后消息；调用方须已在事务中锁住会话行。
@@ -246,8 +250,8 @@ async fn insert_message(conn: &mut MySqlConnection, message: NewMessage<'_>) -> 
     let now = now_utc();
     let id = sqlx::query(
         "INSERT INTO chat_messages
-           (conversation_id, sender_id, sender_name_snap, msg_type, content, reply_to_id, client_msg_id, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+           (conversation_id, sender_id, sender_name_snap, msg_type, content, reply_to_id, client_msg_id, file_id, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(message.conversation_id)
     .bind(message.sender_id)
@@ -256,6 +260,7 @@ async fn insert_message(conn: &mut MySqlConnection, message: NewMessage<'_>) -> 
     .bind(message.content)
     .bind(message.reply_to_id)
     .bind(message.client_msg_id)
+    .bind(message.file_id)
     .bind(now)
     .execute(&mut *conn)
     .await?

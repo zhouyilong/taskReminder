@@ -4,6 +4,7 @@ use std::env;
 use std::path::PathBuf;
 
 use chrono_tz::Tz;
+use task_reminder_core::chat::{DEFAULT_CHAT_FILE_MAX_MB, DEFAULT_CHAT_IMAGE_MAX_MB};
 
 const MIB: usize = 1024 * 1024;
 // 单文件限额之外，给有界的表单字段与 multipart 编码留出空间。
@@ -23,6 +24,20 @@ fn env_bool(name: &str, default: bool) -> Result<bool, String> {
         },
         Err(_) => Ok(default),
     }
+}
+
+/// 读取以 MB 为单位的正整数上限（最大 4096 MB），返回字节数。
+fn env_megabytes(name: &str, default: u64) -> Result<u64, String> {
+    let value = match env::var(name) {
+        Ok(value) if !value.trim().is_empty() => value
+            .trim()
+            .parse::<u64>()
+            .ok()
+            .filter(|size| (1..=4096).contains(size))
+            .ok_or_else(|| format!("{} 必须是 1 到 4096 之间的整数", name))?,
+        _ => default,
+    };
+    Ok(value * MIB as u64)
 }
 
 #[derive(Clone)]
@@ -54,6 +69,12 @@ pub struct ServerConfig {
     pub chat_retention_days: i64,
     /// 单个账号每 10 秒最多发送的消息条数（`CHAT_RATE_LIMIT_PER_10S`，默认 20）。
     pub chat_rate_limit_per_10s: usize,
+    /// 聊天图片与文件的存放目录（`CHAT_FILES_STORAGE_DIR`，v3.2.6），同一内容按 SHA-256 只存一份。
+    pub chat_files_storage_dir: PathBuf,
+    /// 单张图片上限（`CHAT_IMAGE_MAX_MB`，默认 10）。
+    pub chat_image_max_bytes: u64,
+    /// 单个文件上限（`CHAT_FILE_MAX_MB`，默认 50）。
+    pub chat_file_max_bytes: u64,
 }
 
 impl ServerConfig {
@@ -130,6 +151,13 @@ impl ServerConfig {
             .unwrap_or(DEFAULT_CHAT_RATE_LIMIT_PER_10S)
             .clamp(1, 1000);
 
+        let chat_files_storage_dir = env::var_os("CHAT_FILES_STORAGE_DIR")
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("/var/lib/task-reminder/chat-files"));
+        let chat_image_max_bytes = env_megabytes("CHAT_IMAGE_MAX_MB", DEFAULT_CHAT_IMAGE_MAX_MB)?;
+        let chat_file_max_bytes = env_megabytes("CHAT_FILE_MAX_MB", DEFAULT_CHAT_FILE_MAX_MB)?;
+
         Ok(Self {
             server_addr,
             database_url,
@@ -149,10 +177,21 @@ impl ServerConfig {
             chat_enabled,
             chat_retention_days,
             chat_rate_limit_per_10s,
+            chat_files_storage_dir,
+            chat_image_max_bytes,
+            chat_file_max_bytes,
         })
     }
 
     pub fn release_upload_body_limit(&self) -> usize {
         self.updates_max_upload_bytes + UPLOAD_FORM_OVERHEAD
+    }
+
+    /// 聊天文件上传的请求体上限：图片与文件上限中较大的一个加表单开销。
+    pub fn chat_upload_body_limit(&self) -> usize {
+        let max = self.chat_image_max_bytes.max(self.chat_file_max_bytes);
+        usize::try_from(max)
+            .unwrap_or(usize::MAX - UPLOAD_FORM_OVERHEAD)
+            .saturating_add(UPLOAD_FORM_OVERHEAD)
     }
 }

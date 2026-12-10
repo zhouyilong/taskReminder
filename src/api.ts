@@ -47,6 +47,8 @@ import type {
   ChatConversation,
   ChatConversationDetail,
   ChatMessage,
+  ChatUploadedFile,
+  PickedChatFile,
   ChatMessagePage,
   ChatSearchPage,
   ChatServerInfo,
@@ -580,9 +582,47 @@ export const api = {
   },
   async chatSendMessage(
     conversationId: string,
-    payload: { content: string; replyToId?: number | null; clientMsgId: string }
+    payload: {
+      content: string;
+      replyToId?: number | null;
+      clientMsgId: string;
+      /** v3.2.6：图片 / 文件消息。 */
+      msgType?: "image" | "file";
+      fileId?: string;
+    }
   ): Promise<ChatMessage> {
     return invoke("chat_send_message", { conversationId, payload });
+  },
+  /** v3.2.6：选择要发送的图片或文件（可多选），取消时返回空列表。 */
+  async chatPickFiles(imagesOnly: boolean): Promise<PickedChatFile[]> {
+    return invoke("chat_pick_files", { imagesOnly });
+  },
+  /** 拖入聊天窗口的文件：补上大小、过滤掉目录。 */
+  async chatInspectFiles(paths: string[]): Promise<PickedChatFile[]> {
+    return invoke("chat_inspect_files", { paths });
+  },
+  async chatUploadPath(path: string): Promise<ChatUploadedFile> {
+    return invoke("chat_upload_path", { path });
+  },
+  /** 上传粘贴的图片（原始字节），文件名以 UTF-8 十六进制放在请求头。 */
+  async chatUploadBytes(name: string, bytes: Uint8Array): Promise<ChatUploadedFile> {
+    const hexName = Array.from(new TextEncoder().encode(name), byte => byte.toString(16).padStart(2, "0")).join("");
+    return invoke("chat_upload_bytes", bytes, { headers: { "x-file-name": hexName } });
+  },
+  /** 消息里图片或文件的原始字节（先查本机缓存）。 */
+  async chatFileBytes(conversationId: string, messageId: number, sha256: string): Promise<ArrayBuffer> {
+    return invoke("chat_file_bytes", { conversationId, messageId, sha256 });
+  },
+  /** 另存消息里的文件，取消时返回 null。 */
+  async chatSaveFile(conversationId: string, messageId: number, sha256: string, name: string): Promise<string | null> {
+    return invoke("chat_save_file", { conversationId, messageId, sha256, name });
+  },
+  async chatRevealFile(path: string): Promise<void> {
+    return invoke("chat_reveal_file", { path });
+  },
+  /** v3.2.6：上报“正在输入”。 */
+  async chatSendTyping(conversationId: string): Promise<void> {
+    return invoke("chat_send_typing", { conversationId });
   },
   async chatRecallMessage(conversationId: string, messageId: number): Promise<ChatMessage> {
     return invoke("chat_recall_message", { conversationId, messageId });

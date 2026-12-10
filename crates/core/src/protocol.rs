@@ -91,6 +91,9 @@ pub struct HealthResponse {
     /// v3.2.4：服务端支持的聊天能力（[`crate::chat::CHAT_FEATURES`]）；旧服务端不返回该字段，视为空。
     #[serde(default)]
     pub chat_features: Vec<String>,
+    /// v3.2.6：聊天图片与文件的大小上限；旧服务端不返回该字段。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat_file_limits: Option<crate::chat::ChatFileLimits>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

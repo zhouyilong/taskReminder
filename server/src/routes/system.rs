@@ -17,6 +17,7 @@ pub async fn health(State(state): State<AppState>) -> Json<HealthResponse> {
         chat_enabled: state.config.chat_enabled,
         sync_features: SYNC_FEATURES.iter().map(|f| f.to_string()).collect(),
         chat_features: CHAT_FEATURES.iter().map(|f| f.to_string()).collect(),
+        chat_file_limits: Some(super::chat::files::file_limits(&state.config)),
     })
 }
 

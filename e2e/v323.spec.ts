@@ -9,6 +9,7 @@ const MOCK_SOURCE = readFileSync(fileURLToPath(new URL("./tauri-mock.js", import
 test("设置页开启本地接口、复制 Claude Code 命令与调整权限", async ({ app }) => {
   await app.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   await app.getByRole("button", { name: "设置", exact: true }).click();
+  await app.getByRole("tab", { name: "AI 与本地接口" }).click();
   const section = app.locator("#local-api-settings");
   await expect(section).toContainText("已关闭");
 

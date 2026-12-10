@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
+  activeTypers,
+  attachmentError,
+  attachmentKindFor,
+  formatFileSize,
+  isImageName,
+  messageSummary,
+  toReplyPreview,
+  typingText,
   applyRecall,
   buildMessageRows,
   capMessages,
@@ -244,5 +252,58 @@ describe("限量加载、删除与搜索（v3.2.4）", () => {
     expect(snippet.endsWith("…")).toBe(true);
     expect(snippet).toContain("关键字");
     expect(searchSnippet("短消息\n第二行", "第二")).toBe("短消息 第二行");
+  });
+});
+
+describe("v3.2.6 图片、文件与正在输入", () => {
+  const limits = { imageMaxBytes: 10 * 1024 * 1024, fileMaxBytes: 50 * 1024 * 1024 };
+
+  it("附件消息的摘要显示类型与文件名", () => {
+    expect(messageSummary({ msgType: "image", content: "a.png" })).toBe("[图片]");
+    expect(messageSummary({ msgType: "file", content: "报告\n.pdf" })).toBe("[文件] 报告 .pdf");
+    expect(messageSummary({ msgType: "unknown", content: "x" })).toBe("[暂不支持的消息]");
+  });
+
+  it("文件大小按 B / KB / MB 显示", () => {
+    expect(formatFileSize(512)).toBe("512 B");
+    expect(formatFileSize(1536)).toBe("1.5 KB");
+    expect(formatFileSize(10 * 1024 * 1024)).toBe("10.0 MB");
+  });
+
+  it("按扩展名与大小决定按图片还是文件发送", () => {
+    expect(attachmentKindFor("截图.PNG", 1024, limits)).toBe("image");
+    expect(attachmentKindFor("a.svg", 1024, limits)).toBe("file");
+    expect(attachmentKindFor("big.jpg", 11 * 1024 * 1024, limits)).toBe("file");
+    expect(isImageName("noext")).toBe(false);
+  });
+
+  it("超过上限或空文件不能发送", () => {
+    expect(attachmentError("image", 11 * 1024 * 1024, limits)).toBe("图片不能超过 10.0 MB");
+    expect(attachmentError("file", 0, limits)).toBe("不能发送空文件");
+    expect(attachmentError("file", 1024, limits)).toBe("");
+  });
+
+  it("正在输入的文案与过期", () => {
+    const now = 1_000;
+    const entries = { a: { name: "张三", until: 2_000 }, b: { name: "李四", until: 500 } };
+    expect(activeTypers(entries, now)).toEqual(["张三"]);
+    expect(typingText(["张三"], true)).toBe("对方正在输入…");
+    expect(typingText(["张三", "李四"], false)).toBe("张三、李四 正在输入…");
+    expect(typingText(["甲", "乙", "丙"], false)).toBe("甲、乙 等 3 人正在输入…");
+    expect(typingText([], false)).toBe("");
+  });
+
+  it("图片与文件消息也可以撤回，引用时显示摘要", () => {
+    const message = {
+      id: 9,
+      conversationId: "c",
+      senderId: "me",
+      senderName: "我",
+      msgType: "file" as const,
+      content: "a.zip",
+      createdAt: new Date(10_000).toISOString()
+    };
+    expect(canRecall(message, { currentUserId: "me", groupOwner: false, now: 20_000 })).toBe(true);
+    expect(toReplyPreview(message).content).toBe("[文件] a.zip");
   });
 });

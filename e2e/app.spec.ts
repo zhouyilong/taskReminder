@@ -280,6 +280,7 @@ test("统计：近 12 周按周显示，并按标签汇总", async ({ app }) => 
 
 test("设置已完成待办的保留期", async ({ app }) => {
   await app.getByRole("button", { name: "设置", exact: true }).click();
+  await app.getByRole("tab", { name: "数据" }).click();
   const modal = app.locator(".modal", { has: app.locator(".modal-header", { hasText: "应用设置" }) });
   const row = modal.locator(".form-row", { hasText: "已完成待办保留" });
   await row.locator("select").selectOption({ label: "1 年" });
@@ -292,6 +293,7 @@ test("设置已完成待办的保留期", async ({ app }) => {
 
 test("自动备份保留份数与打开备份目录", async ({ app }) => {
   await app.getByRole("button", { name: "设置", exact: true }).click();
+  await app.getByRole("tab", { name: "数据" }).click();
   const modal = app.locator(".modal", { has: app.locator(".modal-header", { hasText: "应用设置" }) });
   const row = modal.locator(".form-row", { hasText: "自动备份保留" });
   await expect(row.locator("select")).toHaveValue("7");
@@ -310,6 +312,7 @@ test("自动备份保留份数与打开备份目录", async ({ app }) => {
 
 test("全屏提醒效果设置与预览", async ({ app }) => {
   await app.getByRole("button", { name: "设置", exact: true }).click();
+  await app.getByRole("tab", { name: "提醒" }).click();
   const modal = app.locator(".modal", { has: app.locator(".modal-header", { hasText: "应用设置" }) });
   const effectRow = modal.locator(".form-row", { hasText: "全屏提醒效果" });
   await expect(effectRow.locator("select")).toHaveValue("banner");
