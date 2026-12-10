@@ -143,6 +143,10 @@ export interface StickyNote {
   dueAt?: string | null;
   /** 记事便签（v3.2.5）。 */
   isNote?: boolean;
+  /** 优先级 0–3（v3.2.7）。 */
+  priority?: number;
+  /** 加急（v3.2.7）。 */
+  urgent?: boolean;
 }
 
 /** 便签管理列表的一行：便签加上窗口此刻是否可见。 */
@@ -266,6 +270,24 @@ export interface CloudHealthResponse {
   chatEnabled?: boolean;
   /** v3.2.0：服务端支持的同步字段（见 `cloudMode.ts` 的 `SYNC_FEATURE_*`）；旧服务端不返回。 */
   syncFeatures?: string[];
+  /** v3.2.7：服务端支持的认证能力（`auth.qr` = 扫码登录）；旧服务端不返回。 */
+  authFeatures?: string[];
+}
+
+/** 扫码登录的二维码（v3.2.7）。 */
+export interface QrLoginTicket {
+  sessionId: string;
+  qrContent: string;
+  expiresAt: string;
+  expiresInSeconds: number;
+}
+
+/** 扫码登录的一次轮询结果；确认后 `cloud` 为登录后的云端状态。 */
+export interface QrLoginProgress {
+  status: import("./qrLogin").QrLoginStatus;
+  expiresAt?: string | null;
+  scannerName?: string | null;
+  cloud?: CloudStatus | null;
 }
 
 export interface CloudUserInfo {

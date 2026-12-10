@@ -15,6 +15,9 @@
   --bg-overlay: rgba(4, 8, 16, 0.62);
   --text-base: #dde5f4;
   --text-title: #f5f8ff;
+  /* 二维码（v3.2.7）：任何主题都用深色模块 + 浅色底，保证手机能识别 */
+  --qr-bg: #ffffff;
+  --qr-fg: #0b1220;
   --text-muted: #97a8c4;
   --text-faint: #7b8ba8;
   --text-placeholder: rgba(151, 168, 196, 0.68);
@@ -75,6 +78,8 @@
   --bg-overlay: rgba(15, 23, 42, 0.36);
   --text-base: #1e293b;
   --text-title: #0f172a;
+  --qr-bg: #ffffff;
+  --qr-fg: #0b1220;
   --text-muted: #4d5b73;
   --text-faint: #67758d;
   --text-placeholder: rgba(77, 91, 115, 0.72);

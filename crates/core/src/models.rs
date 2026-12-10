@@ -430,6 +430,12 @@ pub struct StickyNote {
     /// 记事便签（v3.2.5），不进入便签集合。
     #[serde(default)]
     pub is_note: bool,
+    /// 优先级 0–3（v3.2.7 起在便签窗口显示）。
+    #[serde(default)]
+    pub priority: i64,
+    /// 加急（v3.2.7 起在便签窗口显示）。
+    #[serde(default)]
+    pub urgent: bool,
 }
 
 #[cfg(test)]

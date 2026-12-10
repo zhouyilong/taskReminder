@@ -4,7 +4,8 @@ import { computed, onBeforeUnmount, ref } from "vue";
 import { ApiError, errorMessage } from "../api/client";
 import { chatApi } from "../api/endpoints";
 import { useAuth } from "./useAuth";
-import type { ChatContact, ChatConversation, ChatEvent, ChatMessage } from "../types";
+import type { ChatContact, ChatConversation, ChatEvent, ChatMessage, ChatUploadedFile } from "../types";
+import { guessKind, sha256Hex, sizeError, type FileLimits } from "../utils/chatFiles";
 import { SseParser } from "../utils/sse";
 import {
   RECONNECT_MIN_MS,
@@ -20,11 +21,19 @@ export type StreamState = "idle" | "connecting" | "connected" | "waiting" | "sto
 const PAGE = 50;
 const LOG_DATA_CHARS = 2000;
 
-interface PendingMessage {
+/** 聊天能力：服务端声明 `chat.files` 时才能发图片与文件（v3.2.7 后台支持）。 */
+const CHAT_FEATURE_FILES = "chat.files";
+
+export interface PendingMessage {
   clientMsgId: string;
+  /** 文本内容；图片 / 文件为文件名。 */
   content: string;
-  status: "sending" | "failed";
+  status: "uploading" | "sending" | "failed";
   error?: string;
+  kind: "text" | "image" | "file";
+  /** 待上传的本地文件（上传成功后保留 `uploaded`，重试时不再上传）。 */
+  file?: File;
+  uploaded?: ChatUploadedFile;
 }
 
 export function useChatConsole() {
@@ -32,6 +41,8 @@ export function useChatConsole() {
   const currentUserId = computed(() => user.value?.id ?? "");
 
   const enabled = ref<boolean | null>(null);
+  const filesSupported = ref(false);
+  const fileLimits = ref<FileLimits | null>(null);
   const loadError = ref("");
   const conversations = ref<ChatConversation[]>([]);
   const contacts = ref<ChatContact[]>([]);
@@ -65,6 +76,8 @@ export function useChatConsole() {
     try {
       const health = await chatApi.health();
       enabled.value = Boolean(health.chatEnabled);
+      filesSupported.value = Boolean(health.chatFeatures?.includes(CHAT_FEATURE_FILES));
+      fileLimits.value = health.chatFileLimits ?? null;
       if (!enabled.value) return;
       await Promise.all([reloadConversations(), reloadContacts()]);
       connect();
@@ -134,17 +147,65 @@ export function useChatConsole() {
     const text = content.trim();
     if (!id || !text) return;
     const clientMsgId = crypto.randomUUID();
-    pending.value = [...pending.value, { clientMsgId, content, status: "sending" }];
+    pending.value = [...pending.value, { clientMsgId, content, status: "sending", kind: "text" }];
     await deliver(id, clientMsgId);
+  }
+
+  /**
+   * 发送图片与文件（v3.2.7）：逐个校验大小后排队，先按 SHA-256 秒传，服务端没有再上传，
+   * 最后以图片 / 文件消息发出。返回没能排队的文件的提示（超过上限、空文件）。
+   */
+  async function sendFiles(files: File[]): Promise<string[]> {
+    const id = activeId.value;
+    if (!id || !files.length) return [];
+    const errors: string[] = [];
+    const queued: string[] = [];
+    for (const file of files) {
+      const problem = sizeError(file, fileLimits.value);
+      if (problem) {
+        errors.push(problem);
+        continue;
+      }
+      const clientMsgId = crypto.randomUUID();
+      queued.push(clientMsgId);
+      pending.value = [
+        ...pending.value,
+        { clientMsgId, content: file.name, status: "uploading", kind: guessKind(file), file }
+      ];
+    }
+    for (const clientMsgId of queued) await deliver(id, clientMsgId);
+    return errors;
+  }
+
+  /** 秒传或上传，返回服务端的文件记录。 */
+  async function upload(file: File): Promise<ChatUploadedFile> {
+    const sha256 = await sha256Hex(file).catch(() => null);
+    if (sha256) {
+      try {
+        return await chatApi.lookupFile(sha256, file.size, file.name);
+      } catch (error) {
+        if (!(error instanceof ApiError && error.status === 404)) throw error;
+      }
+    }
+    return chatApi.uploadFile(file, file.name, sha256);
   }
 
   async function deliver(id: string, clientMsgId: string) {
     const item = pending.value.find((entry) => entry.clientMsgId === clientMsgId);
     if (!item) return;
-    item.status = "sending";
     item.error = undefined;
     try {
-      const message = await chatApi.send(id, item.content, clientMsgId);
+      let attachment: { msgType: "image" | "file"; fileId: string } | null = null;
+      if (item.file) {
+        if (!item.uploaded) {
+          item.status = "uploading";
+          item.uploaded = await upload(item.file);
+          item.kind = item.uploaded.kind;
+        }
+        attachment = { msgType: item.uploaded.kind, fileId: item.uploaded.id };
+      }
+      item.status = "sending";
+      const message = await chatApi.send(id, item.content, clientMsgId, null, attachment);
       pending.value = pending.value.filter((entry) => entry.clientMsgId !== clientMsgId);
       if (activeId.value === id) messages.value = mergeMessages(messages.value, [message]);
       const next = applyNewMessage(conversations.value, message, { currentUserId: currentUserId.value, viewing: true });
@@ -336,6 +397,8 @@ export function useChatConsole() {
   return {
     currentUserId,
     enabled,
+    filesSupported,
+    fileLimits,
     loadError,
     conversations,
     contacts,
@@ -357,6 +420,7 @@ export function useChatConsole() {
     openConversation,
     loadOlder,
     send,
+    sendFiles,
     retry,
     discard,
     recall,

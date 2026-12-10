@@ -8,6 +8,7 @@ use sqlx::MySqlPool;
 use crate::config::ServerConfig;
 use crate::events::EventHub;
 use crate::limiter::{LoginLimiter, SendLimiter, TypingThrottle};
+use crate::qr_login::QrLoginHub;
 
 #[derive(Clone)]
 pub struct AppState {
@@ -19,6 +20,12 @@ pub struct AppState {
     /// 聊天文件上传的限流（v3.2.6），与发消息分开计数。
     pub chat_upload_limiter: SendLimiter,
     pub typing_throttle: TypingThrottle,
+    /// 扫码登录会话（v3.2.7，只在内存）。
+    pub qr_logins: QrLoginHub,
+    /// 匿名创建扫码会话按 IP 限流。
+    pub qr_create_limiter: SendLimiter,
+    /// 手机端扫码 / 确认 / 取消按账号限流。
+    pub qr_mobile_limiter: SendLimiter,
     pub started_at: DateTime<Utc>,
 }
 
@@ -32,6 +39,9 @@ impl AppState {
             chat_send_limiter: SendLimiter::default(),
             chat_upload_limiter: SendLimiter::default(),
             typing_throttle: TypingThrottle::default(),
+            qr_logins: QrLoginHub::default(),
+            qr_create_limiter: SendLimiter::default(),
+            qr_mobile_limiter: SendLimiter::default(),
             started_at: Utc::now(),
         }
     }

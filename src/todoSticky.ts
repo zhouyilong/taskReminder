@@ -21,6 +21,8 @@ export interface TodoStickyItem {
   tone: TodoTone;
   /** 加急（v2.2.5）。 */
   urgent: boolean;
+  /** 优先级 0–3（v3.2.7 起在清单中显示）。 */
+  priority: number;
 }
 
 const hasOrder = (task: Task) => typeof task.sortOrder === "number" && Number.isFinite(task.sortOrder);
@@ -66,6 +68,7 @@ export const todoStickyItems = (tasks: ReadonlyArray<Task>, now = new Date()): T
       countdown: stickyCountdown(task, now),
       tone: toneOf(anchor, now),
       urgent: Boolean(task.urgent),
+      priority: priorityOf(task),
     }));
 
 const stickyCountdown = (task: Task, now: Date) => {

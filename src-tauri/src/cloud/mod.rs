@@ -2,10 +2,12 @@
 
 mod chat;
 mod chat_files;
+mod qr_login;
 mod sse;
 mod token;
 
 pub use chat::{open_chat_from_alert, ChatPreferences, ChatServerInfo, MessageCursor};
+pub use qr_login::{QrLoginProgress, QrLoginTicket};
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{
@@ -202,6 +204,8 @@ pub struct CloudSyncService {
     sync_retry: Arc<Mutex<SyncRetry>>,
     /// SSE 事件触发的同步在后台合并执行（v3.2.5），读流不必等同步结束。
     event_sync: Arc<Coalescer>,
+    /// 正在进行的扫码登录（v3.2.7）：轮询令牌只留在这里，不交给前端。
+    qr_login: Arc<Mutex<Option<qr_login::PendingQrLogin>>>,
 }
 
 /// 合并重复的后台任务：执行期间再次请求只记一次，结束后补跑一轮。
@@ -273,6 +277,7 @@ impl CloudSyncService {
             reconnect_notify: Arc::new(Notify::new()),
             sync_retry: Arc::default(),
             event_sync: Arc::default(),
+            qr_login: Arc::default(),
         }
     }
 
@@ -618,13 +623,8 @@ impl CloudSyncService {
         self.get_status()
     }
 
-    /// 账号登录（可选同时更新服务端地址）。
-    pub async fn login(
-        &self,
-        server_url: Option<String>,
-        username: &str,
-        password: &str,
-    ) -> Result<CloudStatus, AppError> {
+    /// 登录前保存界面上填写的服务端地址（可选），返回实际使用的地址。
+    fn use_login_server_url(&self, server_url: Option<String>) -> Result<String, AppError> {
         if let Some(url) = server_url {
             let trimmed = url.trim();
             let _ = resolve_server_url(trimmed)?;
@@ -633,8 +633,18 @@ impl CloudSyncService {
                 self.db.set_cloud_server_url(trimmed)?;
             }
         }
+        resolve_server_url(&self.db.load_settings()?.cloud_server_url)
+    }
+
+    /// 账号登录（可选同时更新服务端地址）。
+    pub async fn login(
+        &self,
+        server_url: Option<String>,
+        username: &str,
+        password: &str,
+    ) -> Result<CloudStatus, AppError> {
+        let base = self.use_login_server_url(server_url)?;
         let settings = self.db.load_settings()?;
-        let base = resolve_server_url(&settings.cloud_server_url)?;
         let req = LoginRequest {
             username: username.trim().to_string(),
             password: password.to_string(),
@@ -650,8 +660,13 @@ impl CloudSyncService {
             .await
             .map_err(|e| format_network_error("连接服务端失败", &e))?;
         let auth: AuthTokenResponse = parse_response(resp).await?;
+        self.finish_login(&auth).await
+    }
 
-        self.apply_auth_response(&auth)?;
+    /// 拿到令牌之后的登录收尾（密码登录与扫码登录共用）：保存令牌、校准时钟，
+    /// 已在云端模式时切到该账号镜像库并拉取、重连 SSE。
+    async fn finish_login(&self, auth: &AuthTokenResponse) -> Result<CloudStatus, AppError> {
+        self.apply_auth_response(auth)?;
         self.calibrate_clock().await;
 
         // 若已在云端模式，立即切换到该账号镜像库并拉取最新数据与重连 SSE。

@@ -10,27 +10,77 @@
       <button class="btn" type="button" :disabled="loading" @click="refresh">刷新</button>
     </div>
 
-    <div class="stat-grid">
-      <div class="card stat">
-        <span class="stat-label">文件</span>
-        <span class="stat-value">{{ stats?.totalCount ?? "—" }}</span>
-        <span class="stat-meta">图片 {{ stats?.imageCount ?? 0 }} · 占用 {{ formatBytes(stats?.totalBytes ?? 0) }}</span>
-      </div>
-      <div class="card stat">
-        <span class="stat-label">未引用</span>
-        <span class="stat-value">{{ stats?.orphanCount ?? "—" }}</span>
-        <span class="stat-meta">{{ formatBytes(stats?.orphanBytes ?? 0) }} · 撤回、过期清理或上传后未发送</span>
-      </div>
-      <div class="card stat">
-        <span class="stat-label">可清理</span>
-        <span class="stat-value">{{ stats?.cleanableCount ?? "—" }}</span>
-        <span class="stat-meta">未引用且上传超过 24 小时 · {{ formatBytes(stats?.cleanableBytes ?? 0) }}</span>
-      </div>
-      <div class="card stat">
-        <span class="stat-label">大小上限</span>
-        <span class="stat-value stat-value-sm">{{ limitText }}</span>
-        <span class="stat-meta">由 CHAT_IMAGE_MAX_MB / CHAT_FILE_MAX_MB 配置</span>
-      </div>
+    <div class="files-overview">
+      <section class="card overview-main" aria-label="存储总览">
+        <div class="overview-head">
+          <span class="overview-icon"><Icon name="data" :size="18" /></span>
+          <div class="overview-head-text">
+            <span class="overview-label">存储占用</span>
+            <span class="overview-sub">
+              共 {{ stats?.totalCount ?? 0 }} 个文件<template v-if="stats?.lastUploadedAt"> · 最近上传 {{ formatRelative(stats.lastUploadedAt) }}</template>
+            </span>
+          </div>
+        </div>
+        <div class="overview-total">{{ stats ? formatBytes(stats.totalBytes) : "—" }}</div>
+        <div class="usage-bar" role="img" :aria-label="usageLabel">
+          <span
+            v-for="segment in segments"
+            :key="segment.key"
+            class="usage-segment"
+            :class="`is-${segment.key}`"
+            :style="{ width: `${segment.percent}%` }"
+          />
+        </div>
+        <ul class="usage-legend">
+          <li v-for="segment in segments" :key="segment.key">
+            <span class="legend-dot" :class="`is-${segment.key}`" />
+            <span class="legend-name">{{ segment.label }}</span>
+            <span class="legend-value">{{ formatBytes(segment.bytes) }}</span>
+            <span class="legend-meta">{{ segment.count }} 个 · {{ segment.percent }}%</span>
+          </li>
+        </ul>
+        <div class="orphan-line">
+          <span class="orphan-text">
+            未被消息引用 <strong>{{ stats?.orphanCount ?? 0 }}</strong> 个 · {{ formatBytes(stats?.orphanBytes ?? 0) }}
+          </span>
+          <span class="orphan-meter" aria-hidden="true">
+            <span class="orphan-meter-fill" :style="{ width: `${orphanPercent}%` }" />
+          </span>
+          <span class="orphan-percent">{{ orphanPercent }}%</span>
+        </div>
+        <p class="overview-hint">未引用：撤回、过期清理或上传后未发送的文件。</p>
+      </section>
+
+      <section class="card side-card cleanable-card" :class="{ 'is-empty': !stats?.cleanableCount }" aria-label="可清理">
+        <span class="side-label">可清理</span>
+        <span class="side-value">{{ stats ? formatBytes(stats.cleanableBytes) : "—" }}</span>
+        <span class="side-meta">{{ stats?.cleanableCount ?? 0 }} 个未引用且上传超过 24 小时</span>
+        <button
+          v-if="stats?.cleanableCount"
+          class="btn btn-sm btn-danger side-action"
+          type="button"
+          :disabled="cleaning"
+          @click="cleanup"
+        >
+          {{ cleaning ? "清理中…" : "一键清理" }}
+        </button>
+        <span v-else class="side-ok side-action"><Icon name="check" :size="14" />没有需要清理的文件</span>
+      </section>
+
+      <section class="card side-card" aria-label="近 7 天上传">
+        <span class="side-label">近 7 天上传</span>
+        <span class="side-value">{{ stats?.recentCount ?? "—" }}<small v-if="stats?.recentCount !== undefined"> 个</small></span>
+        <span class="side-meta">{{ formatBytes(stats?.recentBytes ?? 0) }}</span>
+      </section>
+
+      <section class="card side-card" aria-label="上传上限">
+        <span class="side-label">上传上限</span>
+        <div class="limit-rows">
+          <span class="limit-row"><span class="chip">图片</span>{{ stats ? formatBytes(stats.imageMaxBytes) : "—" }}</span>
+          <span class="limit-row"><span class="chip">文件</span>{{ stats ? formatBytes(stats.fileMaxBytes) : "—" }}</span>
+        </div>
+        <span class="side-meta mono" title="云端服务的环境变量">CHAT_IMAGE_MAX_MB / CHAT_FILE_MAX_MB</span>
+      </section>
     </div>
 
     <section class="card card-body">
@@ -49,15 +99,6 @@
           <option value="created">最新上传</option>
           <option value="size">体积最大</option>
         </select>
-        <span class="spacer" />
-        <button
-          class="btn btn-danger"
-          type="button"
-          :disabled="cleaning || !stats?.cleanableCount"
-          @click="cleanup"
-        >
-          {{ cleaning ? "清理中…" : "一键清理未引用文件" }}
-        </button>
       </div>
 
       <div v-if="selection.ids.value.length" class="batch-bar">
@@ -124,6 +165,7 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import Icon from "../components/Icon.vue";
 import Modal from "../components/Modal.vue";
 import Pagination from "../components/Pagination.vue";
 import { chatFilesApi } from "../api/endpoints";
@@ -132,7 +174,8 @@ import { usePagedList } from "../composables/usePagedList";
 import { useSelection } from "../composables/useSelection";
 import { useToast } from "../composables/useToast";
 import type { AdminChatFile, AdminChatFileStats } from "../types";
-import { formatBytes, formatDateTime } from "../utils/format";
+import { percentOf, storageSegments } from "../utils/chatFiles";
+import { formatBytes, formatDateTime, formatRelative } from "../utils/format";
 
 const toast = useToast();
 const { confirm } = useConfirm();
@@ -148,8 +191,11 @@ const { filters, items, total, page, pageSize, loading, reload } = usePagedList(
 );
 const selection = useSelection(items);
 
-const limitText = computed(() =>
-  stats.value ? `图片 ${formatBytes(stats.value.imageMaxBytes)} / 文件 ${formatBytes(stats.value.fileMaxBytes)}` : "—"
+// 存储总览（v3.2.7）：图片 / 其他文件的占用构成与未引用占比。
+const segments = computed(() => storageSegments(stats.value));
+const orphanPercent = computed(() => percentOf(stats.value?.orphanBytes ?? 0, stats.value?.totalBytes ?? 0));
+const usageLabel = computed(() =>
+  segments.value.map((segment) => `${segment.label} ${segment.percent}%`).join("，") || "暂无数据"
 );
 
 async function loadStats() {
@@ -277,12 +323,279 @@ onBeforeUnmount(closePreview);
 </script>
 
 <style scoped>
-.stat-grid {
+/* 左侧存储总览占两行；右侧上面是“可清理”，下面并排“近 7 天上传”与“上传上限”。 */
+.files-overview {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) repeat(2, minmax(0, 1fr));
+  grid-template-rows: auto auto;
+  gap: 14px;
   margin-bottom: 16px;
 }
 
-.stat-value-sm {
-  font-size: 16px;
+.overview-main {
+  grid-row: 1 / span 2;
+}
+
+.cleanable-card {
+  grid-column: 2 / span 2;
+}
+
+.overview-main {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px 20px;
+}
+
+.overview-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.overview-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: var(--primary-soft);
+  color: var(--primary-text);
+}
+
+.overview-head-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.overview-label {
+  color: var(--text-title);
+  font-weight: var(--weight-semibold);
+}
+
+.overview-sub {
+  color: var(--text-faint);
+  font-size: var(--font-meta);
+}
+
+.overview-total {
+  color: var(--text-title);
+  font-size: 30px;
+  font-weight: var(--weight-bold);
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+
+.usage-bar {
+  display: flex;
+  gap: 2px;
+  height: 10px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--bg-muted);
+}
+
+.usage-segment {
+  min-width: 0;
+  height: 100%;
+  transition: width 0.3s ease;
+}
+
+.usage-segment:first-child {
+  border-radius: 999px 0 0 999px;
+}
+
+.usage-segment:last-child {
+  border-radius: 0 999px 999px 0;
+}
+
+.usage-segment.is-image,
+.legend-dot.is-image {
+  background: var(--primary);
+}
+
+.usage-segment.is-file,
+.legend-dot.is-file {
+  background: var(--violet-text);
+}
+
+.usage-legend {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.usage-legend li {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  grid-template-rows: auto auto;
+  column-gap: 8px;
+  align-items: center;
+}
+
+.legend-dot {
+  grid-row: 1 / span 2;
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+}
+
+.legend-name {
+  color: var(--text-muted);
+  font-size: var(--font-meta);
+}
+
+.legend-value {
+  grid-column: 2;
+  color: var(--text-title);
+  font-weight: var(--weight-semibold);
+  font-variant-numeric: tabular-nums;
+}
+
+.legend-meta {
+  grid-column: 2;
+  color: var(--text-faint);
+  font-size: var(--font-meta);
+}
+
+.orphan-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--border);
+  color: var(--text-muted);
+  font-size: var(--font-meta);
+}
+
+.orphan-text strong {
+  color: var(--warning-text);
+}
+
+.orphan-meter {
+  flex: 1;
+  min-width: 60px;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--bg-muted);
+}
+
+.orphan-meter-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--warning);
+}
+
+.orphan-percent {
+  color: var(--warning-text);
+  font-weight: var(--weight-semibold);
+  font-variant-numeric: tabular-nums;
+}
+
+.overview-hint {
+  margin: -6px 0 0;
+  color: var(--text-faint);
+  font-size: var(--font-meta);
+}
+
+.side-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 18px;
+}
+
+.side-label {
+  color: var(--text-muted);
+  font-size: var(--font-meta);
+  font-weight: var(--weight-semibold);
+}
+
+.side-value {
+  color: var(--text-title);
+  font-size: 24px;
+  font-weight: var(--weight-bold);
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+
+.side-value small {
+  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: var(--weight-regular);
+}
+
+.side-meta {
+  color: var(--text-faint);
+  font-size: var(--font-meta);
+}
+
+.side-action {
+  align-self: flex-start;
+  margin-top: 4px;
+}
+
+.side-ok {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--success-text);
+  font-size: var(--font-meta);
+}
+
+.cleanable-card:not(.is-empty) {
+  border-color: var(--danger-border);
+  background: linear-gradient(180deg, var(--danger-soft), transparent 70%), var(--bg-surface);
+}
+
+.cleanable-card:not(.is-empty) .side-value {
+  color: var(--danger-text);
+}
+
+.limit-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 2px 0;
+}
+
+.limit-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-title);
+  font-weight: var(--weight-semibold);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 1080px) {
+  .files-overview {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .overview-main,
+  .cleanable-card {
+    grid-row: auto;
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 720px) {
+  .files-overview {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .usage-legend {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .check-label {

@@ -301,6 +301,21 @@ impl DbManager {
         Ok(changed > 0)
     }
 
+    /// 只改优先级（v3.2.7，便签与便签集合）。夹紧到 0–3；不变时不写库。
+    pub fn set_task_priority(&self, task_id: &str, priority: i64) -> Result<bool, AppError> {
+        let conn = self.get_conn()?;
+        let priority = normalize_priority(priority);
+        let changed = conn.execute(
+            "UPDATE tasks SET priority = ?1, updated_at = ?2
+             WHERE id = ?3 AND deleted_at IS NULL AND COALESCE(priority, 0) != ?1",
+            params![priority, now_string(), task_id],
+        )?;
+        if changed > 0 {
+            self.mark_pending(&conn, "tasks", task_id)?;
+        }
+        Ok(changed > 0)
+    }
+
     /// 转为记事或待办（v3.2.5）。记事存 1、待办存 NULL（与服务端的规范形式一致）；不变时不写库。
     pub fn set_task_note(&self, task_id: &str, is_note: bool) -> Result<bool, AppError> {
         let conn = self.get_conn()?;

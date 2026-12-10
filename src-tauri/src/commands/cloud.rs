@@ -8,8 +8,11 @@ use task_reminder_core::protocol::{
 };
 use tauri::State;
 
+use task_reminder_core::qr_login::QrLoginStatus;
+
 use crate::cloud::{
-    SwitchToCloudPreview, SwitchToCloudResult, SwitchToLocalPreview, SwitchToLocalResult,
+    QrLoginProgress, QrLoginTicket, SwitchToCloudPreview, SwitchToCloudResult,
+    SwitchToLocalPreview, SwitchToLocalResult,
 };
 use crate::commands::{into_api, ApiResult};
 use crate::models::CloudStatus;
@@ -67,6 +70,39 @@ pub async fn cloud_login(
     );
     state.updater.server_changed();
     result
+}
+
+/// 扫码登录（v3.2.7）：申请二维码（可同时更新服务端地址）。
+#[tauri::command]
+pub async fn cloud_qr_login_start(
+    state: State<'_, AppState>,
+    server_url: Option<String>,
+) -> ApiResult<QrLoginTicket> {
+    into_api(state.sync.qr_login_start(server_url).await)
+}
+
+/// 扫码登录：长轮询一次（最长约 20 秒），确认后完成登录。
+#[tauri::command]
+pub async fn cloud_qr_login_poll(
+    state: State<'_, AppState>,
+    session_id: String,
+    known_status: Option<QrLoginStatus>,
+) -> ApiResult<QrLoginProgress> {
+    let result = into_api(state.sync.qr_login_poll(&session_id, known_status).await);
+    if result.as_ref().is_ok_and(|p| p.cloud.is_some()) {
+        state.updater.server_changed();
+    }
+    result
+}
+
+/// 扫码登录：关闭登录框或切回密码登录时取消。
+#[tauri::command]
+pub async fn cloud_qr_login_cancel(
+    state: State<'_, AppState>,
+    session_id: String,
+) -> ApiResult<()> {
+    state.sync.qr_login_cancel(&session_id).await;
+    Ok(())
 }
 
 #[tauri::command]

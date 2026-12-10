@@ -395,7 +395,8 @@ async fn console_lists_cleans_and_deletes_chat_files() {
     let fresh_orphan = ctx.uploaded(&ctx.alice, "fresh.txt", b"fresh").await;
     let old_orphan = ctx.uploaded(&ctx.alice, "old.txt", b"old orphan").await;
     sqlx::query(
-        "UPDATE chat_files SET last_uploaded_at = UTC_TIMESTAMP(3) - INTERVAL 2 DAY WHERE id = ?",
+        "UPDATE chat_files SET last_uploaded_at = UTC_TIMESTAMP(3) - INTERVAL 2 DAY,
+                created_at = UTC_TIMESTAMP(3) - INTERVAL 9 DAY WHERE id = ?",
     )
     .bind(&old_orphan.id)
     .execute(&ctx.state.pool)
@@ -427,6 +428,14 @@ async fn console_lists_cleans_and_deletes_chat_files() {
     assert_eq!(stats.image_count, 1);
     assert_eq!(stats.orphan_count, 2);
     assert_eq!(stats.cleanable_count, 1);
+    // v3.2.7：图片占用、近 7 天上传（旧文件不算）与最近上传时间。
+    assert_eq!(stats.image_bytes, png(100).len() as i64);
+    assert_eq!(stats.recent_count, 2);
+    assert_eq!(
+        stats.recent_bytes,
+        png(100).len() as i64 + b"fresh".len() as i64
+    );
+    assert!(stats.last_uploaded_at.is_some());
 
     let (st, body) = admin(Method::GET, "/chat-files?orphan=true&pageSize=10", None).await;
     assert_eq!(st, StatusCode::OK);

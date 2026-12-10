@@ -125,7 +125,7 @@
     // 网络代理（v3.2.5）。
     network: { proxyMode: "none", effectiveProxy: null, serverUrl: "https://cloud.example.test", ...(seed.network ?? {}) },
     updater: {
-      revision: 0, phase: "idle", release: null, currentVersion: "3.2.6",
+      revision: 0, phase: "idle", release: null, currentVersion: "3.2.7",
       serverUrl: "https://updates.example.test", secureTransport: true, platformSupported: true,
       lastCheckAt: null, downloadedBytes: 0, error: null, ...(seed.updater ?? {})
     },
@@ -400,8 +400,12 @@
     color: item.stickyColor ?? "",
     dueAt: item.dueAt ?? null,
     isNote: !!item.isNote,
+    priority: item.priority ?? 0,
+    urgent: !!item.urgent,
     visible: !!item.stickyIsOpen
   });
+  // 扫码登录（v3.2.7）：测试往 `qr.queue` 里放状态，轮询依次取出；队列为空时等一会儿再原样返回。
+  const qr = { queue: [], started: 0, cancelled: [] };
   const emit = (event, payload) => {
     for (const handlerId of listeners.get(event) ?? []) {
       callbacks.get(handlerId)?.({ event, id: handlerId, payload });
@@ -540,6 +544,13 @@
     set_sticky_note_color: ({ taskId, color }) => {
       const item = findTask(taskId);
       if (item) item.stickyColor = color;
+    },
+    set_task_priority: ({ id, priority }) => {
+      const item = findTask(id);
+      const value = Math.min(3, Math.max(0, priority));
+      if (!item || (item.priority ?? 0) === value) return false;
+      item.priority = value;
+      return true;
     },
     set_task_urgent: ({ id, urgent }) => {
       const item = findTask(id);
@@ -778,14 +789,40 @@
     }),
     cloud_test_connection: () => ({
       status: "ok",
-      version: "3.2.6",
+      version: "3.2.7",
       schemaVersion: "3.0.0",
-      syncFeatures: ["task.reminderOffsets", "recurring.repeatOptions", "time.sessions", "task.note"]
+      syncFeatures: ["task.reminderOffsets", "recurring.repeatOptions", "time.sessions", "task.note"],
+      authFeatures: ["auth.qr"]
     }),
     cloud_set_server_url: ({ serverUrl }) => {
       state.settings.cloudServerUrl = serverUrl || "";
       state.cloud.serverUrl = (serverUrl || "").trim() || state.cloud.defaultServerUrl;
       return commands.get_cloud_status();
+    },
+    cloud_qr_login_start: () => {
+      qr.started += 1;
+      return {
+        sessionId: `qr-${qr.started}`,
+        qrContent: `taskreminder://qr-login?v=1&code=MockCode${String(qr.started).padStart(24, "0")}`,
+        expiresAt: new Date(Date.now() + 120000).toISOString(),
+        expiresInSeconds: 120
+      };
+    },
+    cloud_qr_login_poll: async ({ sessionId, knownStatus }) => {
+      if (sessionId !== `qr-${qr.started}`) return { status: "expired" };
+      const next = qr.queue.shift();
+      if (!next) {
+        await new Promise(resolve => setTimeout(resolve, 200));
+        return { status: knownStatus ?? "pending", expiresAt: new Date(Date.now() + 100000).toISOString() };
+      }
+      if (next.status === "confirmed") {
+        const cloud = commands.cloud_login({ payload: { username: next.username ?? "admin" } });
+        return { status: "confirmed", scannerName: next.scannerName ?? null, cloud };
+      }
+      return { expiresAt: new Date(Date.now() + 60000).toISOString(), ...next };
+    },
+    cloud_qr_login_cancel: ({ sessionId }) => {
+      qr.cancelled.push(sessionId);
     },
     cloud_login: ({ payload }) => {
       const target =
@@ -982,7 +1019,7 @@
     list_backups: () => ({ backups: [], dir: "" }),
     create_backup_now: () => null,
     open_backup_dir: () => null,
-    "plugin:app|version": () => "3.2.6",
+    "plugin:app|version": () => "3.2.7",
     "plugin:app|name": () => "任务提醒",
     "plugin:event|listen": ({ event, handler }) => {
       const list = listeners.get(event) ?? [];
@@ -1011,7 +1048,7 @@
     admin_list_releases: () => state.releases,
     admin_pick_release_file: () => ({
       path: "/mock/任务提醒_3.2.5_x64_zh-CN.msi",
-      fileName: "任务提醒_3.2.6_x64_zh-CN.msi", fileSize: 2048, guessedVersion: "3.2.6"
+      fileName: "任务提醒_3.2.7_x64_zh-CN.msi", fileSize: 2048, guessedVersion: "3.2.7"
     }),
     admin_upload_release: ({ upload }) => {
       const release = {
@@ -1178,6 +1215,7 @@
     "batch_update_tasks",
     "set_task_order",
     "set_task_urgent",
+    "set_task_priority",
     "set_task_note",
     "update_sticky_note_due",
     "set_task_quadrant",
@@ -1194,7 +1232,7 @@
     "save_settings"
   ]);
 
-  window.__TAURI_MOCK__ = { state, calls, emit, setUpdaterStatus, chat };
+  window.__TAURI_MOCK__ = { state, calls, emit, setUpdaterStatus, chat, qr };
   window.__TAURI_INTERNALS__ = {
     metadata: {
       currentWindow: { label: "main" },

@@ -20,20 +20,20 @@
   - 外壳与全局弹窗：`AppTitlebar.vue`、`AppSidebar.vue`、`Modal.vue`、`SharedDialogs.vue`（`TaskEditModal`、`RecurringEditModal`、`RecurringTempModal`、详情、确认框、`ContextMenu`）、`SettingsModal.vue`、`DataModal.vue`、`SearchPalette.vue`（`Ctrl+K`）、`TagProjectManager.vue`。
   - 回顾：`ReviewModal.vue`（今日回顾 / 每周回顾卡片，v3.2.2）。
   - 设置分组：`SoftwareUpdateSettings.vue`（软件更新）、`LocalApiSettings.vue`（AI 与本地接口，v3.2.3，改动立即保存）。v3.2.6 起设置弹窗按 `src/settingsTabs.ts` 分页（上次分页存 `localStorage.settingsTab`），外部跳转用 `useSettings().openSettings(分页)`；模板里直接绑定点击事件时要写 `openSettings()`（否则事件对象会被当成分页参数）。
-  - 云端与账号：`CloudAuthOverlay.vue`（云端登录拦截层）、`ModeSwitchModal.vue`（本地/云端切换与合并确认）、`AccountProfileModal.vue`（昵称与改密）、`AdminUsersModal.vue`（管理员账号管理）。
+  - 云端与账号：`CloudAuthOverlay.vue`（云端登录拦截层，v3.2.7 起可切换“扫码登录”：`CloudQrLoginPanel.vue` + `QrCode.vue`）、`ModeSwitchModal.vue`（本地/云端切换与合并确认）、`AccountProfileModal.vue`（昵称与改密）、`AdminUsersModal.vue`（管理员账号管理）。
   - 聊天（v3.1.1）：`ChatThread.vue`、`ChatMessageContent.vue`、`ChatContactPicker.vue`、`ChatCreateGroupModal.vue`、`ChatGroupModal.vue`、`ChatSearchPanel.vue`（历史消息搜索，v3.2.4）、`ChatAttachmentView.vue`（图片 / 文件，v3.2.6）、`ChatEmojiPicker.vue`（表情，数据在 `src/emoji.ts`）；样式在 `src/chat.css`（由 `App.vue` 引入）；图片对象 URL 缓存在 `src/chatFileCache.ts`（按 SHA-256 复用，账号切换时清空）。
   - 更新日志：`ChangelogModal.vue`（v3.2.4，状态在 `useChangelog`，数据由 `src/changelog.ts` 在构建时打包 `docs/release-notes/v*.md`）。
   - 业务控件：`MarkdownNoteEditor.vue`（Milkdown Crepe，`card`/`ghost` 两种样式，200ms 防抖，提交前必须先调 `flush()`；`focus()` 将光标移至末尾）、`RecurringFields.vue`、`RecurringEndFields.vue`、`WeekdayPicker.vue`、`TaskBadges.vue`、`TagInput.vue`、`PriorityPicker.vue`、`SmartParseHint.vue`、`ChecklistProgress.vue`、`TaskBatchBar.vue`、`ListBatchBar.vue`、`Pagination.vue`、`StatsBarChart.vue`。
 - **工具与纯函数模块**（含同名 `*.spec.ts` 单测）：
   - 接口与类型：`src/api.ts`（全部 Tauri `invoke` 封装）、`src/types.ts`。
-  - 业务纯函数：`navigation.ts`（页签与侧边栏分组）、`settingsTabs.ts`（设置分页）、`emoji.ts`（聊天表情）、`timeline.ts`、`calendar.ts`、`tasks.ts`、`stickies.ts`、`stats.ts`、`recurring.ts`、`nlp.ts`、`search.ts`（多词为“且”，`#标签` / `@项目` 前缀匹配）、`due.ts`、`reorder.ts`、`selection.ts`、`records.ts`、`retention.ts`、`todoSticky.ts`、`pagination.ts`、`attentionEffect.ts`、`cloudMode.ts`、`syncStatus.ts`、`quietHours.ts`、`keyboard.ts`、`modalStack.ts`、`notificationSound.ts`、`chat.ts`、`quadrant.ts`、`focus.ts`、`review.ts`、`localApi.ts`（本地接口接入配置文本）、`changelog.ts`（更新日志）。
+  - 业务纯函数：`navigation.ts`（页签与侧边栏分组）、`settingsTabs.ts`（设置分页）、`emoji.ts`（聊天表情）、`timeline.ts`、`calendar.ts`、`tasks.ts`、`stickies.ts`、`stats.ts`、`recurring.ts`、`nlp.ts`、`search.ts`（多词为“且”，`#标签` / `@项目` 前缀匹配）、`due.ts`、`reorder.ts`、`selection.ts`、`records.ts`、`retention.ts`、`todoSticky.ts`、`pagination.ts`、`attentionEffect.ts`、`cloudMode.ts`、`syncStatus.ts`、`quietHours.ts`、`keyboard.ts`、`modalStack.ts`、`notificationSound.ts`、`chat.ts`、`quadrant.ts`、`focus.ts`、`review.ts`、`localApi.ts`（本地接口接入配置文本）、`changelog.ts`（更新日志）、`qrLogin.ts`（扫码登录：二维码矩阵转 SVG 路径、状态文案、按服务端时钟差算倒计时，v3.2.7）。
   - 编辑器与基础工具：`markdown.ts`、`markdownBaseline.ts`、`noteTextColor.ts`（便签文字颜色）、`stickyStrikeThrough.ts`（删除线移底）、`clipboard.ts`、`format.ts`、`weekdays.ts`、`shortcut.ts`、`safeStorage.ts`、`startupError.ts`、`update.ts`。
   - `src/styles.css`：全部窗口共用的全局样式表与主题设计令牌；组件私有样式写在 `.vue` 内。
 
 ### 2. 共享核心与云端服务（Rust Workspace：`Cargo.toml`）
-- **`crates/core/`**（`task_reminder_core`）：客户端与服务端共享的模型（`models.rs`）、强类型枚举（`kinds.rs`）、LWW 冲突裁决（`lww.rs`）、REST/同步/更新包协议 DTO（`protocol.rs`）、后台权限点与角色规则（`permissions.rs`）、Web 后台 DTO（`console.rs`）、聊天协议与校验（`chat.rs`）与 SemVer 比较（`version.rs`）。
+- **`crates/core/`**（`task_reminder_core`）：客户端与服务端共享的模型（`models.rs`）、强类型枚举（`kinds.rs`）、LWW 冲突裁决（`lww.rs`）、REST/同步/更新包协议 DTO（`protocol.rs`）、后台权限点与角色规则（`permissions.rs`）、Web 后台 DTO（`console.rs`）、聊天协议与校验（`chat.rs`）、扫码登录协议（`qr_login.rs`，v3.2.7）与 SemVer 比较（`version.rs`）。
 - **`server/`**（`task_reminder_server`）：Axum + Tokio + SQLx (MySQL 8.0) 单体云端服务。
-  - `src/main.rs`（`serve` 与 `admin` CLI 应急子命令）、`src/config.rs`（环境变量配置）、`src/bootstrap.rs`（启动自动迁移与初始管理员创建）、`src/auth.rs`（Argon2id、JWT、Refresh Token、按权限点鉴权的 `AuthUser`、发布令牌 `ReleaseAdmin`、来源信息 `ClientMeta`）、`src/audit.rs`（审计日志写入、查看合并与保留期清理）、`src/limiter.rs`（登录失败限流）、`src/events.rs`（进程内 SSE 广播中心，兼在线状态判定）、`src/routes/`（`system`、`auth`、`sync`、`admin`（账号）、`roles`、`sessions`、`console`（概览与审计查询）、`data`（业务数据维护）、`chat/`（在线聊天）、`updates` 与 `updates/upload.rs`）。
+  - `src/main.rs`（`serve` 与 `admin` CLI 应急子命令）、`src/config.rs`（环境变量配置）、`src/bootstrap.rs`（启动自动迁移与初始管理员创建）、`src/auth.rs`（Argon2id、JWT、Refresh Token、按权限点鉴权的 `AuthUser`、发布令牌 `ReleaseAdmin`、来源信息 `ClientMeta`）、`src/audit.rs`（审计日志写入、查看合并与保留期清理）、`src/limiter.rs`（登录失败限流）、`src/events.rs`（进程内 SSE 广播中心，兼在线状态判定）、`src/qr_login.rs`（扫码登录会话中心 `QrLoginHub`，v3.2.7）、`src/routes/`（`system`、`auth`、`qr_login`（扫码登录）、`sync`、`admin`（账号）、`roles`、`sessions`、`console`（概览与审计查询）、`data`（业务数据维护）、`chat/`（在线聊天）、`updates` 与 `updates/upload.rs`）。
   - `server/migrations/`：MySQL 迁移脚本（由 `sqlx::migrate!` 在服务启动时自动执行）。
   - `server/Dockerfile`：多阶段构建（`rust:1-bookworm` → `debian:bookworm-slim`），以非 root 用户 `appuser` 运行，内置 `/var/lib/task-reminder/updates` 持久化目录。
   - `server/tests/`：MySQL 集成测试（涵盖认证、账号管理、同步合并、更新包托管与在线聊天）。
@@ -44,6 +44,7 @@
 - **与客户端、服务端镜像完全解耦**：桌面端不得出现任何指向后台的入口、链接或地址；`server/Dockerfile` 与镜像工作流不构建、不托管后台。
 - 结构：`src/api/`（`client.ts` 统一请求、401 自动续期、`authorizedFetch` 读原始流；`endpoints.ts` 全部接口）、`src/composables/`（`useAuth` 令牌只存内存 + 刷新令牌存 `sessionStorage`、`usePagedList`、`useSelection`、`useBatchAction`、`useConfirm`、`useToast`、`useTheme`、`useChatConsole`）、`src/views/`（概览、账号、账号详情、角色、数据维护、更新包、审计、在线聊天（v3.2.5，以当前账号收发 + 事件调试面板）、聊天文件（v3.2.6，权限点 `chat_files.manage`）、个人中心、登录、强制改密）、`src/components/data/`（待办、循环提醒、提醒记录、回收站面板）、`src/utils/`（纯函数 + `*.spec.ts`）。
 - 设计令牌维护在 `admin-web/src/styles/tokens.css`，命名与取值同 `src/styles.css`（改桌面端令牌时同步）。
+- 与桌面端共用的纯函数（v3.2.7）：`admin-web/src/utils/emoji.ts`、`utils/qrLogin.ts` 只是转出 `src/emoji.ts`、`src/qrLogin.ts`，构建时一起打包；这两个文件不得引用 Tauri 或桌面端其他模块。后台聊天图片 / 文件：`utils/chatFiles.ts`（类型预判、大小校验、`crypto.subtle` 不可用时跳过秒传）、`utils/chatMedia.ts`（图片按 SHA-256 缓存成 `data:` 地址）、`components/ChatAttachment.vue`、`ChatEmojiPicker.vue`、`QrLoginPanel.vue`。
 - 构建时 `VITE_API_BASE_URL` 指定接口前缀（默认 `/api/v1`，由 Nginx 反向代理）；后台登录的设备 ID 以 `web-console-` 开头（服务端据此审计后台登录）。
 - **部署以 `docs/guide/admin-web-deploy.md` 为准**：线上挂在 Nginx 子路径 `/task-admin/`，打包必须用 `VITE_API_BASE_URL=./api/v1 pnpm admin:build`（默认的 `/api/v1` 会把请求发到站点根路径），包内容为 `dist/` 下的文件（`tar -czf … -C admin-web/dist .`）。事件流 `/task-admin/api/v1/sync/events` 须单独关闭 Nginx 缓冲（v3.2.5 在线聊天依赖）。部署的 CSP 为 `img-src 'self' data:`，后台显示接口取回的图片要转成 `data:` 地址（不要用 `blob:`）。改动部署方式时同步更新该指南。
 
@@ -53,7 +54,7 @@
   - `db/`：`mod.rs`（双库句柄管理：本机设置固定在主库 `taskreminder.db`，业务库按模式切换至 `taskreminder.db` 或 `accounts/<user_id>.db`）、`tasks`、`recurring`、`records`、`sticky`、`settings`、`tombstones`、`import`、`labels`、`cloud_sync`、`time_sessions`、`migrations`、`tests`。
   - `src-tauri/migrations/`：SQLite 迁移脚本；新增后必须在 `db/migrations.rs` 的 `migration_scripts()` 中登记，新增同步列还须同步登记到 `sync_schema.rs` 的 `SYNC_TABLES`（单测会校验一致）。
   - `sync/`（`mod.rs`、`merge.rs`、`tests.rs`）：SQLite 行级 LWW 合并（供本地备份恢复与模式切换合并复用）；`sync_schema.rs` 定义同步表与列的前向兼容规则。
-- **云端同步引擎**：`cloud/chat_files.rs`（聊天图片与文件，v3.2.6：SHA-256 秒传 → 上传、按哈希缓存到 `<数据目录>/cache/chat-files`（500 MB 修剪）、“正在输入”上报）；`cloud/mod.rs`（登录、写穿防抖 Push、游标 Pull、SSE 实时通知、双模式切换合并、管理员账号接口）；`cloud/token.rs`（访问令牌缓存与刷新，v3.2.3）；`cloud/chat.rs`（聊天 REST 代理、`event: chat` 分发与新消息提醒判定）；`chat_alert.rs`（聊天新消息合并卡片、节流与托盘闪动，v3.2.4）；`cloud/sse.rs`（事件流增量解析）；`http.rs`（统一的 `reqwest` + `rustls/ring` 客户端构造器）；`secrets.rs`（系统凭据库，存放云端 Refresh Token）。
+- **云端同步引擎**：`cloud/qr_login.rs`（扫码登录，v3.2.7：轮询令牌只留在 Rust 内存，确认后与密码登录共用 `finish_login`）；`cloud/chat_files.rs`（聊天图片与文件，v3.2.6：SHA-256 秒传 → 上传、按哈希缓存到 `<数据目录>/cache/chat-files`（500 MB 修剪）、“正在输入”上报）；`cloud/mod.rs`（登录、写穿防抖 Push、游标 Pull、SSE 实时通知、双模式切换合并、管理员账号接口）；`cloud/token.rs`（访问令牌缓存与刷新，v3.2.3）；`cloud/chat.rs`（聊天 REST 代理、`event: chat` 分发与新消息提醒判定）；`chat_alert.rs`（聊天新消息合并卡片、节流与托盘闪动，v3.2.4）；`cloud/sse.rs`（事件流增量解析）；`http.rs`（统一的 `reqwest` + `rustls/ring` 客户端构造器）；`secrets.rs`（系统凭据库，存放云端 Refresh Token）。
 - **提醒、窗口与系统能力**：
   - `scheduler.rs`、`notification_queue.rs`、`attention.rs`、`recurrence.rs`、`quiet_hours.rs`、`time.rs`。
   - `focus.rs`（专注计时，v3.2.2）、`review.rs`（下班时间触发回顾，v3.2.2）。
@@ -220,6 +221,12 @@
 - **审计**：后台写操作、数据查看（同一操作者对同一账号 30 分钟合并一条）与导出、后台登录（设备 ID 前缀 `web-console-`）与登录失败锁定均写 `audit_logs`（`audit::record`，失败只记日志不影响业务）；保留期 `AUDIT_RETENTION_DAYS`。
 - **新增服务端环境变量**：`REFRESH_TOKEN_REUSE_GRACE_HOURS`（默认 24，v3.2.3）、`ADMIN_DATA_ACCESS_ENABLED`（默认 `true`）、`BUSINESS_TIMEZONE`（默认 `Asia/Shanghai`）、`AUDIT_RETENTION_DAYS`（默认 180）、`TRUST_PROXY_HEADERS`（默认 `false`，仅经可信代理访问时开启）。集成测试构造 `ServerConfig` 时需补齐这些字段，构造状态用 `AppState::new`。
 
+### 0.1 扫码登录（v3.2.7）
+- **谁来扫**：已登录的手机 App（独立项目）扫桌面端登录框或后台登录页上的二维码并在手机上确认；对接说明以 `docs/guide/qr-login-mobile.md` 为准，改接口时同步更新。
+- **两把钥匙**：二维码内容 `taskreminder://qr-login?v=1&code=<随机码>` 只含 `code`（不含服务器地址与令牌）；取令牌要用只发给发起方的 `pollToken`。服务端 `QrLoginHub` 只存二者的 SHA-256，会话 2 分钟、一次性，只在内存（重启即失效）；确认后在发起方下一次轮询时才经 `auth::issue_login` 建会话并返回令牌，随即删除会话。
+- **规则**：只有扫码的账号能确认；设备 ID 以 `web-console-` 开头的发起方是后台登录，扫码与确认都校验 `console.access`；`poll` 对不存在 / 令牌不符 / 已取走一律返回 `expired`。创建按 IP、手机端操作按账号限流（`qr_create_limiter` / `qr_mobile_limiter`）。
+- **客户端**：只有健康接口 `authFeatures` 含 `auth.qr` 时显示“扫码登录”；桌面端 `pollToken` 不交给前端；倒计时用 `qrClockSkew` 换算成本机时间；关闭登录框或切回密码登录时调 `cancel`。二维码颜色用令牌 `--qr-bg` / `--qr-fg`（任何主题都是浅底深码）。
+
 ### 1. 双模式存储、云端同步与数据一致性
 - **双库隔离（v3.0.0）**：本机设备级设置（`settings` 表）始终存放在主库 `taskreminder.db`，不受模式与账号切换影响；业务库在本地模式指向 `taskreminder.db`，在云端模式热切换至 `accounts/<user_id>.db`。模式切换合并完成后，原 `taskreminder.db` 保留不动，并记录 `last_merged_account_id` 防止跨账号串号。
 - **墓碑机制**：业务删除与定期清理一律写入 `deleted_at` + `updated_at`，禁止直接 `DELETE`；仅 `purge_expired_tombstones` 按保留期（本地 7 天，云端同步 60 天）物理删除。回收站“永久删除”（`expire_tombstones`）须把 `deleted_at` 设为 `EXPIRED_TOMBSTONE_TIME` 并刷新 `updated_at`。
@@ -260,6 +267,7 @@
   - 默认颜色“绿色”仅为前端显示规则（`resolveStickyColor`），库里仍存空字符串。
 - **保存时机**：关闭/完成便签前经 `saveBeforeClose`（失焦让输入法上屏 → `flush()` 编辑器 → 立即保存）；窗口失焦/隐藏时立即保存。`save_sticky_note_content` / `update_sticky_note_title` 不改 `sticky_is_open`。
 - **记事便签（v3.2.5）**：同步列 `tasks.is_note`（1 = 记事、NULL = 待办，读写都规范成这两种，0 与 NULL 不算变化），协议 `SyncTaskRow.is_note: Presence<bool>`，只经 `set_task_note` / `create_sticky_note(isNote)` 写入。记事不进入便签集合（`todoStickyItems`）与 `useAppData().tasks`（待办、今天、四象限、日历、统计）；需要包含记事时用 `activeTasks`（搜索、标签管理、便签页）。便签集合输入框没写时间时截止时间默认 17:30（`defaultTodoDue`）；便签上清除截止时间走 `update_sticky_note_due`（同时清除多次提醒点）。
+- **优先级与加急（v3.2.7）**：便签集合每行显示优先级标记（点击或右键修改），便签窗口标题前显示优先级与“急”标记（点击弹出菜单），记事便签不显示。只改优先级用 `set_task_priority`（不要用 `set_task_quadrant` 带上可能过期的加急值）；`set_task_priority` / `set_task_urgent` / `set_task_quadrant` 都会发 `sticky-note-changed`，已打开的便签经 `syncNoteMeta` 刷新 `priority` / `urgent`（`StickyNote` 模型含这两个字段）。
 - **便签集合（`sticky-todo-list`，界面名称 v3.2.3 起为“便签集合”）**：窗口状态与颜色存本机 `settings.todo_sticky_state`（JSON）；双击打开便签；拖拽排序用鼠标事件实现（不要用 HTML5 原生拖放，会被 Windows WebView 文件拖放拦截）；加急存同步列 `tasks.urgent`（仅 `set_task_urgent` 写入）。
 - **编辑器格式（v3.0.1）**：文字换色由 `src/noteTextColor.ts` 定义自定义 mark，删除线移底由 `src/stickyStrikeThrough.ts` 的 ProseMirror 插件维护；“一键复制”通过 `markdownToCopyText` 生成纯文本。
 

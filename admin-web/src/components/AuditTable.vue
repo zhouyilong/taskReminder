@@ -88,8 +88,9 @@ function summarize(log: AuditLogEntry): string {
   }
   if (log.action === "data.record.cleanup") return `清理 ${formatBusinessTime(String(s.before))} 之前 · ${s.affected} 条`;
   if (log.action === "auth.console_login") {
-    return `${s.deviceName ?? ""}${s.hasConsoleAccess === false ? " · 无后台权限，已拒绝" : ""}`;
+    return `${s.method === "qr" ? "扫码 · " : ""}${s.deviceName ?? ""}${s.hasConsoleAccess === false ? " · 无后台权限，已拒绝" : ""}`;
   }
+  if (log.action === "auth.qr_login") return String(s.deviceName ?? "");
   if (log.action === "data.export") return `待办 ${s.tasks} · 循环 ${s.recurringTasks} · 记录 ${s.reminderRecords}`;
   if (log.action === "session.revoke") return `下线 ${s.revoked} 台设备`;
   if (log.action.startsWith("release.")) return `v${s.version ?? ""} ${s.platform ?? ""}`;

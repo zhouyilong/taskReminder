@@ -1,7 +1,7 @@
 {
   "name": "task-reminder-admin-web",
   "private": true,
-  "version": "3.2.6",
+  "version": "3.2.7",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "markdown-it": "^14.1.0",
+    "uqr": "0.1.2",
     "vue": "3.5.27",
     "vue-router": "^4.5.0"
   },

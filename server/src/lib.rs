@@ -8,6 +8,7 @@ pub mod config;
 pub mod error;
 pub mod events;
 pub mod limiter;
+pub mod qr_login;
 pub mod routes;
 pub mod state;
 

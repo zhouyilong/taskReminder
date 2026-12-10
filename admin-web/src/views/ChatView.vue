@@ -43,7 +43,13 @@
           </ul>
         </aside>
 
-        <div class="chat-main">
+        <div
+          class="chat-main"
+          @dragenter="handleDrag"
+          @dragover="handleDrag"
+          @dragleave="handleDragLeave"
+          @drop="handleDrop"
+        >
           <template v-if="activeConversation">
             <header class="chat-main-header">
               <span class="cell-title">{{ conversationTitle(activeConversation) }}</span>
@@ -69,33 +75,92 @@
                   <span v-if="message.recalledAt" class="faint">消息已撤回</span>
                   <template v-else>
                     <span v-if="message.replyTo" class="msg-quote">引用 {{ message.replyTo.senderName }}：{{ message.replyTo.recalled ? "已撤回" : message.replyTo.content }}</span>
-                    <span class="msg-text">{{ messageText(message) }}</span>
+                    <ChatAttachment
+                      v-if="message.msgType === 'image' || message.msgType === 'file'"
+                      :key="`${message.id}-${message.attachment?.sha256 ?? ''}`"
+                      :message="message"
+                      @preview="preview = $event"
+                    />
+                    <span v-else class="msg-text">{{ messageText(message) }}</span>
                   </template>
                 </div>
               </div>
               <div v-for="item in pending" :key="item.clientMsgId" class="msg is-mine is-pending">
                 <div class="msg-meta">
-                  <span>{{ item.status === "sending" ? "发送中…" : "发送失败" }}</span>
+                  <span>{{ pendingLabel(item) }}</span>
                   <span v-if="item.error" class="danger-text">{{ item.error }}</span>
                   <template v-if="item.status === 'failed'">
                     <button class="msg-action" type="button" @click="retry(item.clientMsgId)">重试</button>
                     <button class="msg-action" type="button" @click="discard(item.clientMsgId)">放弃</button>
                   </template>
                 </div>
-                <div class="msg-body"><span class="msg-text">{{ item.content }}</span></div>
+                <div class="msg-body">
+                  <span v-if="item.kind === 'text'" class="msg-text">{{ item.content }}</span>
+                  <span v-else class="msg-pending-file">
+                    <Icon name="files" :size="16" />
+                    {{ item.kind === "image" ? "[图片]" : "[文件]" }} {{ item.content }}
+                    <span v-if="item.file" class="faint">· {{ formatBytes(item.file.size) }}</span>
+                  </span>
+                </div>
               </div>
               <div v-if="!messages.length && !pending.length" class="muted chat-list-empty">{{ loadingMessages ? "加载中…" : "还没有消息" }}</div>
             </div>
             <form class="chat-composer" @submit.prevent="submit">
-              <textarea
-                v-model="draft"
-                class="textarea"
-                rows="2"
-                placeholder="输入消息，Enter 发送，Shift+Enter 换行"
-                @keydown.enter.exact.prevent="submit"
-              />
-              <button class="btn btn-primary" type="submit" :disabled="!draft.trim()">发送</button>
+              <div class="composer-tools">
+                <div class="emoji-anchor">
+                  <button
+                    class="tool-btn"
+                    :class="{ 'is-active': emojiOpen }"
+                    type="button"
+                    title="表情"
+                    aria-label="表情"
+                    :aria-expanded="emojiOpen"
+                    @mousedown.stop
+                    @click="emojiOpen = !emojiOpen"
+                  >
+                    <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                      <circle cx="12" cy="12" r="9" />
+                      <path d="M8.5 14.5a4.5 4.5 0 0 0 7 0" />
+                      <line x1="9" y1="9.5" x2="9.01" y2="9.5" />
+                      <line x1="15" y1="9.5" x2="15.01" y2="9.5" />
+                    </svg>
+                  </button>
+                  <ChatEmojiPicker v-if="emojiOpen" @select="insertEmoji" />
+                </div>
+                <template v-if="filesSupported">
+                  <button class="tool-btn" type="button" title="发送图片" aria-label="发送图片" @click="imageInput?.click()">
+                    <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                      <rect x="3" y="4" width="18" height="16" rx="2" />
+                      <circle cx="9" cy="10" r="2" />
+                      <path d="M21 16l-5-5-9 9" />
+                    </svg>
+                  </button>
+                  <button class="tool-btn" type="button" title="发送文件" aria-label="发送文件" @click="fileInput?.click()">
+                    <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M21 11.5l-8.5 8.5a5 5 0 0 1-7-7L14 4.5a3.5 3.5 0 0 1 5 5L10.5 18a2 2 0 0 1-3-3l7.5-7.5" />
+                    </svg>
+                  </button>
+                  <span class="faint tool-hint">{{ limitHint }}</span>
+                  <input ref="imageInput" class="hidden-input" type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/bmp" multiple @change="pickFiles" />
+                  <input ref="fileInput" class="hidden-input" type="file" multiple @change="pickFiles" />
+                </template>
+              </div>
+              <div class="composer-row">
+                <textarea
+                  ref="textarea"
+                  v-model="draft"
+                  class="textarea"
+                  rows="2"
+                  aria-label="消息内容"
+                  :placeholder="filesSupported ? '输入消息，Enter 发送，Shift+Enter 换行；可粘贴截图或拖入文件' : '输入消息，Enter 发送，Shift+Enter 换行'"
+                  @keydown.enter.exact.prevent="submit"
+                  @keydown.esc="emojiOpen = false"
+                  @paste="handlePaste"
+                />
+                <button class="btn btn-primary" type="submit" :disabled="!draft.trim()">发送</button>
+              </div>
             </form>
+            <div v-if="dragging" class="drop-mask">松开即可发送到当前会话</div>
           </template>
           <div v-else class="muted chat-placeholder">选择左侧会话，或发起私聊</div>
         </div>
@@ -135,6 +200,10 @@
       </section>
     </template>
 
+    <Modal :open="Boolean(preview)" :title="preview?.name ?? ''" size="lg" @close="preview = null">
+      <img v-if="preview" :src="preview.url" :alt="preview.name" class="preview-image" />
+    </Modal>
+
     <Modal :open="groupOpen" title="新建群聊" @close="groupOpen = false">
       <form id="group-form" class="form-grid" @submit.prevent="submitGroup">
         <label class="field span-2">
@@ -160,19 +229,26 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onBeforeUnmount, ref, watch } from "vue";
+import ChatAttachment from "../components/ChatAttachment.vue";
+import ChatEmojiPicker from "../components/ChatEmojiPicker.vue";
+import Icon from "../components/Icon.vue";
 import Modal from "../components/Modal.vue";
 import { useAuth } from "../composables/useAuth";
-import { useChatConsole } from "../composables/useChatConsole";
+import { useChatConsole, type PendingMessage } from "../composables/useChatConsole";
 import { useToast } from "../composables/useToast";
 import type { ChatConversationKind } from "../types";
 import { conversationTitle, messagePreview, messageText } from "../utils/chat";
-import { formatDateTime } from "../utils/format";
+import { pastedName } from "../utils/chatFiles";
+import { insertAt } from "../utils/emoji";
+import { formatBytes, formatDateTime } from "../utils/format";
 
 const { user } = useAuth();
 const toast = useToast();
 const {
   currentUserId,
   enabled,
+  filesSupported,
+  fileLimits,
   loadError,
   conversations,
   contacts,
@@ -192,6 +268,7 @@ const {
   openConversation,
   loadOlder,
   send,
+  sendFiles,
   retry,
   discard,
   recall,
@@ -258,7 +335,83 @@ const submit = async () => {
   const text = draft.value;
   if (!text.trim()) return;
   draft.value = "";
+  emojiOpen.value = false;
   await send(text);
+};
+
+// ---------- 表情、图片与文件（v3.2.7） ----------
+const textarea = ref<HTMLTextAreaElement | null>(null);
+const imageInput = ref<HTMLInputElement | null>(null);
+const fileInput = ref<HTMLInputElement | null>(null);
+const emojiOpen = ref(false);
+const dragging = ref(false);
+const preview = ref<{ url: string; name: string } | null>(null);
+
+const limitHint = computed(() =>
+  fileLimits.value
+    ? `图片 ≤ ${formatBytes(fileLimits.value.imageMaxBytes)}，文件 ≤ ${formatBytes(fileLimits.value.fileMaxBytes)}`
+    : ""
+);
+
+const closeEmoji = () => (emojiOpen.value = false);
+window.addEventListener("mousedown", closeEmoji);
+onBeforeUnmount(() => window.removeEventListener("mousedown", closeEmoji));
+
+const insertEmoji = async (emoji: string) => {
+  const el = textarea.value;
+  const next = insertAt(draft.value, emoji, el?.selectionStart ?? draft.value.length, el?.selectionEnd ?? draft.value.length);
+  draft.value = next.text;
+  await nextTick();
+  el?.focus();
+  el?.setSelectionRange(next.cursor, next.cursor);
+};
+
+const pendingLabel = (item: PendingMessage) =>
+  item.status === "uploading" ? "上传中…" : item.status === "sending" ? "发送中…" : "发送失败";
+
+const queueFiles = async (files: File[]) => {
+  if (!files.length || !activeId.value) return;
+  if (!filesSupported.value) {
+    toast.error("云端服务版本过旧，不支持发送图片与文件");
+    return;
+  }
+  const errors = await sendFiles(files);
+  for (const message of errors) toast.error(message);
+};
+
+const pickFiles = (event: Event) => {
+  const input = event.target as HTMLInputElement;
+  const files = Array.from(input.files ?? []);
+  input.value = "";
+  void queueFiles(files);
+};
+
+const handlePaste = (event: ClipboardEvent) => {
+  const files = Array.from(event.clipboardData?.files ?? []);
+  if (!files.length || !filesSupported.value) return;
+  event.preventDefault();
+  const now = new Date();
+  void queueFiles(files.map((file) => (file.name && file.name !== "image.png" ? file : new File([file], pastedName(file.type, now), { type: file.type }))));
+};
+
+const hasFiles = (event: DragEvent) => Array.from(event.dataTransfer?.types ?? []).includes("Files");
+
+const handleDrag = (event: DragEvent) => {
+  if (!hasFiles(event) || !filesSupported.value || !activeId.value) return;
+  event.preventDefault();
+  dragging.value = true;
+};
+
+const handleDragLeave = (event: DragEvent) => {
+  const target = event.currentTarget as HTMLElement;
+  if (!target.contains(event.relatedTarget as Node | null)) dragging.value = false;
+};
+
+const handleDrop = (event: DragEvent) => {
+  if (!hasFiles(event)) return;
+  event.preventDefault();
+  dragging.value = false;
+  void queueFiles(Array.from(event.dataTransfer?.files ?? []));
 };
 
 const startDirect = async (peerUserId: string) => {
@@ -504,17 +657,100 @@ onMounted(() => void load());
   cursor: pointer;
 }
 
+.chat-main {
+  position: relative;
+}
+
 .chat-composer {
   display: flex;
-  align-items: flex-end;
-  gap: 8px;
-  padding: 10px 16px;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 16px 10px;
   border-top: 1px solid var(--border);
 }
 
-.chat-composer .textarea {
+.composer-tools {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.emoji-anchor {
+  position: relative;
+}
+
+.tool-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.tool-btn svg {
+  width: 18px;
+  height: 18px;
+}
+
+.tool-btn:hover,
+.tool-btn.is-active {
+  background: var(--bg-hover);
+  color: var(--primary-text);
+}
+
+.tool-hint {
+  margin-left: 8px;
+  font-size: var(--font-meta);
+}
+
+.hidden-input {
+  display: none;
+}
+
+.composer-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.composer-row .textarea {
   flex: 1;
   resize: vertical;
+}
+
+.msg-pending-file {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.drop-mask {
+  position: absolute;
+  inset: 8px;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px dashed var(--primary);
+  border-radius: var(--radius-sm);
+  background: var(--primary-soft);
+  color: var(--primary-text);
+  font-weight: var(--weight-semibold);
+  pointer-events: none;
+}
+
+.preview-image {
+  display: block;
+  max-width: 100%;
+  max-height: 70vh;
+  margin: 0 auto;
+  object-fit: contain;
 }
 
 .chat-placeholder {

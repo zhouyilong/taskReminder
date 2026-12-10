@@ -4,6 +4,7 @@ pub mod chat;
 pub mod chat_files;
 pub mod console;
 pub mod data;
+pub mod qr_login;
 pub mod roles;
 pub mod sessions;
 pub mod sync;
@@ -51,6 +52,12 @@ pub fn build_router(state: AppState) -> Router {
         .route("/auth/me", get(auth::me))
         .route("/auth/password", put(auth::change_password))
         .route("/auth/profile", put(auth::update_profile))
+        .route("/auth/qr/sessions", post(qr_login::create_session))
+        .route("/auth/qr/poll", post(qr_login::poll))
+        .route("/auth/qr/cancel", post(qr_login::cancel))
+        .route("/auth/qr/scan", post(qr_login::scan))
+        .route("/auth/qr/confirm", post(qr_login::confirm))
+        .route("/auth/qr/reject", post(qr_login::reject))
         .route("/auth/sessions", get(sessions::my_sessions))
         .route("/auth/sessions/{sid}", delete(sessions::revoke_my_session))
         // 同步与 SSE

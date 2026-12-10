@@ -5,6 +5,7 @@
 
 mod chat;
 mod console;
+mod qr_login;
 mod refresh_grace;
 mod sync_compat;
 mod updates;

@@ -256,6 +256,17 @@ pub struct AdminChatFileStats {
     /// 图片与文件的大小上限（字节）。
     pub image_max_bytes: u64,
     pub file_max_bytes: u64,
+    /// v3.2.7：图片占用的空间。
+    #[serde(default)]
+    pub image_bytes: i64,
+    /// v3.2.7：近 7 天上传的文件数与大小。
+    #[serde(default)]
+    pub recent_count: i64,
+    #[serde(default)]
+    pub recent_bytes: i64,
+    /// v3.2.7：最近一次上传时间（UTC RFC 3339）。
+    #[serde(default)]
+    pub last_uploaded_at: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

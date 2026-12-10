@@ -1,7 +1,7 @@
 {
   "name": "task-reminder-tauri",
   "private": true,
-  "version": "3.2.6",
+  "version": "3.2.7",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -23,6 +23,7 @@
     "remark-gfm": "^4.0.1",
     "remark-parse": "^11.0.0",
     "unified": "^11.0.5",
+    "uqr": "0.1.2",
     "vue": "3.5.27"
   },
   "devDependencies": {

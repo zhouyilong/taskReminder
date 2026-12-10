@@ -135,10 +135,39 @@
             </svg>
           </button>
           <span v-if="item.urgent" class="todo-sticky-urgent-badge" title="加急">急</span>
+          <button
+            v-if="item.priority"
+            class="todo-sticky-priority"
+            :class="`is-p${item.priority}`"
+            type="button"
+            :aria-label="`优先级${priorityLabel(item.priority)}，点击修改`"
+            :title="`优先级：${priorityLabel(item.priority)}（点击修改）`"
+            @mousedown.stop
+            @dblclick.stop
+            @click.stop="openPriorityMenu($event, item)"
+          >
+            {{ priorityLabel(item.priority) }}
+          </button>
           <span class="todo-sticky-text">{{ item.title }}</span>
           <span v-if="item.when" class="todo-sticky-when">
             {{ item.when }}<template v-if="item.countdown"> · {{ item.countdown }}</template>
           </span>
+          <button
+            v-if="!item.priority"
+            class="todo-sticky-urgent-toggle todo-sticky-priority-toggle"
+            type="button"
+            :aria-label="`设置优先级：${item.title}`"
+            title="设置优先级"
+            @mousedown.stop
+            @dblclick.stop
+            @click.stop="openPriorityMenu($event, item)"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true" stroke="currentColor" fill="none" stroke-width="2" stroke-linecap="round">
+              <line x1="6" y1="18" x2="6" y2="14"></line>
+              <line x1="12" y1="18" x2="12" y2="10"></line>
+              <line x1="18" y1="18" x2="18" y2="6"></line>
+            </svg>
+          </button>
           <button
             class="todo-sticky-urgent-toggle"
             :class="{ active: item.urgent }"
@@ -183,15 +212,35 @@
         @mousedown.stop
         @contextmenu.prevent.stop
       >
-        <button class="todo-sticky-menu-item" type="button" role="menuitem" @click="copyRowTitle">复制标题</button>
-        <button class="todo-sticky-menu-item" type="button" role="menuitem" @click="openRowNote">打开便签</button>
-        <button
-          class="todo-sticky-menu-item"
-          type="button"
-          role="menuitem"
-          title="转为记事：不再作为待办，仍可在主界面便签页和桌面上查看"
-          @click="moveRowToNotes"
-        >移出便签集合</button>
+        <div class="todo-sticky-menu-priority" role="group" aria-label="优先级">
+          <span class="todo-sticky-menu-label">优先级</span>
+          <div class="todo-sticky-menu-choices">
+            <button
+              v-for="value in STICKY_PRIORITY_CHOICES"
+              :key="value"
+              class="todo-sticky-menu-choice"
+              :class="[`is-p${value}`, { active: rowMenu.item.priority === value }]"
+              type="button"
+              role="menuitemradio"
+              :aria-checked="rowMenu.item.priority === value"
+              @click="setRowPriority(value)"
+            >
+              {{ priorityLabel(value) }}
+            </button>
+          </div>
+        </div>
+        <template v-if="rowMenu.mode === 'full'">
+          <div class="todo-sticky-menu-divider" role="separator"></div>
+          <button class="todo-sticky-menu-item" type="button" role="menuitem" @click="copyRowTitle">复制标题</button>
+          <button class="todo-sticky-menu-item" type="button" role="menuitem" @click="openRowNote">打开便签</button>
+          <button
+            class="todo-sticky-menu-item"
+            type="button"
+            role="menuitem"
+            title="转为记事：不再作为待办，仍可在主界面便签页和桌面上查看"
+            @click="moveRowToNotes"
+          >移出便签集合</button>
+        </template>
       </div>
       <div v-if="message" class="todo-sticky-toast" :class="{ 'is-error': messageIsError }" role="status">{{ message }}</div>
     </article>
@@ -208,7 +257,14 @@ import { errorMessage } from "./format";
 import { safeStorage } from "./safeStorage";
 import { planReorder } from "./reorder";
 import { STICKY_COLOR_OPTIONS, resolveStickyColor, stickyColorClass, stickyDotClass as dotClass } from "./stickies";
-import { dropIndexAt, parseTodoInput, todoStickyItems, todoStickySummary, type TodoStickyItem } from "./todoSticky";
+import { STICKY_PRIORITY_CHOICES, priorityLabel } from "./tasks";
+import {
+  dropIndexAt,
+  parseTodoInput,
+  todoStickyItems,
+  todoStickySummary,
+  type TodoStickyItem
+} from "./todoSticky";
 import type { AppSettings, Task, TodoStickyState, UiStatePayload } from "./types";
 
 // @tauri-apps/api 未导出该类型，这里按 startResizeDragging 的参数定义同名联合类型。
@@ -378,25 +434,56 @@ const openItem = (item: TodoStickyItem) => {
 };
 
 // 右键菜单（v2.2.8）：复制标题、打开便签。点击别处、Esc、滚动或窗口失焦时关闭。
-const rowMenu = reactive({ x: 0, y: 0, item: null as TodoStickyItem | null });
+// v3.2.7：点优先级标记时只显示优先级选项（mode = "priority"）。
+const rowMenu = reactive({ x: 0, y: 0, item: null as TodoStickyItem | null, mode: "full" as "full" | "priority" });
 const rowMenuRef = ref<HTMLElement | null>(null);
 
 const closeRowMenu = () => {
   rowMenu.item = null;
 };
 
-const openRowMenu = async (event: MouseEvent, item: TodoStickyItem) => {
+const openPriorityMenu = (event: MouseEvent, item: TodoStickyItem) => {
+  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+  void openRowMenu(event, item, "priority", { x: rect.left, y: rect.bottom + 4 });
+};
+
+// 改优先级（v3.2.7）：先改界面再写库，失败时还原。
+const setRowPriority = async (priority: number) => {
+  const item = rowMenu.item;
+  closeRowMenu();
+  if (!item || item.priority === priority) return;
+  const id = item.task.id;
+  const previous = item.task.priority ?? 0;
+  const patch = (value: number) => {
+    tasks.value = tasks.value.map(task => (task.id === id ? { ...task, priority: value } : task));
+  };
+  patch(priority);
+  try {
+    await api.setTaskPriority(id, priority);
+  } catch (error) {
+    patch(previous);
+    showMessage(`修改优先级失败：${errorMessage(error)}`, true);
+  }
+};
+
+const openRowMenu = async (
+  event: MouseEvent,
+  item: TodoStickyItem,
+  mode: "full" | "priority" = "full",
+  at: { x: number; y: number } = { x: event.clientX, y: event.clientY }
+) => {
   colorMenuOpen.value = false;
   rowMenu.item = item;
-  rowMenu.x = event.clientX;
-  rowMenu.y = event.clientY;
+  rowMenu.mode = mode;
+  rowMenu.x = at.x;
+  rowMenu.y = at.y;
   // 靠近窗口右边、下边时向左、向上展开，不超出窗口。
   await nextTick();
   const menu = rowMenuRef.value;
   if (!menu) return;
   const margin = 4;
-  rowMenu.x = Math.max(margin, Math.min(event.clientX, window.innerWidth - menu.offsetWidth - margin));
-  rowMenu.y = Math.max(margin, Math.min(event.clientY, window.innerHeight - menu.offsetHeight - margin));
+  rowMenu.x = Math.max(margin, Math.min(at.x, window.innerWidth - menu.offsetWidth - margin));
+  rowMenu.y = Math.max(margin, Math.min(at.y, window.innerHeight - menu.offsetHeight - margin));
 };
 
 const copyRowTitle = async () => {
@@ -966,6 +1053,67 @@ onBeforeUnmount(() => {
   opacity: 0;
 }
 
+/* 优先级（v3.2.7）：标题前的“高 / 中 / 低”标记，点击修改；没有优先级时悬停显示旗标按钮。 */
+.todo-sticky-priority {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: calc(3px * var(--sticky-ui-scale));
+  height: calc(18px * var(--sticky-ui-scale));
+  padding: 0 calc(5px * var(--sticky-ui-scale));
+  border: 1px solid transparent;
+  border-radius: calc(5px * var(--sticky-ui-scale));
+  font: inherit;
+  font-size: calc(11px * var(--sticky-ui-scale));
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  transition: filter 0.12s ease, border-color 0.12s ease;
+}
+
+.todo-sticky-priority::before {
+  content: "";
+  width: calc(5px * var(--sticky-ui-scale));
+  height: calc(5px * var(--sticky-ui-scale));
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.todo-sticky-priority:hover,
+.todo-sticky-priority:focus-visible {
+  border-color: currentColor;
+  outline: none;
+}
+
+.todo-sticky-priority.is-p1 {
+  background: var(--primary-soft);
+  color: var(--primary-text);
+}
+
+.todo-sticky-priority.is-p2 {
+  background: var(--warning-soft);
+  color: var(--warning-text);
+}
+
+.todo-sticky-priority.is-p3 {
+  background: var(--danger-soft);
+  color: var(--danger-text);
+}
+
+.todo-sticky-row.is-checked .todo-sticky-priority {
+  opacity: 0.5;
+}
+
+.todo-sticky-text + .todo-sticky-priority-toggle {
+  margin-left: auto;
+}
+
+.todo-sticky-priority-toggle:hover,
+.todo-sticky-priority-toggle:focus-visible {
+  color: var(--warning-text);
+  background: var(--warning-soft);
+}
+
 /* 行的进出与换位动画：完成后淡出并收起，新添加的淡入，拖动排序后平移到新位置。 */
 .todo-row-move {
   transition: transform 0.22s ease;
@@ -1128,6 +1276,84 @@ onBeforeUnmount(() => {
   background: var(--sticky-paper-top);
   box-shadow: var(--shadow-float);
   animation: menu-in 0.13s cubic-bezier(0.2, 0.9, 0.3, 1.1);
+}
+
+.todo-sticky-menu-priority {
+  display: flex;
+  flex-direction: column;
+  gap: calc(4px * var(--sticky-ui-scale));
+  padding: calc(4px * var(--sticky-ui-scale)) calc(6px * var(--sticky-ui-scale)) calc(6px * var(--sticky-ui-scale));
+}
+
+.todo-sticky-menu-label {
+  color: var(--sticky-text-muted);
+  font-size: calc(11px * var(--sticky-ui-scale));
+  font-weight: 600;
+}
+
+.todo-sticky-menu-choices {
+  display: flex;
+  gap: calc(4px * var(--sticky-ui-scale));
+}
+
+.todo-sticky-menu-choice {
+  flex: 1;
+  min-width: calc(28px * var(--sticky-ui-scale));
+  height: calc(24px * var(--sticky-ui-scale));
+  padding: 0 calc(6px * var(--sticky-ui-scale));
+  border: 1px solid var(--sticky-border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--sticky-text);
+  font: inherit;
+  font-size: calc(12px * var(--sticky-ui-scale));
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.todo-sticky-menu-choice:hover,
+.todo-sticky-menu-choice:focus-visible {
+  background: var(--sticky-control-hover);
+  outline: none;
+}
+
+.todo-sticky-menu-choice.is-p3 {
+  color: var(--danger-text);
+}
+
+.todo-sticky-menu-choice.is-p2 {
+  color: var(--warning-text);
+}
+
+.todo-sticky-menu-choice.is-p1 {
+  color: var(--primary-text);
+}
+
+.todo-sticky-menu-choice.active.is-p3 {
+  border-color: var(--danger-border);
+  background: var(--danger-soft);
+}
+
+.todo-sticky-menu-choice.active.is-p2 {
+  border-color: var(--warning-border);
+  background: var(--warning-soft);
+}
+
+.todo-sticky-menu-choice.active.is-p1 {
+  border-color: var(--primary-border);
+  background: var(--primary-soft);
+}
+
+.todo-sticky-menu-choice.active.is-p0 {
+  border-color: var(--sticky-text-faint);
+  background: var(--sticky-control-hover);
+}
+
+.todo-sticky-menu-divider {
+  height: 1px;
+  margin: 2px 4px 4px;
+  background: var(--sticky-border);
 }
 
 .todo-sticky-menu-item {

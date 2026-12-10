@@ -35,6 +35,13 @@ pub const ORPHAN_GRACE_HOURS: i64 = 24;
 /// 一次批量删除的上限。
 const MAX_BATCH: usize = 200;
 
+/// 统计“近期上传”的天数（v3.2.7）。
+const RECENT_DAYS: i64 = 7;
+
+fn recent_cutoff() -> NaiveDateTime {
+    Utc::now().naive_utc() - Duration::days(RECENT_DAYS)
+}
+
 fn grace_cutoff() -> NaiveDateTime {
     Utc::now().naive_utc() - Duration::hours(ORPHAN_GRACE_HOURS)
 }
@@ -53,13 +60,20 @@ pub async fn stats(
                 CAST(COALESCE(SUM({REF_COUNT} = 0), 0) AS SIGNED) AS orphan_count,
                 CAST(COALESCE(SUM(IF({REF_COUNT} = 0, f.size, 0)), 0) AS SIGNED) AS orphan_bytes,
                 CAST(COALESCE(SUM({REF_COUNT} = 0 AND f.last_uploaded_at < ?), 0) AS SIGNED) AS cleanable_count,
-                CAST(COALESCE(SUM(IF({REF_COUNT} = 0 AND f.last_uploaded_at < ?, f.size, 0)), 0) AS SIGNED) AS cleanable_bytes
+                CAST(COALESCE(SUM(IF({REF_COUNT} = 0 AND f.last_uploaded_at < ?, f.size, 0)), 0) AS SIGNED) AS cleanable_bytes,
+                CAST(COALESCE(SUM(IF(f.kind = 'image', f.size, 0)), 0) AS SIGNED) AS image_bytes,
+                CAST(COALESCE(SUM(f.created_at >= ?), 0) AS SIGNED) AS recent_count,
+                CAST(COALESCE(SUM(IF(f.created_at >= ?, f.size, 0)), 0) AS SIGNED) AS recent_bytes,
+                MAX(f.last_uploaded_at) AS last_uploaded_at
          FROM chat_files f"
     ))
     .bind(grace_cutoff())
     .bind(grace_cutoff())
+    .bind(recent_cutoff())
+    .bind(recent_cutoff())
     .fetch_one(&state.pool)
     .await?;
+    let last_uploaded_at: Option<NaiveDateTime> = row.try_get("last_uploaded_at")?;
     Ok(Json(AdminChatFileStats {
         total_count: row.try_get("total_count")?,
         total_bytes: row.try_get("total_bytes")?,
@@ -70,6 +84,10 @@ pub async fn stats(
         cleanable_bytes: row.try_get("cleanable_bytes")?,
         image_max_bytes: state.config.chat_image_max_bytes,
         file_max_bytes: state.config.chat_file_max_bytes,
+        image_bytes: row.try_get("image_bytes")?,
+        recent_count: row.try_get("recent_count")?,
+        recent_bytes: row.try_get("recent_bytes")?,
+        last_uploaded_at: last_uploaded_at.map(format_utc_datetime),
     }))
 }
 
