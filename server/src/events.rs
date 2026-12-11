@@ -5,6 +5,7 @@ use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::Duration;
 
 use task_reminder_core::chat::ChatEventPayload;
+use task_reminder_core::inventory::InventoryEventPayload;
 use task_reminder_core::protocol::SyncEventPayload;
 use task_reminder_core::workbench::WorkbenchEventPayload;
 use tokio::sync::broadcast;
@@ -21,6 +22,8 @@ pub enum ServerEvent {
     Chat(ChatEventPayload),
     /// 工作台目录有改动（SSE event 名 `workbench`，v3.2.8），发给全部在线账号。
     Workbench(WorkbenchEventPayload),
+    /// 物品收纳空间有改动（SSE event 名 `inventory`，v3.2.9），只发给该空间成员。
+    Inventory(InventoryEventPayload),
 }
 
 type Channels = HashMap<String, broadcast::Sender<ServerEvent>>;
@@ -152,6 +155,16 @@ impl EventHub {
         for user_id in user_ids {
             if let Some(sender) = map.get(user_id) {
                 let _ = sender.send(ServerEvent::Chat(payload.clone()));
+            }
+        }
+    }
+
+    /// 发给指定账号（收纳空间成员）。
+    pub fn publish_to_users(&self, user_ids: &[String], event: ServerEvent) {
+        let map = self.read();
+        for user_id in user_ids {
+            if let Some(sender) = map.get(user_id) {
+                let _ = sender.send(event.clone());
             }
         }
     }

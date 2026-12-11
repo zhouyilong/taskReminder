@@ -69,7 +69,10 @@
           </div>
           <div class="wb-fav-grid">
             <button v-for="app in favoriteApps" :key="app.key" type="button" class="wb-fav-tile" :title="app.description" @click="openApp(app.key)">
-              <AppIcon :icon="app.icon" :color="app.color" :size="52" />
+              <span class="wb-icon-wrap">
+                <AppIcon :icon="app.icon" :color="app.color" :size="52" />
+                <span v-if="badgeText(app.key)" class="wb-badge" :aria-label="`${badgeText(app.key)} 项需关注`">{{ badgeText(app.key) }}</span>
+              </span>
               <span class="wb-fav-tile-name">{{ app.name }}</span>
             </button>
             <button type="button" class="wb-fav-tile is-add" @click="favoritesOpen = true">
@@ -116,7 +119,10 @@
         <div class="wb-grid">
           <div v-for="app in shownApps" :key="app.key" class="wb-card">
             <button type="button" class="wb-card-main" @click="openApp(app.key)">
-              <AppIcon :icon="app.icon" :color="app.color" :size="44" />
+              <span class="wb-icon-wrap">
+                <AppIcon :icon="app.icon" :color="app.color" :size="44" />
+                <span v-if="badgeText(app.key)" class="wb-badge" :aria-label="`${badgeText(app.key)} 项需关注`">{{ badgeText(app.key) }}</span>
+              </span>
               <span class="wb-card-text">
                 <span class="wb-card-name">{{ app.name }}</span>
                 <span class="wb-card-desc">{{ app.description }}</span>
@@ -196,6 +202,7 @@ const {
   openApp,
   closeApp,
   goHome,
+  badgeText,
 } = useWorkbench();
 const { isCloudMode } = useCloud();
 const cloudMode = computed(() => isCloudMode.value);
@@ -624,8 +631,34 @@ onActivated(() => {
   flex: none;
 }
 
+.wb-icon-wrap {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+}
+
+.wb-badge {
+  position: absolute;
+  top: -6px;
+  right: -8px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border: 2px solid var(--bg-surface);
+  border-radius: 10px;
+  background: var(--danger);
+  color: #fff;
+  font-size: 11px;
+  font-weight: var(--weight-bold);
+  line-height: 14px;
+  text-align: center;
+}
+
 .wb-app-host {
+  display: flex;
   min-height: 0;
+  flex: 1 0 auto;
+  flex-direction: column;
 }
 
 .wb-removed {

@@ -69,7 +69,7 @@ pub fn prune_cache(dir: &Path, limit: u64, keep: &str) -> std::io::Result<u64> {
 }
 
 /// 本机缓存中已有且内容完整的文件。
-fn read_cached(path: &Path, sha256: &str) -> Option<Vec<u8>> {
+pub(super) fn read_cached(path: &Path, sha256: &str) -> Option<Vec<u8>> {
     let bytes = std::fs::read(path).ok()?;
     if sha256_hex(&bytes) == sha256 {
         Some(bytes)
@@ -79,12 +79,18 @@ fn read_cached(path: &Path, sha256: &str) -> Option<Vec<u8>> {
     }
 }
 
-fn write_cache(dir: &Path, sha256: &str, bytes: &[u8]) -> std::io::Result<()> {
+/// 写入缓存并按 `limit` 修剪（聊天 500 MB，收纳照片 300 MB）。
+pub(super) fn write_cache(
+    dir: &Path,
+    sha256: &str,
+    bytes: &[u8],
+    limit: u64,
+) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
     let tmp = dir.join(format!("{sha256}.part"));
     std::fs::write(&tmp, bytes)?;
     std::fs::rename(&tmp, dir.join(sha256))?;
-    let _ = prune_cache(dir, CACHE_LIMIT_BYTES, sha256);
+    let _ = prune_cache(dir, limit, sha256);
     Ok(())
 }
 
@@ -96,7 +102,7 @@ impl CloudSyncService {
     }
 
     /// 发送带访问令牌的请求，401 时换新令牌重发一次。`build` 每次都重新构造请求体。
-    async fn authed_send<F>(&self, build: F) -> Result<reqwest::Response, AppError>
+    pub(super) async fn authed_send<F>(&self, build: F) -> Result<reqwest::Response, AppError>
     where
         F: Fn(&reqwest::Client, &str, &str) -> reqwest::RequestBuilder,
     {
@@ -154,7 +160,7 @@ impl CloudSyncService {
 
         // 缓存一份：自己发的图片不必再下载一次。
         if let Ok(dir) = self.chat_cache_dir() {
-            let _ = write_cache(&dir, &sha256, &bytes);
+            let _ = write_cache(&dir, &sha256, &bytes, CACHE_LIMIT_BYTES);
         }
         let resp = self
             .authed_send(|client, base, token| {
@@ -253,7 +259,7 @@ impl CloudSyncService {
         if !ok {
             return Err(AppError::Sync("文件校验失败，请重试".to_string()));
         }
-        if let Err(err) = write_cache(&dir, &sha256, &bytes) {
+        if let Err(err) = write_cache(&dir, &sha256, &bytes, CACHE_LIMIT_BYTES) {
             eprintln!("[chat] 缓存聊天文件失败: {}", err);
         }
         Ok(bytes)
@@ -289,7 +295,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let a = b"aaaa".to_vec();
         let sha_a = sha256_hex(&a);
-        write_cache(dir.path(), &sha_a, &a).unwrap();
+        write_cache(dir.path(), &sha_a, &a, CACHE_LIMIT_BYTES).unwrap();
         assert_eq!(read_cached(&dir.path().join(&sha_a), &sha_a), Some(a));
         // 内容被改坏的缓存会被丢弃。
         std::fs::write(dir.path().join(&sha_a), b"bad").unwrap();

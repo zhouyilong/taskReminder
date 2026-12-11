@@ -21,7 +21,7 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates tzdata curl \
     && rm -rf /var/lib/apt/lists/* \
     && useradd -r -u 10001 -s /usr/sbin/nologin appuser \
-    && install -d -o appuser -g appuser -m 0750 /var/lib/task-reminder/updates /var/lib/task-reminder/chat-files
+    && install -d -o appuser -g appuser -m 0750 /var/lib/task-reminder/updates /var/lib/task-reminder/chat-files /var/lib/task-reminder/inventory-files
 
 COPY --from=builder /usr/local/bin/task-reminder-server /usr/local/bin/task-reminder-server
 

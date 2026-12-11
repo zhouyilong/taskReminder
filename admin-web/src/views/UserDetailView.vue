@@ -45,6 +45,13 @@
           <dd>{{ formatBusinessTime(summary.lastUpdatedAt) }}</dd>
           <dt>同步序列号</dt>
           <dd class="mono">{{ summary.syncSeq }}</dd>
+          <dt>物品收纳</dt>
+          <dd>
+            <span v-if="!summary.inventoryFamilies?.length" class="faint">未加入家庭</span>
+            <span v-for="family in summary.inventoryFamilies ?? []" :key="family.spaceId" class="chip">
+              {{ family.name }} · {{ family.role === "owner" ? "管理员" : "成员" }} · {{ family.memberCount }} 人
+            </span>
+          </dd>
         </dl>
       </section>
       <section v-else class="card card-body">

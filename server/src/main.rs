@@ -62,6 +62,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 config.chat_retention_days,
             );
             let addr = config.server_addr.clone();
+            task_reminder_server::routes::inventory::spawn_cleanup_task(
+                pool.clone(),
+                config.clone(),
+            );
             task_reminder_server::audit::spawn_retention_task(
                 pool.clone(),
                 config.audit_retention_days,

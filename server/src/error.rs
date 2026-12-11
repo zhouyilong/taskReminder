@@ -25,6 +25,9 @@ pub enum ServerError {
     Conflict(String),
     #[error("{0}")]
     PayloadTooLarge(String),
+    /// 增量游标已过期（收纳墓碑已清理，v3.2.9），客户端须重新加载快照。
+    #[error("{0}")]
+    Gone(String),
     #[error("{0}")]
     TooManyRequests(String),
     #[error("数据库错误: {0}")]
@@ -43,6 +46,7 @@ impl ServerError {
             Self::NotFound(_) => (StatusCode::NOT_FOUND, "NOT_FOUND"),
             Self::Conflict(_) => (StatusCode::CONFLICT, "CONFLICT"),
             Self::PayloadTooLarge(_) => (StatusCode::PAYLOAD_TOO_LARGE, "PAYLOAD_TOO_LARGE"),
+            Self::Gone(_) => (StatusCode::GONE, "GONE"),
             Self::TooManyRequests(_) => (StatusCode::TOO_MANY_REQUESTS, "TOO_MANY_REQUESTS"),
             Self::Database(_) => (StatusCode::INTERNAL_SERVER_ERROR, "DATABASE_ERROR"),
             Self::Internal(_) => (StatusCode::INTERNAL_SERVER_ERROR, "INTERNAL_ERROR"),

@@ -468,6 +468,8 @@ pub async fn delete_user(
         ));
     }
 
+    // 物品收纳（v3.2.9）：删除个人空间，他管理的家庭转给最早加入的成员（没有成员则解散）。
+    crate::routes::inventory::handle_user_deleted(&mut tx, &target_id).await?;
     // 外键 ON DELETE CASCADE 会原子级联删除 user_sessions / tasks / recurring_tasks / reminder_records。
     sqlx::query("DELETE FROM users WHERE id = ?")
         .bind(&target_id)

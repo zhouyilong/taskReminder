@@ -267,6 +267,7 @@ pub async fn summary(
         trash_record_count: row.try_get("trash_record_count")?,
         last_updated_at: Some(last_updated_at).filter(|v| !v.is_empty()),
         sync_seq: row.try_get("sync_seq")?,
+        inventory_families: crate::routes::inventory::user_families(&state.pool, &user_id).await?,
     }))
 }
 

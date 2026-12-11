@@ -1318,6 +1318,9 @@ fn to_sse_event(event: ServerEvent) -> Event {
         ServerEvent::Workbench(payload) => Event::default()
             .event("workbench")
             .data(serde_json::to_string(&payload).unwrap_or_else(|_| "{}".to_string())),
+        ServerEvent::Inventory(payload) => Event::default()
+            .event("inventory")
+            .data(serde_json::to_string(&payload).unwrap_or_else(|_| "{}".to_string())),
     }
 }
 

@@ -54,6 +54,8 @@ pub const WORKBENCH_ICONS: &[&str] = &[
     "terminal",
     "gift",
     "star",
+    // v3.2.9
+    "box",
 ];
 
 /// 应用色板（深浅主题各有一套令牌 `--app-<色>-bg` / `--app-<色>-fg`）。
@@ -187,6 +189,19 @@ pub const BUILTIN_APPS: &[BuiltinApp] = &[
         featured: false,
         default_published: true,
         since_version: "3.2.8",
+    },
+    BuiltinApp {
+        key: "inventory",
+        name: "物品收纳",
+        description: "记录东西放在哪，家人一起查找",
+        keywords: &["收纳", "物品", "找东西", "家庭", "到期", "wpsn"],
+        category: "life",
+        icon: "box",
+        color: "amber",
+        sort_order: 5,
+        featured: true,
+        default_published: true,
+        since_version: "3.2.9",
     },
 ];
 

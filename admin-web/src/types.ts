@@ -99,6 +99,24 @@ export interface AdminOverview {
   recurringCount: number;
   recordCount: number;
   latestReleases: OverviewRelease[];
+  /** v3.2.9 物品收纳统计（服务端关闭收纳或旧服务端时没有）。 */
+  inventory?: InventoryStats;
+}
+
+export interface InventoryStats {
+  personalSpaces: number;
+  familySpaces: number;
+  items: number;
+  photoFiles: number;
+  photoBytes: number;
+}
+
+/** 账号所在的收纳家庭（v3.2.9，不含物品内容）。 */
+export interface UserFamilyInfo {
+  spaceId: string;
+  name: string;
+  role: string;
+  memberCount: number;
 }
 
 export interface UserDataSummary {
@@ -112,6 +130,7 @@ export interface UserDataSummary {
   trashRecordCount: number;
   lastUpdatedAt: string | null;
   syncSeq: number;
+  inventoryFamilies?: UserFamilyInfo[];
 }
 
 export interface TaskRow {

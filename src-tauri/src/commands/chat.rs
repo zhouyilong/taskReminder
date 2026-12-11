@@ -245,7 +245,7 @@ pub struct PickedChatFile {
 
 const IMAGE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "bmp"];
 
-fn main_dialog(app: &AppHandle) -> tauri_plugin_dialog::FileDialogBuilder<tauri::Wry> {
+pub(crate) fn main_dialog(app: &AppHandle) -> tauri_plugin_dialog::FileDialogBuilder<tauri::Wry> {
     use tauri::Manager;
     use tauri_plugin_dialog::DialogExt;
     let dialog = app.dialog().file();

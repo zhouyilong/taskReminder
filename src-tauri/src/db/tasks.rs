@@ -136,6 +136,19 @@ impl DbManager {
         tags: &[String],
         due_at: &str,
     ) -> Result<Option<Task>, AppError> {
+        self.create_generated_todo(id, description, "", tags, due_at)
+    }
+
+    /// 按确定的 ID 生成一条待办（循环提醒到点、物品收纳“加入待办”共用）：
+    /// 已有这一行（含已完成、已删除的墓碑）时不再生成，返回 `None`。
+    pub fn create_generated_todo(
+        &self,
+        id: &str,
+        description: &str,
+        sticky_content: &str,
+        tags: &[String],
+        due_at: &str,
+    ) -> Result<Option<Task>, AppError> {
         let mut conn = self.get_conn()?;
         let tx = conn.transaction()?;
         let exists: Option<i64> = tx
@@ -148,15 +161,15 @@ impl DbManager {
         let tags = tags_to_db(tags);
         tx.execute(
             "INSERT INTO tasks (id, description, type, status, created_at, completed_at, reminder_time, sticky_content, updated_at, deleted_at, tags, priority, project, due_at)
-             VALUES (?, ?, 'ONE_TIME', 'PENDING', ?, NULL, NULL, '', ?, NULL, ?, 0, '', ?)",
-            params![id, description, now, now, tags, due_at],
+             VALUES (?, ?, 'ONE_TIME', 'PENDING', ?, NULL, NULL, ?, ?, NULL, ?, 0, '', ?)",
+            params![id, description, now, sticky_content, now, tags, due_at],
         )?;
         self.mark_pending(&tx, "tasks", id)?;
         tx.commit()?;
         Ok(Some(Task {
             id: id.to_string(),
             description: description.to_string(),
-            sticky_content: None,
+            sticky_content: Some(sticky_content.to_string()).filter(|c| !c.is_empty()),
             task_type: TaskType::OneTime,
             status: TaskStatus::Pending,
             created_at: now.clone(),

@@ -2,6 +2,7 @@
 
 pub mod chat;
 pub mod console;
+pub mod inventory;
 pub mod kinds;
 pub mod lunar;
 pub mod lww;

@@ -33,6 +33,13 @@
         <span class="stat-value">{{ overview.recurringCount }}</span>
         <span class="stat-meta">提醒记录 {{ overview.recordCount }}</span>
       </div>
+      <div v-if="overview.inventory" class="card stat">
+        <span class="stat-label">物品收纳</span>
+        <span class="stat-value">{{ overview.inventory.items }}</span>
+        <span class="stat-meta">
+          家庭 {{ overview.inventory.familySpaces }} · 个人空间 {{ overview.inventory.personalSpaces }} · 照片 {{ overview.inventory.photoFiles }} 张（{{ formatBytes(overview.inventory.photoBytes) }}）
+        </span>
+      </div>
     </div>
 
     <div v-if="overview" class="overview-grid">
@@ -87,7 +94,7 @@ import { API_BASE } from "../api/client";
 import { useAuth } from "../composables/useAuth";
 import { useToast } from "../composables/useToast";
 import type { AdminOverview, PermissionInfo } from "../types";
-import { formatDateTime, formatDuration } from "../utils/format";
+import { formatBytes, formatDateTime, formatDuration } from "../utils/format";
 import { PERM } from "../utils/permissions";
 
 const auth = useAuth();

@@ -4,6 +4,7 @@ pub mod chat;
 pub mod cloud;
 pub mod data;
 pub mod focus;
+pub mod inventory;
 pub mod local_api;
 pub mod notification;
 pub mod recurring;

@@ -96,6 +96,9 @@ pub struct AdminOverview {
     pub recurring_count: i64,
     pub record_count: i64,
     pub latest_releases: Vec<OverviewRelease>,
+    /// v3.2.9：物品收纳统计（关闭收纳时为空）；旧服务端不返回该字段。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inventory: Option<crate::inventory::InventoryStats>,
 }
 
 /// 指定账号的数据概况（`GET /admin/users/{id}/data/summary`）。
@@ -112,6 +115,9 @@ pub struct UserDataSummary {
     pub trash_record_count: i64,
     pub last_updated_at: Option<String>,
     pub sync_seq: i64,
+    /// v3.2.9：账号所在的收纳家庭（不含物品内容）；旧服务端不返回该字段。
+    #[serde(default)]
+    pub inventory_families: Vec<crate::inventory::UserFamilyInfo>,
 }
 
 /// 后台编辑待办与便签（字段省略表示不修改；时间与文本类字段传空字符串表示清空）。

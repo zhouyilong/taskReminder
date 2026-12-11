@@ -116,6 +116,11 @@ pub async fn overview(
         recurring_count,
         record_count,
         latest_releases,
+        inventory: if state.config.inventory_enabled {
+            Some(crate::routes::inventory::admin_stats(&state.pool).await?)
+        } else {
+            None
+        },
     }))
 }
 
