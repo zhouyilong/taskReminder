@@ -27,6 +27,9 @@
         <label class="field-label">结束条件</label>
         <RecurringEndFields :draft="newRecurring" />
       </div>
+      <div class="form-row compact">
+        <RecurringTodoField :draft="newRecurring" :repeat-options-supported="repeatOptionsSupported" />
+      </div>
     </div>
     <div class="task-toolbar">
       <div class="search-field">
@@ -70,6 +73,7 @@
               <td class="col-desc cell-title" :title="task.description">
                 <div class="task-title-cell">
                   <span class="task-title-text">{{ task.description }}</span>
+                  <span v-if="isTodoOnTrigger(task)" class="chip is-warning" title="到点生成便签待办">待办</span>
                   <TaskBadges :task="task" clickable :active-tag="tagFilter" @select-tag="toggleTagFilter" />
                 </div>
               </td>
@@ -117,6 +121,7 @@ import { recurringCountdown } from "../countdown";
 import { useNow } from "../composables/useNow";
 import Pagination from "../components/Pagination.vue";
 import RecurringEndFields from "../components/RecurringEndFields.vue";
+import RecurringTodoField from "../components/RecurringTodoField.vue";
 import RecurringFields from "../components/RecurringFields.vue";
 import TagInput from "../components/TagInput.vue";
 import TaskBadges from "../components/TaskBadges.vue";
@@ -132,6 +137,7 @@ import {
   formatRecurringEnd,
   formatRecurringMode,
   formatRecurringRule,
+  isTodoOnTrigger,
   recurringModeChoices,
   recurringStatus,
   validateRecurringForSave,

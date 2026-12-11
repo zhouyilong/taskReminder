@@ -108,6 +108,7 @@ const ICONS: Record<TabKey, string> = {
   chat: icon('<path d="M5 5h14a1.5 1.5 0 0 1 1.5 1.5v8A1.5 1.5 0 0 1 19 16h-7l-4.5 3.5V16H5a1.5 1.5 0 0 1-1.5-1.5v-8A1.5 1.5 0 0 1 5 5z" /><path d="M8 9.5h8M8 12.5h5" />'),
   quadrant: icon('<rect x="4" y="4" width="7" height="7" rx="1.5" /><rect x="13" y="4" width="7" height="7" rx="1.5" /><rect x="4" y="13" width="7" height="7" rx="1.5" /><rect x="13" y="13" width="7" height="7" rx="1.5" />'),
   focus: icon('<circle cx="12" cy="13" r="7" /><path d="M12 9.5V13l2.5 1.5" /><path d="M10 3h4M12 3v3" />'),
+  workbench: icon('<rect x="4" y="4" width="6.5" height="6.5" rx="1.8" /><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.8" /><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.8" /><path d="M16.75 13.5v6.5M13.5 16.75H20" />'),
   trash: icon('<path d="M4.5 7h15" /><path d="M9.5 7V5h5v2" /><path d="M6.5 7l1 12.5h9l1-12.5" /><path d="M10.5 11v5M13.5 11v5" />'),
 };
 
@@ -124,6 +125,7 @@ const tabInfo = computed<Record<TabKey, Omit<NavTab, "key" | "icon">>>(() => ({
   tasks: { label: "待办事项", badge: tasks.value.length },
   quadrant: { label: "四象限", badge: 0 },
   focus: { label: "专注", badge: focusBadge.value },
+  workbench: { label: "工作台", badge: 0 },
   completed: { label: "已办事项", badge: 0 },
   recurring: { label: "循环提醒", badge: activeRecurringCount.value },
   stickies: { label: "便签", badge: 0 },

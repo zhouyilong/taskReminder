@@ -288,6 +288,17 @@ pub struct NotificationPayload {
     pub point_index: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub point_count: Option<u32>,
+    /// 循环提醒到点生成的便签待办（v3.2.8）；弹窗中显示“已生成便签待办 · 打开”。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generated_todo: Option<GeneratedTodo>,
+}
+
+/// 循环提醒到点生成的便签待办（v3.2.8）。
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GeneratedTodo {
+    pub task_id: String,
+    pub due_at: String,
 }
 
 /// 运行模式与云端同步状态（供标题栏、设置页、登录遮罩展示）。

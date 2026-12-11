@@ -91,6 +91,7 @@ mod tests {
             anniversary: None,
             point_index: None,
             point_count: None,
+            generated_todo: None,
         }
     }
 

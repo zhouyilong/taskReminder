@@ -4,7 +4,9 @@ use clap::{Parser, Subcommand};
 use sqlx::mysql::MySqlPoolOptions;
 use tracing_subscriber::{fmt, layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
 
-use task_reminder_server::bootstrap::{ensure_initial_admin, ensure_public_lobby, run_migrations};
+use task_reminder_server::bootstrap::{
+    ensure_initial_admin, ensure_public_lobby, ensure_workbench_catalog, run_migrations,
+};
 use task_reminder_server::cli::{run_admin_command, AdminCommand};
 use task_reminder_server::config::ServerConfig;
 use task_reminder_server::routes::build_router;
@@ -54,6 +56,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Command::Serve => {
             ensure_initial_admin(&pool, &config).await?;
             ensure_public_lobby(&pool).await?;
+            ensure_workbench_catalog(&pool).await?;
             task_reminder_server::routes::chat::spawn_retention_task(
                 pool.clone(),
                 config.chat_retention_days,

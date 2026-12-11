@@ -13,27 +13,29 @@
   - 快速添加：`quick-add.html` → `src/quickAdd.ts` → `src/QuickAddApp.vue`（标签 `quick-add`，由全局快捷键或托盘打开）。
   - 便签集合（v3.2.3 前叫“待办清单便签”，内部标识沿用 `todo-sticky`）：`sticky-todo-list.html` → `src/stickyTodoList.ts` → `src/StickyTodoListApp.vue`（单例窗口 `sticky-todo-list`，列出未完成待办，双击打开对应便签）。
 - **`src/views/`**（Tab 定义在 `src/navigation.ts`，上次页签存 `localStorage.activeTab`；v3.2.6 起侧边栏按 `NAV_GROUPS` 分组（计划 / 任务 / 工具 + 底部 `NAV_FOOTER`），组折叠状态存 `localStorage.sidebarCollapsedGroups`，当前页所在组不能折叠；新增页签须登记到某个组或底部，单测会校验）：
-  - `TodayView`（今天时间线）、`CalendarView`（月/周视图，支持拖动改期）、`TasksView`（搜索、标签/项目/优先级筛选与排序）、`QuadrantView`（四象限，拖动修改优先级与加急）、`FocusView`（番茄钟、正计时与计时记录）、`CompletedView`、`RecurringView`、`StickiesView`（便签管理）、`RecordsView`、`StatsView`（统计）、`TrashView`（回收站）、`ChatView`（在线聊天，仅云端模式显示入口）。
+  - `TodayView`（今天时间线）、`CalendarView`（月/周视图，支持拖动改期）、`TasksView`（搜索、标签/项目/优先级筛选与排序）、`QuadrantView`（四象限，拖动修改优先级与加急）、`FocusView`（番茄钟、正计时与计时记录）、`CompletedView`、`RecurringView`、`StickiesView`（便签管理）、`RecordsView`、`StatsView`（统计）、`TrashView`（回收站）、`ChatView`（在线聊天，仅云端模式显示入口）、`WorkbenchView`（工作台，v3.2.8，`App.vue` 用 `KeepAlive` 保留）。
 - **`src/composables/`**（模块级单例状态）：
-  - `useAppData`（核心列表、`refreshAll`、`dataVersion`）、`useCloud`（本地/云端运行模式、登录态、同步状态与模式切换流程）、`useSettings`（本机设置草稿与弹窗开关）、`useUpdater`（应用更新状态）、`useUiPrefs`（主题、缩放、透明度、侧边栏）、`useDialogs`（编辑/详情/确认弹窗）、`useItemActions`、`useSmartAdd`（自然语言新建）、`useContextMenu`、`usePagination`、`useNow`、`useSearchPalette`、`useLabelManager`、`useListSelection`（提醒记录与已办多选）、`useChat`（聊天会话、消息缓存、实时事件与断线补拉）、`useFocus`（计时快照与每秒推算）、`useReview`（回顾弹出判断与卡片数据）、`useNavigation`（跨组件请求切换页签）。
+  - `useAppData`（核心列表、`refreshAll`、`dataVersion`）、`useCloud`（本地/云端运行模式、登录态、同步状态与模式切换流程）、`useSettings`（本机设置草稿与弹窗开关）、`useUpdater`（应用更新状态）、`useUiPrefs`（主题、缩放、透明度、侧边栏）、`useDialogs`（编辑/详情/确认弹窗）、`useItemActions`、`useSmartAdd`（自然语言新建）、`useContextMenu`、`usePagination`、`useNow`、`useSearchPalette`、`useLabelManager`、`useListSelection`（提醒记录与已办多选）、`useChat`（聊天会话、消息缓存、实时事件与断线补拉）、`useFocus`（计时快照与每秒推算）、`useReview`（回顾弹出判断与卡片数据）、`useNavigation`（跨组件请求切换页签）、`useWorkbench`（工作台目录、常用、最近使用与已打开标签，按账号分开缓存在本地存储，v3.2.8）。
 - **`src/components/`**（可复用组件）：
   - 外壳与全局弹窗：`AppTitlebar.vue`、`AppSidebar.vue`、`Modal.vue`、`SharedDialogs.vue`（`TaskEditModal`、`RecurringEditModal`、`RecurringTempModal`、详情、确认框、`ContextMenu`）、`SettingsModal.vue`、`DataModal.vue`、`SearchPalette.vue`（`Ctrl+K`）、`TagProjectManager.vue`。
   - 回顾：`ReviewModal.vue`（今日回顾 / 每周回顾卡片，v3.2.2）。
   - 设置分组：`SoftwareUpdateSettings.vue`（软件更新）、`LocalApiSettings.vue`（AI 与本地接口，v3.2.3，改动立即保存）。v3.2.6 起设置弹窗按 `src/settingsTabs.ts` 分页（上次分页存 `localStorage.settingsTab`），外部跳转用 `useSettings().openSettings(分页)`；模板里直接绑定点击事件时要写 `openSettings()`（否则事件对象会被当成分页参数）。
   - 云端与账号：`CloudAuthOverlay.vue`（云端登录拦截层，v3.2.7 起可切换“扫码登录”：`CloudQrLoginPanel.vue` + `QrCode.vue`）、`ModeSwitchModal.vue`（本地/云端切换与合并确认）、`AccountProfileModal.vue`（昵称与改密）、`AdminUsersModal.vue`（管理员账号管理）。
   - 聊天（v3.1.1）：`ChatThread.vue`、`ChatMessageContent.vue`、`ChatContactPicker.vue`、`ChatCreateGroupModal.vue`、`ChatGroupModal.vue`、`ChatSearchPanel.vue`（历史消息搜索，v3.2.4）、`ChatAttachmentView.vue`（图片 / 文件，v3.2.6）、`ChatEmojiPicker.vue`（表情，数据在 `src/emoji.ts`）；样式在 `src/chat.css`（由 `App.vue` 引入）；图片对象 URL 缓存在 `src/chatFileCache.ts`（按 SHA-256 复用，账号切换时清空）。
+  - 工作台（v3.2.8）：`components/workbench/AppIcon.vue`（圆角方块 + `--app-<色>-bg` 色板 + 内置线性图标）、`FavoritesManager.vue`（管理常用）。
   - 更新日志：`ChangelogModal.vue`（v3.2.4，状态在 `useChangelog`，数据由 `src/changelog.ts` 在构建时打包 `docs/release-notes/v*.md`）。
-  - 业务控件：`MarkdownNoteEditor.vue`（Milkdown Crepe，`card`/`ghost` 两种样式，200ms 防抖，提交前必须先调 `flush()`；`focus()` 将光标移至末尾）、`RecurringFields.vue`、`RecurringEndFields.vue`、`WeekdayPicker.vue`、`TaskBadges.vue`、`TagInput.vue`、`PriorityPicker.vue`、`SmartParseHint.vue`、`ChecklistProgress.vue`、`TaskBatchBar.vue`、`ListBatchBar.vue`、`Pagination.vue`、`StatsBarChart.vue`。
+  - 业务控件：`RecurringTodoField.vue`（循环提醒“到点生成便签待办”，v3.2.8）、`MarkdownNoteEditor.vue`（Milkdown Crepe，`card`/`ghost` 两种样式，200ms 防抖，提交前必须先调 `flush()`；`focus()` 将光标移至末尾）、`RecurringFields.vue`、`RecurringEndFields.vue`、`WeekdayPicker.vue`、`TaskBadges.vue`、`TagInput.vue`、`PriorityPicker.vue`、`SmartParseHint.vue`、`ChecklistProgress.vue`、`TaskBatchBar.vue`、`ListBatchBar.vue`、`Pagination.vue`、`StatsBarChart.vue`。
 - **工具与纯函数模块**（含同名 `*.spec.ts` 单测）：
   - 接口与类型：`src/api.ts`（全部 Tauri `invoke` 封装）、`src/types.ts`。
   - 业务纯函数：`navigation.ts`（页签与侧边栏分组）、`settingsTabs.ts`（设置分页）、`emoji.ts`（聊天表情）、`timeline.ts`、`calendar.ts`、`tasks.ts`、`stickies.ts`、`stats.ts`、`recurring.ts`、`nlp.ts`、`search.ts`（多词为“且”，`#标签` / `@项目` 前缀匹配）、`due.ts`、`reorder.ts`、`selection.ts`、`records.ts`、`retention.ts`、`todoSticky.ts`、`pagination.ts`、`attentionEffect.ts`、`cloudMode.ts`、`syncStatus.ts`、`quietHours.ts`、`keyboard.ts`、`modalStack.ts`、`notificationSound.ts`、`chat.ts`、`quadrant.ts`、`focus.ts`、`review.ts`、`localApi.ts`（本地接口接入配置文本）、`changelog.ts`（更新日志）、`qrLogin.ts`（扫码登录：二维码矩阵转 SVG 路径、状态文案、按服务端时钟差算倒计时，v3.2.7）。
   - 编辑器与基础工具：`markdown.ts`、`markdownBaseline.ts`、`noteTextColor.ts`（便签文字颜色）、`stickyStrikeThrough.ts`（删除线移底）、`clipboard.ts`、`format.ts`、`weekdays.ts`、`shortcut.ts`、`safeStorage.ts`、`startupError.ts`、`update.ts`。
+  - 工作台子应用（v3.2.8，`src/workbench/`）：`icons.ts`（图标库与色板，后台经 `admin-web/src/utils/workbenchIcons.ts` 复用，不得引用 Tauri）、`registry.ts`（key → 按需加载的组件）、`catalog.ts`（目录纯函数，单测与 core 清单比对）、`sdk.ts`（子应用只经这里与外部交互：`appStorage`、`copyText`、`workdayFlags`、`secureRandomInt`）、`apps/<key>/`（`XxxApp.vue` + `logic.ts` + 单测，共用样式 `apps/apps.css`，类名 `wba-*`）。
   - `src/styles.css`：全部窗口共用的全局样式表与主题设计令牌；组件私有样式写在 `.vue` 内。
 
 ### 2. 共享核心与云端服务（Rust Workspace：`Cargo.toml`）
-- **`crates/core/`**（`task_reminder_core`）：客户端与服务端共享的模型（`models.rs`）、强类型枚举（`kinds.rs`）、LWW 冲突裁决（`lww.rs`）、REST/同步/更新包协议 DTO（`protocol.rs`）、后台权限点与角色规则（`permissions.rs`）、Web 后台 DTO（`console.rs`）、聊天协议与校验（`chat.rs`）、扫码登录协议（`qr_login.rs`，v3.2.7）与 SemVer 比较（`version.rs`）。
+- **`crates/core/`**（`task_reminder_core`）：客户端与服务端共享的模型（`models.rs`）、强类型枚举（`kinds.rs`）、LWW 冲突裁决（`lww.rs`）、REST/同步/更新包协议 DTO（`protocol.rs`）、后台权限点与角色规则（`permissions.rs`）、Web 后台 DTO（`console.rs`）、聊天协议与校验（`chat.rs`）、扫码登录协议（`qr_login.rs`，v3.2.7）、工作台内置应用清单与协议（`workbench.rs`，v3.2.8）与 SemVer 比较（`version.rs`）。
 - **`server/`**（`task_reminder_server`）：Axum + Tokio + SQLx (MySQL 8.0) 单体云端服务。
-  - `src/main.rs`（`serve` 与 `admin` CLI 应急子命令）、`src/config.rs`（环境变量配置）、`src/bootstrap.rs`（启动自动迁移与初始管理员创建）、`src/auth.rs`（Argon2id、JWT、Refresh Token、按权限点鉴权的 `AuthUser`、发布令牌 `ReleaseAdmin`、来源信息 `ClientMeta`）、`src/audit.rs`（审计日志写入、查看合并与保留期清理）、`src/limiter.rs`（登录失败限流）、`src/events.rs`（进程内 SSE 广播中心，兼在线状态判定）、`src/qr_login.rs`（扫码登录会话中心 `QrLoginHub`，v3.2.7）、`src/routes/`（`system`、`auth`、`qr_login`（扫码登录）、`sync`、`admin`（账号）、`roles`、`sessions`、`console`（概览与审计查询）、`data`（业务数据维护）、`chat/`（在线聊天）、`updates` 与 `updates/upload.rs`）。
+  - `src/main.rs`（`serve` 与 `admin` CLI 应急子命令）、`src/config.rs`（环境变量配置）、`src/bootstrap.rs`（启动自动迁移与初始管理员创建）、`src/auth.rs`（Argon2id、JWT、Refresh Token、按权限点鉴权的 `AuthUser`、发布令牌 `ReleaseAdmin`、来源信息 `ClientMeta`）、`src/audit.rs`（审计日志写入、查看合并与保留期清理）、`src/limiter.rs`（登录失败限流）、`src/events.rs`（进程内 SSE 广播中心，兼在线状态判定）、`src/qr_login.rs`（扫码登录会话中心 `QrLoginHub`，v3.2.7）、`src/routes/`（`system`、`auth`、`qr_login`（扫码登录）、`sync`、`admin`（账号）、`roles`、`sessions`、`console`（概览与审计查询）、`data`（业务数据维护）、`chat/`（在线聊天）、`workbench`（工作台目录、常用与后台上下架，v3.2.8）、`updates` 与 `updates/upload.rs`）。
   - `server/migrations/`：MySQL 迁移脚本（由 `sqlx::migrate!` 在服务启动时自动执行）。
   - `server/Dockerfile`：多阶段构建（`rust:1-bookworm` → `debian:bookworm-slim`），以非 root 用户 `appuser` 运行，内置 `/var/lib/task-reminder/updates` 持久化目录。
   - `server/tests/`：MySQL 集成测试（涵盖认证、账号管理、同步合并、更新包托管与在线聊天）。
@@ -42,7 +44,7 @@
 ### 2.1 云端 Web 管理后台（`admin-web/`，v3.1.0）
 - pnpm workspace 成员，Vue 3 + Vite + vue-router（hash 路由、`base: "./"`），无第三方 UI 库；由维护者构建后自行用 Nginx 部署到**不对外公开的私密机器**（参考配置见 `admin-web/README.md`）。
 - **与客户端、服务端镜像完全解耦**：桌面端不得出现任何指向后台的入口、链接或地址；`server/Dockerfile` 与镜像工作流不构建、不托管后台。
-- 结构：`src/api/`（`client.ts` 统一请求、401 自动续期、`authorizedFetch` 读原始流；`endpoints.ts` 全部接口）、`src/composables/`（`useAuth` 令牌只存内存 + 刷新令牌存 `sessionStorage`、`usePagedList`、`useSelection`、`useBatchAction`、`useConfirm`、`useToast`、`useTheme`、`useChatConsole`）、`src/views/`（概览、账号、账号详情、角色、数据维护、更新包、审计、在线聊天（v3.2.5，以当前账号收发 + 事件调试面板）、聊天文件（v3.2.6，权限点 `chat_files.manage`）、个人中心、登录、强制改密）、`src/components/data/`（待办、循环提醒、提醒记录、回收站面板）、`src/utils/`（纯函数 + `*.spec.ts`）。
+- 结构：`src/api/`（`client.ts` 统一请求、401 自动续期、`authorizedFetch` 读原始流；`endpoints.ts` 全部接口）、`src/composables/`（`useAuth` 令牌只存内存 + 刷新令牌存 `sessionStorage`、`usePagedList`、`useSelection`、`useBatchAction`、`useConfirm`、`useToast`、`useTheme`、`useChatConsole`）、`src/views/`（概览、账号、账号详情、角色、数据维护、更新包、审计、在线聊天（v3.2.5，以当前账号收发 + 事件调试面板）、聊天文件（v3.2.6，权限点 `chat_files.manage`）、工作台应用（v3.2.8，权限点 `workbench.manage`）、个人中心、登录、强制改密）、`src/components/data/`（待办、循环提醒、提醒记录、回收站面板）、`src/utils/`（纯函数 + `*.spec.ts`）。
 - 设计令牌维护在 `admin-web/src/styles/tokens.css`，命名与取值同 `src/styles.css`（改桌面端令牌时同步）。
 - 与桌面端共用的纯函数（v3.2.7）：`admin-web/src/utils/emoji.ts`、`utils/qrLogin.ts` 只是转出 `src/emoji.ts`、`src/qrLogin.ts`，构建时一起打包；这两个文件不得引用 Tauri 或桌面端其他模块。后台聊天图片 / 文件：`utils/chatFiles.ts`（类型预判、大小校验、`crypto.subtle` 不可用时跳过秒传）、`utils/chatMedia.ts`（图片按 SHA-256 缓存成 `data:` 地址）、`components/ChatAttachment.vue`、`ChatEmojiPicker.vue`、`QrLoginPanel.vue`。
 - 构建时 `VITE_API_BASE_URL` 指定接口前缀（默认 `/api/v1`，由 Nginx 反向代理）；后台登录的设备 ID 以 `web-console-` 开头（服务端据此审计后台登录）。
@@ -54,9 +56,9 @@
   - `db/`：`mod.rs`（双库句柄管理：本机设置固定在主库 `taskreminder.db`，业务库按模式切换至 `taskreminder.db` 或 `accounts/<user_id>.db`）、`tasks`、`recurring`、`records`、`sticky`、`settings`、`tombstones`、`import`、`labels`、`cloud_sync`、`time_sessions`、`migrations`、`tests`。
   - `src-tauri/migrations/`：SQLite 迁移脚本；新增后必须在 `db/migrations.rs` 的 `migration_scripts()` 中登记，新增同步列还须同步登记到 `sync_schema.rs` 的 `SYNC_TABLES`（单测会校验一致）。
   - `sync/`（`mod.rs`、`merge.rs`、`tests.rs`）：SQLite 行级 LWW 合并（供本地备份恢复与模式切换合并复用）；`sync_schema.rs` 定义同步表与列的前向兼容规则。
-- **云端同步引擎**：`cloud/qr_login.rs`（扫码登录，v3.2.7：轮询令牌只留在 Rust 内存，确认后与密码登录共用 `finish_login`）；`cloud/chat_files.rs`（聊天图片与文件，v3.2.6：SHA-256 秒传 → 上传、按哈希缓存到 `<数据目录>/cache/chat-files`（500 MB 修剪）、“正在输入”上报）；`cloud/mod.rs`（登录、写穿防抖 Push、游标 Pull、SSE 实时通知、双模式切换合并、管理员账号接口）；`cloud/token.rs`（访问令牌缓存与刷新，v3.2.3）；`cloud/chat.rs`（聊天 REST 代理、`event: chat` 分发与新消息提醒判定）；`chat_alert.rs`（聊天新消息合并卡片、节流与托盘闪动，v3.2.4）；`cloud/sse.rs`（事件流增量解析）；`http.rs`（统一的 `reqwest` + `rustls/ring` 客户端构造器）；`secrets.rs`（系统凭据库，存放云端 Refresh Token）。
+- **云端同步引擎**：`cloud/workbench.rs`（工作台目录与常用，SSE `workbench` 转发为 `workbench-changed`，v3.2.8）；`cloud/qr_login.rs`（扫码登录，v3.2.7：轮询令牌只留在 Rust 内存，确认后与密码登录共用 `finish_login`）；`cloud/chat_files.rs`（聊天图片与文件，v3.2.6：SHA-256 秒传 → 上传、按哈希缓存到 `<数据目录>/cache/chat-files`（500 MB 修剪）、“正在输入”上报）；`cloud/mod.rs`（登录、写穿防抖 Push、游标 Pull、SSE 实时通知、双模式切换合并、管理员账号接口）；`cloud/token.rs`（访问令牌缓存与刷新，v3.2.3）；`cloud/chat.rs`（聊天 REST 代理、`event: chat` 分发与新消息提醒判定）；`chat_alert.rs`（聊天新消息合并卡片、节流与托盘闪动，v3.2.4）；`cloud/sse.rs`（事件流增量解析）；`http.rs`（统一的 `reqwest` + `rustls/ring` 客户端构造器）；`secrets.rs`（系统凭据库，存放云端 Refresh Token）。
 - **提醒、窗口与系统能力**：
-  - `scheduler.rs`、`notification_queue.rs`、`attention.rs`、`recurrence.rs`、`quiet_hours.rs`、`time.rs`。
+  - `scheduler.rs`、`notification_queue.rs`、`attention.rs`、`recurrence/`（`mod.rs`、`extended.rs`、`todo.rs`：到点生成便签待办，v3.2.8）、`quiet_hours.rs`、`time.rs`。
   - `focus.rs`（专注计时，v3.2.2）、`review.rs`（下班时间触发回顾，v3.2.2）。
   - `local_api/`（本地接口，v3.2.3）：`mod.rs`（服务启停、令牌、最近调用与 `logs/local-api.log`）、`http.rs`（前置校验、REST、MCP）、`tools.rs`（工具定义、权限与执行，`Backend` 抽象便于单测）、`backend.rs`（调用界面同款 Tauri 命令）、`query.rs`（搜索、筛选、日程等纯函数）。
   - `windows/`（`mod.rs`、`sticky.rs`、`placement.rs`、`todo_sticky.rs`）、`quick_add.rs`、`tray.rs`、`shortcuts.rs`、`autostart.rs`、`single_instance.rs`、`paths.rs`、`backup.rs`、`maintenance.rs`。
@@ -227,6 +229,12 @@
 - **规则**：只有扫码的账号能确认；设备 ID 以 `web-console-` 开头的发起方是后台登录，扫码与确认都校验 `console.access`；`poll` 对不存在 / 令牌不符 / 已取走一律返回 `expired`。创建按 IP、手机端操作按账号限流（`qr_create_limiter` / `qr_mobile_limiter`）。
 - **客户端**：只有健康接口 `authFeatures` 含 `auth.qr` 时显示“扫码登录”；桌面端 `pollToken` 不交给前端；倒计时用 `qrClockSkew` 换算成本机时间；关闭登录框或切回密码登录时调 `cancel`。二维码颜色用令牌 `--qr-bg` / `--qr-fg`（任何主题都是浅底深码）。
 
+### 0.2 工作台与子应用（v3.2.8）
+- **内置清单是唯一来源**：`crates/core/src/workbench.rs` 的 `BUILTIN_APPS` / `BUILTIN_CATEGORIES`。新增子应用要同时：在清单登记（`since_version` 写首发版本）、在 `src/workbench/registry.ts` 注册组件、图标只用 `WORKBENCH_ICONS` 里的（新增图标要同时改 core 与 `src/workbench/icons.ts`），单测会比对三者。
+- **服务端登记**：启动时 `bootstrap::ensure_workbench_catalog` 只插入 `workbench_seeds` 里没有的项——后台改过、删过的不会被写回；不要在迁移里写死应用数据。后台每次改动在同一事务里加 `workbench_meta.catalog_version`，提交后 `events.publish_all(ServerEvent::Workbench)`，并写审计。
+- **客户端**：目录 = 服务端已上架 ∩ 本机注册表 ∩ `minClientVersion` 满足；本地模式与旧服务端用 `WorkbenchCatalog::builtin()`。常用在云端模式（服务端声明 `workbench.prefs`）跟账号存服务端，`PUT` 整体覆盖；目录缓存、常用待推送、最近使用存前端本地存储，键带账号（`local` / `cloud:<用户 ID>`）。
+- **子应用约束**：只经 `src/workbench/sdk.ts` 与外部交互，不直接 `invoke`；需要后端能力时在 `sdk.ts` 加白名单方法；本机数据只用 `appStorage`（不进业务库、不同步、不进备份）。
+
 ### 1. 双模式存储、云端同步与数据一致性
 - **双库隔离（v3.0.0）**：本机设备级设置（`settings` 表）始终存放在主库 `taskreminder.db`，不受模式与账号切换影响；业务库在本地模式指向 `taskreminder.db`，在云端模式热切换至 `accounts/<user_id>.db`。模式切换合并完成后，原 `taskreminder.db` 保留不动，并记录 `last_merged_account_id` 防止跨账号串号。
 - **墓碑机制**：业务删除与定期清理一律写入 `deleted_at` + `updated_at`，禁止直接 `DELETE`；仅 `purge_expired_tombstones` 按保留期（本地 7 天，云端同步 60 天）物理删除。回收站“永久删除”（`expire_tombstones`）须把 `deleted_at` 设为 `EXPIRED_TOMBSTONE_TIME` 并刷新 `updated_at`。
@@ -253,6 +261,7 @@
   - 到达结束条件（`ends_on` / `remaining_count`）时，所有修改 `next_trigger` 的路径都必须调用 `apply_end_condition` 写入 `is_paused = 1`；剩余次数仅在 `advance_after_trigger` 真正触发时扣减，跳过本次不扣。
   - 临时提醒（`temp_trigger` / `temp_replaces`）仅经 `DbManager::set_recurring_temp` 写入；`update_recurring_task` 不改这两列且保存后须重新读库再计时；一条循环提醒同时最多一个临时提醒。
 - **仅法定工作日生效（v3.2.3）**：存在 `repeat_options.workdayOnly`（只认 `true`，`WORKDAY` / `MONTHLY_LAST_WORKDAY` 与不认识的模式会被清掉）。`compute_next_trigger` 统一包一层跳过非工作日（搜索上限 2 年，每年类 30 年，找不到即报错拒绝保存）；`should_trigger_now` 在这一次落在非工作日时返回 false 作兜底（旧版本设备写来的触发时间）；`refreshed_workday_trigger` 同样重算。前端用 `supportsWorkdayOnly` / `isWorkdayOnly`，规则说明追加“ · 仅工作日”（桌面、后端 `describe_rule`、后台三处一致）。
+- **到点生成便签待办（v3.2.8）**：`repeat_options.todoOnTrigger`（在 `RULE_KEYS` 中，区间间隔模式由 `store_options` 清掉）。生成只经 `ReminderScheduler::generate_todo`（`handle_recurring` 与 `handle_recurring_temp`，提前提醒不生成）→ `DbManager::create_recurring_todo`；待办 ID 用 `recurrence::recurring_todo_id`（循环提醒 ID + 触发日期，**命名空间前缀不得修改**），已有行（含墓碑）不再生成；截止时间 `recurring_todo_due`（早于当天 17:30 为当天，否则次日）。提醒照常弹出，载荷带 `generated_todo` 供弹窗显示“已生成待办”。
 - **Cron 表达式**：数据库保存原始输入，`recurrence::cron_schedule_expr` 仅在计算时将 5 段（0/7 = 周日）转换为 `cron` crate 的 6 段格式（数字周几转英文缩写）。
 - **法定节假日数据**：`src-tauri/data/holidays-cn.json` 同时作为客户端在线拉取源（jsDelivr / GitHub raw），**只允许追加新年份**；已有年份更正须在提交信息或 PR 标题含 `holidays-correction`，否则 CI `holidays` 任务失败。依赖节假日的模式（`WORKDAY`、`MONTHLY_LAST_WORKDAY`）在更新后经 `refreshed_workday_trigger` 重算。
 - **时间唯一入口**：全仓统一使用 `time::now()` / `time::now_string()` 及 `time.rs` 格式化函数，禁止在其他模块直接调用 `Local::now()`；测试中用 `time::fix_now(...)` 固定时间。

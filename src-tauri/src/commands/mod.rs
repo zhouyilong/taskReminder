@@ -14,6 +14,7 @@ pub mod system;
 pub mod tasks;
 pub mod trash;
 pub mod updater;
+pub mod workbench;
 
 use crate::errors::AppError;
 

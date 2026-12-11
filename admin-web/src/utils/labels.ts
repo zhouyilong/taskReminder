@@ -114,7 +114,7 @@ const WORKDAY_MODES = ["WORKDAY", "MONTHLY_LAST_WORKDAY"];
 
 /**
  * 重复规则的可读文案（与桌面端 formatRecurringRule 一致）：设置了提前提醒时附注“（提前 N 天）”，
- * 勾选了“仅法定工作日生效”（v3.2.3）时追加“ · 仅工作日”。
+ * 勾选了“仅法定工作日生效”（v3.2.3）时追加“ · 仅工作日”，到点生成便签待办（v3.2.8）时追加“ · 生成待办”。
  */
 export function describeRepeatRule(task: RepeatRuleSource): string {
   const base = describeBaseRule(task);
@@ -122,7 +122,9 @@ export function describeRepeatRule(task: RepeatRuleSource): string {
   const advance = options.advanceDays;
   const rule = typeof advance === "number" && advance > 0 ? `${base}（提前 ${advance} 天）` : base;
   const mode = task.repeatMode || "INTERVAL_RANGE";
-  return options.workdayOnly === true && !WORKDAY_MODES.includes(mode) ? `${rule} · 仅工作日` : rule;
+  const workday = options.workdayOnly === true && !WORKDAY_MODES.includes(mode) ? `${rule} · 仅工作日` : rule;
+  // 到点生成便签待办（v3.2.8），区间间隔模式不生效。
+  return options.todoOnTrigger === true && mode !== "INTERVAL_RANGE" ? `${workday} · 生成待办` : workday;
 }
 
 function describeBaseRule(task: RepeatRuleSource): string {
@@ -188,7 +190,12 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   "release.update": "修改更新包",
   "release.delete": "删除更新包",
   "chat_file.delete": "删除聊天文件",
-  "chat_file.cleanup": "清理聊天文件"
+  "chat_file.cleanup": "清理聊天文件",
+  "workbench.app_update": "修改工作台应用",
+  "workbench.app_status": "上架 / 下架工作台应用",
+  "workbench.category_create": "新建工作台分类",
+  "workbench.category_update": "修改工作台分类",
+  "workbench.category_delete": "删除工作台分类"
 };
 
 export const AUDIT_ACTION_FILTERS = [
@@ -199,7 +206,8 @@ export const AUDIT_ACTION_FILTERS = [
   { value: "session.", label: "设备" },
   { value: "data.", label: "业务数据" },
   { value: "release.", label: "更新包" },
-  { value: "chat_file.", label: "聊天文件" }
+  { value: "chat_file.", label: "聊天文件" },
+  { value: "workbench.", label: "工作台应用" }
 ];
 
 export const BATCH_ACTION_LABELS: Record<string, string> = {

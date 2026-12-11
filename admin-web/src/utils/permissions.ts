@@ -12,7 +12,8 @@ export const PERM = {
   dataExport: "data.export",
   releasesManage: "releases.manage",
   auditView: "audit.view",
-  chatFilesManage: "chat_files.manage"
+  chatFilesManage: "chat_files.manage",
+  workbenchManage: "workbench.manage"
 } as const;
 
 /** 补齐依赖：勾选某权限时自动带上它隐含的权限（与服务端 normalize_permissions 一致）。 */

@@ -10,8 +10,10 @@ use crate::models::{RecurringTask, RepeatOptions};
 use crate::time;
 
 mod extended;
+mod todo;
 
 pub use extended::{advance_alert_time, anniversary};
+pub use todo::{is_todo_on_trigger, recurring_todo_due, recurring_todo_id};
 
 /// 重复次数的上限（“共 N 次”）。
 pub const MAX_REPEAT_COUNT: i64 = 9999;
@@ -921,7 +923,7 @@ mod tests {
         time::parse_datetime_any(value).unwrap()
     }
 
-    fn task(mode: RepeatMode) -> RecurringTask {
+    pub(crate) fn task(mode: RepeatMode) -> RecurringTask {
         RecurringTask {
             id: "t".to_string(),
             description: "test".to_string(),
@@ -955,6 +957,32 @@ mod tests {
 
     fn next(task: &RecurringTask, base: &str) -> String {
         compute_next_trigger(task, Some(dt(base))).unwrap()
+    }
+
+    #[test]
+    fn todo_on_trigger_kept_only_for_supported_modes() {
+        let mut options = RepeatOptions::default();
+        options.set_bool(RepeatOptions::TODO_ON_TRIGGER, true);
+        options.0.insert("futureKey".to_string(), 1.into());
+        let mut daily = task(RepeatMode::Daily);
+        daily.repeat_options = Some(options.clone());
+        sanitize_recurring_task(&mut daily).unwrap();
+        assert!(is_todo_on_trigger(&daily));
+
+        let mut yearly = task(RepeatMode::Yearly);
+        let mut yearly_options = options.clone();
+        yearly_options.set_u32(RepeatOptions::MONTH, Some(3));
+        yearly.schedule_day = Some(1);
+        yearly.repeat_options = Some(yearly_options);
+        sanitize_recurring_task(&mut yearly).unwrap();
+        assert!(is_todo_on_trigger(&yearly));
+
+        let mut interval = task(RepeatMode::IntervalRange);
+        interval.repeat_options = Some(options);
+        sanitize_recurring_task(&mut interval).unwrap();
+        let kept = interval.repeat_options.unwrap();
+        assert!(!kept.0.contains_key(RepeatOptions::TODO_ON_TRIGGER));
+        assert!(kept.0.contains_key("futureKey"));
     }
 
     #[test]

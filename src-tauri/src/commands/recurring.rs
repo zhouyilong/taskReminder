@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{Emitter, State};
 
 use crate::commands::{into_api, ApiResult};
+use crate::errors::AppError;
 use crate::kinds::{ReminderAction, RepeatMode, TaskStatus, TaskType};
 use crate::models::{RecurringTask, RepeatOptions};
 use crate::state::AppState;
@@ -313,6 +314,32 @@ pub fn get_holiday_years() -> Vec<i32> {
     holidays::covered_years()
 }
 
+/// 工作台“工作日计算”（v3.2.8）：从 `start`（YYYY-MM-DD）起连续 `days` 天是否为法定工作日，
+/// 每天一个字符（`1` 工作日、`0` 休息日），与“仅法定工作日”循环提醒用同一份节假日数据。
+#[tauri::command]
+pub fn get_workday_flags(start: String, days: u32) -> ApiResult<String> {
+    workday_flags(&start, days).map_err(|err| err.to_string())
+}
+
+/// 一次最多查询的天数（约 10 年）。
+const MAX_WORKDAY_FLAG_DAYS: u32 = 3700;
+
+fn workday_flags(start: &str, days: u32) -> Result<String, AppError> {
+    let start = chrono::NaiveDate::parse_from_str(start.trim(), "%Y-%m-%d")
+        .map_err(|_| AppError::Invalid("日期格式无效".to_string()))?;
+    if days > MAX_WORKDAY_FLAG_DAYS {
+        return Err(AppError::Invalid(format!(
+            "一次最多查询 {} 天",
+            MAX_WORKDAY_FLAG_DAYS
+        )));
+    }
+    Ok(start
+        .iter_days()
+        .take(days as usize)
+        .map(|day| if holidays::is_workday(day) { '1' } else { '0' })
+        .collect())
+}
+
 /// 立即从项目仓库检查节假日数据更新（设置界面“立即检查”），网络请求放在后台线程。
 #[tauri::command]
 pub async fn check_holiday_updates(
@@ -322,4 +349,18 @@ pub async fn check_holiday_updates(
     tauri::async_runtime::spawn_blocking(move || crate::holiday_update::check_now(&app, &data_dir))
         .await
         .map_err(|e| e.to_string())?
+}
+
+#[cfg(test)]
+mod workday_flag_tests {
+    use super::*;
+
+    #[test]
+    fn workday_flags_cover_weekends_and_validate_input() {
+        // 2026-12-07 是周一：周一至周五为工作日（该周没有节假日安排），周末休息。
+        assert_eq!(workday_flags("2026-12-07", 7).unwrap(), "1111100");
+        assert_eq!(workday_flags("2026-12-07", 0).unwrap(), "");
+        assert!(workday_flags("2026/12/07", 3).is_err());
+        assert!(workday_flags("2026-12-07", MAX_WORKDAY_FLAG_DAYS + 1).is_err());
+    }
 }

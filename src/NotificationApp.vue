@@ -29,6 +29,16 @@
           >
             新消息 {{ chatUnread > 99 ? "99+" : chatUnread }}
           </button>
+          <!-- 循环提醒到点生成了便签待办（v3.2.8）：点击打开那张便签。 -->
+          <button
+            v-if="payload?.generatedTodo"
+            class="notification-dismiss-all notification-todo-chip"
+            type="button"
+            :title="generatedTodoTitle"
+            @click="openGeneratedTodo"
+          >
+            已生成待办
+          </button>
           <button
             v-if="queue.length > 1"
             class="notification-dismiss-all"
@@ -155,7 +165,7 @@ import { safeStorage } from "./safeStorage";
 import type { ChatDigestView, NotificationPayload } from "./types";
 import { nextSoundState, playChime } from "./notificationSound";
 import { parseRescheduleTime } from "./nlp";
-import { formatAdvanceLabel } from "./recurring";
+import { formatAdvanceLabel, formatTempTime } from "./recurring";
 
 type NotificationThemeMode = "system" | "app" | "light" | "dark";
 
@@ -594,6 +604,21 @@ const openChat = async (conversationId: string | null) => {
     await api.chatAlertOpen(conversationId);
   } catch (error) {
     console.error("[notification] 打开聊天失败", error);
+  }
+};
+
+const generatedTodoTitle = computed(() => {
+  const todo = payload.value?.generatedTodo;
+  return todo ? `已生成便签待办（${formatTempTime(todo.dueAt)} 截止），点击打开便签` : "";
+});
+
+const openGeneratedTodo = async () => {
+  const todo = payload.value?.generatedTodo;
+  if (!todo) return;
+  try {
+    await api.openStickyNote({ taskId: todo.taskId, focus: true });
+  } catch (error) {
+    console.error("[notification] 打开便签失败", error);
   }
 };
 

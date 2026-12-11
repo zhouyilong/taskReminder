@@ -10,6 +10,7 @@ describe("侧边栏分组", () => {
   it("按页签找到所在组，底部固定项不属于任何组", () => {
     expect(groupForTab("calendar")).toBe("plan");
     expect(groupForTab("chat")).toBe("tools");
+    expect(groupForTab("workbench")).toBe("tools");
     expect(groupForTab("trash")).toBeNull();
   });
 

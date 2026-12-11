@@ -12,7 +12,9 @@ export type TabKey =
   | "chat"
   /** v3.2.2：四象限与专注，追加在最后，Alt+1…9 的对应关系不变。 */
   | "quadrant"
-  | "focus";
+  | "focus"
+  /** v3.2.8：工作台（子应用），同样追加在最后。 */
+  | "workbench";
 
 export const TAB_KEYS: TabKey[] = [
   "today",
@@ -27,6 +29,7 @@ export const TAB_KEYS: TabKey[] = [
   "chat",
   "quadrant",
   "focus",
+  "workbench",
 ];
 
 export const isTabKey = (value: unknown): value is TabKey =>
@@ -44,7 +47,7 @@ export interface NavGroup {
 export const NAV_GROUPS: NavGroup[] = [
   { key: "plan", label: "计划", tabs: ["today", "calendar", "quadrant"] },
   { key: "work", label: "任务", tabs: ["tasks", "completed", "recurring", "stickies"] },
-  { key: "tools", label: "工具", tabs: ["focus", "chat", "stats"] },
+  { key: "tools", label: "工具", tabs: ["workbench", "focus", "chat", "stats"] },
 ];
 
 /** 侧边栏底部的固定项。 */

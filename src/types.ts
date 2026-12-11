@@ -372,6 +372,8 @@ export interface NotificationPayload {
   /** 待办多次提醒（v3.2.0）：第几个提醒点、共几个。 */
   pointIndex?: number | null;
   pointCount?: number | null;
+  /** 循环提醒到点生成的便签待办（v3.2.8）。 */
+  generatedTodo?: { taskId: string; dueAt: string } | null;
 }
 
 export interface TrashPayload {
@@ -793,4 +795,45 @@ export interface NetworkStatus {
   /** 访问云端服务时实际使用的代理（如 `http://127.0.0.1:7890`），直连为 null。 */
   effectiveProxy: string | null;
   serverUrl: string;
+}
+
+// ---- 工作台（v3.2.8） ----
+export interface WorkbenchCategory {
+  key: string;
+  name: string;
+  sortOrder: number;
+}
+
+export interface WorkbenchAppInfo {
+  key: string;
+  /** 本版只有 builtin（代码随客户端发布）。 */
+  kind: string;
+  name: string;
+  description: string;
+  keywords: string[];
+  category: string;
+  icon: string;
+  color: string;
+  sortOrder: number;
+  featured: boolean;
+  minClientVersion?: string | null;
+}
+
+export interface WorkbenchCatalog {
+  catalogVersion: number;
+  categories: WorkbenchCategory[];
+  apps: WorkbenchAppInfo[];
+}
+
+export interface WorkbenchCatalogResult {
+  /** server：服务端下发；builtin：内置清单（本地模式或旧服务端）。 */
+  source: "server" | "builtin";
+  prefsSupported: boolean;
+  catalog: WorkbenchCatalog;
+}
+
+export interface WorkbenchPrefs {
+  favorites: string[];
+  /** 为空表示从未保存过（此时 favorites 是推荐应用）。 */
+  updatedAt?: string | null;
 }

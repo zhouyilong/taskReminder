@@ -10,6 +10,7 @@ pub mod sessions;
 pub mod sync;
 pub mod system;
 mod updates;
+pub mod workbench;
 
 use axum::{
     extract::DefaultBodyLimit,
@@ -138,6 +139,29 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route("/admin/audit-logs", get(console::audit_logs))
         // 后台：聊天文件（v3.2.6）
+        // 工作台（v3.2.8）
+        .route("/workbench/catalog", get(workbench::catalog))
+        .route(
+            "/workbench/prefs",
+            get(workbench::get_prefs).put(workbench::put_prefs),
+        )
+        .route("/admin/workbench/apps", get(workbench::admin_list_apps))
+        .route(
+            "/admin/workbench/apps/status",
+            post(workbench::admin_set_status),
+        )
+        .route(
+            "/admin/workbench/apps/{key}",
+            patch(workbench::admin_update_app),
+        )
+        .route(
+            "/admin/workbench/categories",
+            get(workbench::admin_list_categories).post(workbench::admin_create_category),
+        )
+        .route(
+            "/admin/workbench/categories/{key}",
+            patch(workbench::admin_update_category).delete(workbench::admin_delete_category),
+        )
         .route("/admin/chat-files", get(chat_files::list))
         .route("/admin/chat-files/stats", get(chat_files::stats))
         .route(
