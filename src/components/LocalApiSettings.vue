@@ -49,6 +49,21 @@
         <span class="field-hint">{{ permissionHint }}</span>
       </div>
       <div class="form-row compact">
+        <label>物品收纳</label>
+        <label v-for="option in INVENTORY_SCOPE_OPTIONS" :key="option.value">
+          <input
+            type="radio"
+            name="local-api-inventory-scope"
+            :value="option.value"
+            :checked="status.inventoryScope === option.value"
+            :disabled="busy"
+            @change="setInventoryScope(option.value, $event)"
+          />
+          {{ option.label }}
+        </label>
+      </div>
+      <p class="field-hint">{{ inventoryHint }}</p>
+      <div class="form-row compact">
         <label>访问令牌</label>
         <code class="local-api-token">{{ token ? (tokenVisible ? token : maskToken(token)) : "••••••••••••" }}</code>
         <button type="button" class="button secondary" :disabled="busy" @click="toggleTokenVisible">
@@ -90,6 +105,8 @@ import { copyText } from "../clipboard";
 import { errorMessage } from "../format";
 import {
   claudeCodeCommand,
+  INVENTORY_SCOPE_OPTIONS,
+  inventoryScopeHint,
   isValidLocalApiPort,
   localApiStatusText,
   localApiToolLabel,
@@ -97,7 +114,8 @@ import {
   mcpJsonConfig
 } from "../localApi";
 import { useDialogs } from "../composables/useDialogs";
-import type { LocalApiCall, LocalApiConfig, LocalApiStatus } from "../types";
+import type { LocalApiCall, LocalApiConfig, LocalApiInventoryScope, LocalApiStatus } from "../types";
+import type { InventoryStatus } from "../workbench/apps/inventory/types";
 
 const { confirmAction } = useDialogs();
 const status = ref<LocalApiStatus | null>(null);
@@ -112,6 +130,10 @@ let copiedTimer: ReturnType<typeof setTimeout> | null = null;
 const unlisteners: UnlistenFn[] = [];
 
 const statusText = computed(() => (status.value ? localApiStatusText(status.value) : "读取中…"));
+const inventoryAvailability = ref<InventoryStatus | null>(null);
+const inventoryHint = computed(() =>
+  inventoryScopeHint(status.value?.inventoryScope ?? "none", status.value?.allowWrite ?? false, inventoryAvailability.value)
+);
 const permissionHint = computed(() => {
   if (!status.value?.allowWrite) return "只读：AI 只能查询";
   return status.value.allowDelete ? "可新建、修改、完成与删除" : "可新建、修改与完成，不能删除";
@@ -126,7 +148,8 @@ const configOf = (current: LocalApiStatus): LocalApiConfig => ({
   enabled: current.enabled,
   port: current.port,
   allowWrite: current.allowWrite,
-  allowDelete: current.allowDelete
+  allowDelete: current.allowDelete,
+  inventoryScope: current.inventoryScope ?? "none"
 });
 
 const save = async (patch: Partial<LocalApiConfig>) => {
@@ -157,6 +180,32 @@ const toggleEnabled = async (event: Event) => {
 const togglePermission = (key: "allowWrite" | "allowDelete") => {
   if (!status.value) return;
   void save({ [key]: !status.value[key] });
+};
+
+/** 物品收纳范围：打开家庭访问前先确认（家人的物品也会被 AI 读取）。 */
+const setInventoryScope = (scope: LocalApiInventoryScope, event?: Event) => {
+  if (!status.value || status.value.inventoryScope === scope) return;
+  if (scope !== "all") {
+    void save({ inventoryScope: scope });
+    return;
+  }
+  // 单选框先回到原值，确认后再保存（DOM 已被点选，需手动还原）。
+  const previous = status.value.inventoryScope;
+  const input = event?.target as HTMLInputElement | undefined;
+  if (input) {
+    input.checked = false;
+    const back = input.form?.querySelector<HTMLInputElement>(`input[name="local-api-inventory-scope"][value="${previous}"]`)
+      ?? document.querySelector<HTMLInputElement>(`input[name="local-api-inventory-scope"][value="${previous}"]`);
+    if (back) back.checked = true;
+  }
+  confirmAction({
+    title: "允许 AI 访问家庭的物品",
+    message:
+      "家人放进家庭空间的物品，本机连接的 AI 客户端也能读取，并可能发送给 AI 服务提供方。允许修改时，AI 的改动会记在你的名下，并在动态中标注“经本地 AI”。继续吗？",
+    action: async () => {
+      await save({ inventoryScope: "all" });
+    }
+  });
 };
 
 const applyPort = () => {
@@ -222,6 +271,11 @@ onMounted(async () => {
     applyStatus(await api.getLocalApiStatus());
   } catch (err) {
     error.value = errorMessage(err);
+  }
+  try {
+    inventoryAvailability.value = await api.inventoryStatus();
+  } catch {
+    inventoryAvailability.value = null;
   }
   try {
     calls.value = await api.listLocalApiCalls();

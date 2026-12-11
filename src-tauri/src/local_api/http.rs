@@ -115,7 +115,11 @@ impl HttpContext {
             time: crate::time::now_string(),
             client: client.to_string(),
             tool: tool.to_string(),
-            target: call_target(&target_args, result.as_ref().ok()),
+            target: if tools::is_inventory_tool(tool) {
+                inventory_target(&target_args, result.as_ref().ok())
+            } else {
+                call_target(&target_args, result.as_ref().ok())
+            },
             ok: result.is_ok(),
             error: result.as_ref().err().map(ToolError::message),
         });
@@ -139,6 +143,29 @@ fn call_target(args: &Value, result: Option<&Value>) -> String {
             args.get("query")
                 .and_then(Value::as_str)
                 .map(|q| format!("“{}”", q))
+        })
+        .unwrap_or_default()
+        .chars()
+        .take(60)
+        .collect()
+}
+
+/// 物品收纳调用的对象：只记物品 / 位置名称或 ID，不记搜索词与备注（v3.2.10）。
+fn inventory_target(args: &Value, result: Option<&Value>) -> String {
+    let name = |value: &Value| {
+        value
+            .get("name")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+    };
+    result
+        .and_then(name)
+        .or_else(|| name(args))
+        .or_else(|| args.get("id").and_then(Value::as_str).map(str::to_string))
+        .or_else(|| {
+            args.get("ids")
+                .and_then(Value::as_array)
+                .map(|ids| format!("{} 件物品", ids.len()))
         })
         .unwrap_or_default()
         .chars()
@@ -181,6 +208,24 @@ pub fn router(ctx: HttpContext) -> Router {
         )
         .route("/api/v1/recurring/{id}/{action}", post(recurring_action))
         .route("/api/v1/agenda", get(agenda))
+        // 物品收纳（v3.2.10）
+        .route("/api/v1/inventory/spaces", get(inventory_spaces))
+        .route("/api/v1/inventory/find", get(inventory_find))
+        .route("/api/v1/inventory/reminders", get(inventory_reminders))
+        .route(
+            "/api/v1/inventory/spaces/{space}/locations",
+            get(inventory_locations).post(inventory_create_location),
+        )
+        .route(
+            "/api/v1/inventory/spaces/{space}/items",
+            post(inventory_create_item),
+        )
+        .route(
+            "/api/v1/inventory/spaces/{space}/items/{id}",
+            get(inventory_get_item)
+                .patch(inventory_update_item)
+                .post(inventory_item_action),
+        )
         .route("/api/v1/labels", get(labels))
         .route(
             "/mcp",
@@ -256,6 +301,11 @@ async fn health(State(ctx): State<HttpContext>, headers: HeaderMap) -> Response 
         let config = ctx.config();
         body["allowWrite"] = json!(config.allow_write);
         body["allowDelete"] = json!(config.allow_write && config.allow_delete);
+        // v3.2.10：物品收纳的访问范围（none / personal / all）。
+        body["inventoryScope"] = json!(config.inventory_scope.as_str());
+        if config.inventory_scope != crate::models::InventoryScope::None {
+            body["features"] = json!(["inventory"]);
+        }
     }
     axum::Json(body).into_response()
 }
@@ -313,6 +363,140 @@ async fn rest(ctx: &HttpContext, tool: &str, args: Map<String, Value>, created: 
 fn with_id(mut args: Map<String, Value>, id: String) -> Map<String, Value> {
     args.insert("id".into(), Value::String(id));
     args
+}
+
+// ---- 物品收纳（v3.2.10） ----
+
+fn with_space(mut args: Map<String, Value>, space: String) -> Map<String, Value> {
+    args.insert("spaceId".into(), Value::String(space));
+    args
+}
+
+async fn inventory_spaces(State(ctx): State<HttpContext>) -> Response {
+    rest(&ctx, "inventory_list_spaces", Map::new(), false).await
+}
+
+async fn inventory_find(
+    State(ctx): State<HttpContext>,
+    Query(query): Query<HashMap<String, String>>,
+) -> Response {
+    let mut args = query_args(query);
+    if let Some(q) = args.remove("q") {
+        args.entry("query").or_insert(q);
+    }
+    rest(&ctx, "inventory_find", args, false).await
+}
+
+async fn inventory_reminders(
+    State(ctx): State<HttpContext>,
+    Query(query): Query<HashMap<String, String>>,
+) -> Response {
+    rest(&ctx, "inventory_reminders", query_args(query), false).await
+}
+
+async fn inventory_locations(
+    State(ctx): State<HttpContext>,
+    Path(space): Path<String>,
+    Query(query): Query<HashMap<String, String>>,
+) -> Response {
+    rest(
+        &ctx,
+        "inventory_list_locations",
+        with_space(query_args(query), space),
+        false,
+    )
+    .await
+}
+
+async fn inventory_create_location(
+    State(ctx): State<HttpContext>,
+    Path(space): Path<String>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let mut args = match parse_body(&body) {
+        Ok(args) => args,
+        Err(response) => return response,
+    };
+    if let Some(key) = header_str(&headers, "idempotency-key") {
+        args.insert("requestId".into(), Value::String(key));
+    }
+    rest(
+        &ctx,
+        "inventory_create_location",
+        with_space(args, space),
+        true,
+    )
+    .await
+}
+
+async fn inventory_create_item(
+    State(ctx): State<HttpContext>,
+    Path(space): Path<String>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let mut args = match parse_body(&body) {
+        Ok(args) => args,
+        Err(response) => return response,
+    };
+    if let Some(key) = header_str(&headers, "idempotency-key") {
+        args.insert("requestId".into(), Value::String(key));
+    }
+    rest(&ctx, "inventory_create_item", with_space(args, space), true).await
+}
+
+async fn inventory_get_item(
+    State(ctx): State<HttpContext>,
+    Path((space, id)): Path<(String, String)>,
+) -> Response {
+    rest(
+        &ctx,
+        "inventory_get_item",
+        with_id(with_space(Map::new(), space), id),
+        false,
+    )
+    .await
+}
+
+async fn inventory_update_item(
+    State(ctx): State<HttpContext>,
+    Path((space, id)): Path<(String, String)>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let mut args = match parse_body(&body) {
+        Ok(args) => args,
+        Err(response) => return response,
+    };
+    if let Some(expected) = header_str(&headers, "if-match") {
+        args.insert("expectedUpdatedAt".into(), Value::String(expected));
+    }
+    rest(
+        &ctx,
+        "inventory_update_item",
+        with_id(with_space(args, space), id),
+        false,
+    )
+    .await
+}
+
+/// `POST …/items/move` 与 `POST …/items/delete`（与 `…/items/{id}` 共用一条路由）。
+async fn inventory_item_action(
+    State(ctx): State<HttpContext>,
+    Path((space, action)): Path<(String, String)>,
+    body: Bytes,
+) -> Response {
+    let tool = match action.as_str() {
+        "move" => "inventory_move_items",
+        "delete" => "inventory_delete_items",
+        _ => return not_found().await,
+    };
+    let args = match parse_body(&body) {
+        Ok(args) => args,
+        Err(response) => return response,
+    };
+    rest(&ctx, tool, with_space(args, space), false).await
 }
 
 async fn list_tasks(
@@ -594,6 +778,61 @@ mod tests {
 
     fn authed(method: &str, uri: &str) -> axum::http::request::Builder {
         request(method, uri).header(header::AUTHORIZATION, format!("Bearer {}", TOKEN))
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn inventory_routes_follow_scope() {
+        // 默认不开放：健康接口不声明，调用被拒。
+        let (router, records) = app(config());
+        let (_, health) = send(
+            &router,
+            authed("GET", "/api/v1/health").body(Body::empty()).unwrap(),
+        )
+        .await;
+        assert_eq!(health["inventoryScope"], "none");
+        assert!(health.get("features").is_none());
+        let find = || {
+            authed("GET", "/api/v1/inventory/find?q=%E6%8A%A4%E7%85%A7")
+                .body(Body::empty())
+                .unwrap()
+        };
+        let (status, body) = send(&router, find()).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(body["code"], "forbidden");
+        // 开放后：测试后端没有收纳能力，返回 503 unavailable；路由与参数映射正确。
+        let (router, _) = app(LocalApiConfig {
+            inventory_scope: crate::models::InventoryScope::All,
+            ..config()
+        });
+        let (_, health) = send(
+            &router,
+            authed("GET", "/api/v1/health").body(Body::empty()).unwrap(),
+        )
+        .await;
+        assert_eq!(health["features"], json!(["inventory"]));
+        let (status, body) = send(&router, find()).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(body["code"], "unavailable");
+        for (method, uri) in [
+            ("GET", "/api/v1/inventory/spaces"),
+            ("GET", "/api/v1/inventory/spaces/s1/items/i1"),
+            ("POST", "/api/v1/inventory/spaces/s1/items/move"),
+            ("POST", "/api/v1/inventory/spaces/s1/locations"),
+        ] {
+            let (status, _) = send(&router, authed(method, uri).body(Body::empty()).unwrap()).await;
+            assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{method} {uri}");
+        }
+        let (status, _) = send(
+            &router,
+            authed("POST", "/api/v1/inventory/spaces/s1/items/other")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        // 调用记录不写搜索词。
+        let records = records.lock().unwrap();
+        assert!(records.iter().all(|r| !r.target.contains("护照")));
     }
 
     #[tokio::test]

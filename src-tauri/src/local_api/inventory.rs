@@ -1,0 +1,1552 @@
+//! 本地接口的物品收纳工具（v3.2.10）：找东西、空间与位置、需关注、物品详情，以及（允许修改时）
+//! 新增 / 修改 / 移动物品、新建位置，（允许删除时）删除物品到回收站。
+//!
+//! - 只在云端模式且服务端支持收纳时可用；能访问的空间由本机设置 `inventory_scope` 决定。
+//! - 数据来自内存镜像：每个空间第一次用时拉快照，之后每次查询前按 `seq` 补拉一次增量（很小），
+//!   游标过期（410）时重新拉快照；连不上服务端时用镜像里已有的数据回答并标 `stale`。
+//! - 写入走与界面相同的服务端接口，带 `X-Client-Source: local-api`（服务端在动态里标“经本地 AI”）。
+
+use std::collections::HashMap;
+use std::sync::Mutex;
+
+use chrono::NaiveDate;
+use serde_json::{json, Map, Value};
+use sha2::{Digest, Sha256};
+use task_reminder_core::inventory::{
+    format_quantity, status_label, InventoryActivityPage, InventoryCategory, InventoryItem,
+    InventoryLocation, InventoryMember, InventoryMutation, InventorySnapshot, InventorySpace,
+    InventorySpaceList, LOCATION_KINDS, SPACE_PERSONAL,
+};
+
+use super::inventory_query::{self as q, Places};
+use super::tools::{ToolError, ToolResult};
+use crate::models::InventoryScope;
+
+/// 找东西默认 / 最多返回条数。
+const DEFAULT_LIMIT: usize = 20;
+const MAX_LIMIT: usize = 50;
+const MAX_MOVE: usize = 50;
+const MAX_REMINDER_DAYS: i64 = 90;
+
+/// 一次 HTTP 请求的结果：状态码与 JSON（错误时是 `{ code, message }`）。
+#[derive(Clone, Debug)]
+pub struct Reply {
+    pub status: u16,
+    pub body: Value,
+}
+
+/// 云端账号与服务端能力。
+#[derive(Clone, Debug, Default)]
+pub struct RemoteStatus {
+    pub cloud: bool,
+    pub supported: bool,
+    pub user_id: String,
+}
+
+/// 访问收纳服务端的方式（正式实现见 `backend.rs`，测试用内存实现）。网络不通时返回 `Err(说明)`。
+pub trait Remote: Send + Sync {
+    fn status(&self) -> RemoteStatus;
+    fn request(&self, method: &str, path: &str, body: Option<Value>) -> Result<Reply, String>;
+    /// 写入成功后通知界面（已打开的收纳页立即刷新）。
+    fn changed(&self, space_id: &str, seq: i64);
+}
+
+#[derive(Clone)]
+struct CachedSpace {
+    space: InventorySpace,
+    members: Vec<InventoryMember>,
+    seq: i64,
+    locations: HashMap<String, InventoryLocation>,
+    categories: HashMap<String, InventoryCategory>,
+    items: HashMap<String, InventoryItem>,
+    synced_at: String,
+}
+
+impl CachedSpace {
+    fn from_snapshot(snapshot: InventorySnapshot) -> Self {
+        let mut cached = Self {
+            seq: snapshot.seq,
+            space: snapshot.space,
+            members: snapshot.members,
+            locations: HashMap::new(),
+            categories: HashMap::new(),
+            items: HashMap::new(),
+            synced_at: crate::time::now_string(),
+        };
+        cached.merge(snapshot.locations, snapshot.categories, snapshot.items);
+        cached
+    }
+
+    fn merge(
+        &mut self,
+        locations: Vec<InventoryLocation>,
+        categories: Vec<InventoryCategory>,
+        items: Vec<InventoryItem>,
+    ) {
+        for row in locations {
+            if self.locations.get(&row.id).is_some_and(|c| c.seq > row.seq) {
+                continue;
+            }
+            if row.deleted_at.is_some() {
+                self.locations.remove(&row.id);
+            } else {
+                self.locations.insert(row.id.clone(), row);
+            }
+        }
+        for row in categories {
+            if self
+                .categories
+                .get(&row.id)
+                .is_some_and(|c| c.seq > row.seq)
+            {
+                continue;
+            }
+            if row.deleted_at.is_some() {
+                self.categories.remove(&row.id);
+            } else {
+                self.categories.insert(row.id.clone(), row);
+            }
+        }
+        for row in items {
+            if self.items.get(&row.id).is_some_and(|c| c.seq > row.seq) {
+                continue;
+            }
+            if row.deleted_at.is_some() {
+                self.items.remove(&row.id);
+            } else {
+                self.items.insert(row.id.clone(), row);
+            }
+        }
+    }
+}
+
+/// 一个空间的只读视图（查询时用）。
+pub struct SpaceView {
+    pub space: InventorySpace,
+    pub members: Vec<InventoryMember>,
+    pub locations: Vec<InventoryLocation>,
+    pub categories: Vec<InventoryCategory>,
+    pub items: Vec<InventoryItem>,
+    pub stale: bool,
+    pub synced_at: String,
+}
+
+impl SpaceView {
+    fn category_name(&self, id: Option<&str>) -> Option<&str> {
+        id.and_then(|id| self.categories.iter().find(|c| c.id == id))
+            .map(|c| c.name.as_str())
+    }
+
+    fn member_name(&self, id: &str) -> String {
+        self.members
+            .iter()
+            .find(|m| m.user_id == id)
+            .map(|m| {
+                if m.nickname.trim().is_empty() {
+                    m.username.clone()
+                } else {
+                    m.nickname.trim().to_string()
+                }
+            })
+            .unwrap_or_else(|| "已退出成员".to_string())
+    }
+}
+
+/// 收纳工具的执行者：持有镜像，按访问范围过滤空间。
+pub struct InventoryTools {
+    remote: Box<dyn Remote>,
+    cache: Mutex<Cache>,
+}
+
+#[derive(Default)]
+struct Cache {
+    user_id: String,
+    spaces: Option<(Vec<InventorySpace>, String)>,
+    data: HashMap<String, CachedSpace>,
+}
+
+fn http_error(reply: &Reply) -> ToolError {
+    let message = reply
+        .body
+        .get("message")
+        .and_then(Value::as_str)
+        .filter(|m| !m.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("服务端返回错误（HTTP {}）", reply.status));
+    match reply.status {
+        400 | 413 | 422 => ToolError::Invalid(message),
+        403 => ToolError::Forbidden(message),
+        404 => ToolError::NotFound(message),
+        409 => ToolError::Conflict(message),
+        _ => ToolError::Unavailable(message),
+    }
+}
+
+fn offline(detail: &str) -> ToolError {
+    ToolError::Unavailable(format!("连不上云端，暂时无法访问物品收纳（{}）", detail))
+}
+
+fn parse<T: serde::de::DeserializeOwned>(value: Value) -> ToolResult<T> {
+    serde_json::from_value(value)
+        .map_err(|err| ToolError::Internal(format!("解析服务端响应失败：{}", err)))
+}
+
+impl InventoryTools {
+    pub fn new(remote: Box<dyn Remote>) -> Self {
+        Self {
+            remote,
+            cache: Mutex::new(Cache::default()),
+        }
+    }
+
+    fn cache(&self) -> std::sync::MutexGuard<'_, Cache> {
+        self.cache.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// 检查运行条件；账号变了就清空镜像。返回本人 ID。
+    fn ready(&self, scope: InventoryScope) -> ToolResult<String> {
+        if scope == InventoryScope::None {
+            return Err(ToolError::Forbidden(
+                "已在“设置 → AI 与本地接口”中关闭了物品收纳的访问".to_string(),
+            ));
+        }
+        let status = self.remote.status();
+        if !status.cloud {
+            return Err(ToolError::Unavailable(
+                "物品收纳需要云端模式并登录".to_string(),
+            ));
+        }
+        let mut cache = self.cache();
+        if cache.user_id != status.user_id {
+            *cache = Cache {
+                user_id: status.user_id.clone(),
+                ..Cache::default()
+            };
+        }
+        drop(cache);
+        if !status.supported {
+            return Err(ToolError::Unavailable(
+                "当前服务端版本不支持物品收纳".to_string(),
+            ));
+        }
+        Ok(status.user_id)
+    }
+
+    /// 可访问的空间（按范围过滤）；连不上时用上次的列表。
+    fn spaces(&self, scope: InventoryScope) -> ToolResult<(Vec<InventorySpace>, bool, String)> {
+        let (spaces, stale, synced_at) = match self.remote.request("GET", "inventory/spaces", None)
+        {
+            Ok(reply) if (200..300).contains(&reply.status) => {
+                let list: InventorySpaceList = parse(reply.body)?;
+                let now = crate::time::now_string();
+                self.cache().spaces = Some((list.spaces.clone(), now.clone()));
+                (list.spaces, false, now)
+            }
+            Ok(reply) => return Err(http_error(&reply)),
+            Err(detail) => match self.cache().spaces.clone() {
+                Some((spaces, at)) => (spaces, true, at),
+                None => return Err(offline(&detail)),
+            },
+        };
+        let allowed = spaces
+            .into_iter()
+            .filter(|s| scope == InventoryScope::All || s.kind == SPACE_PERSONAL)
+            .collect();
+        Ok((allowed, stale, synced_at))
+    }
+
+    fn allowed_space(&self, scope: InventoryScope, space_id: &str) -> ToolResult<InventorySpace> {
+        self.spaces(scope)?
+            .0
+            .into_iter()
+            .find(|s| s.id == space_id)
+            .ok_or_else(|| {
+                ToolError::NotFound(format!(
+                    "没有这个空间或无权访问：{space_id}（可用 inventory_list_spaces 查看）"
+                ))
+            })
+    }
+
+    /// 取空间数据：有镜像时按序号补拉增量，410 时重拉快照；连不上时用镜像（标 stale）。
+    fn view(&self, space_id: &str) -> ToolResult<SpaceView> {
+        let cached_seq = self.cache().data.get(space_id).map(|c| c.seq);
+        let refreshed: Result<(), String> = match cached_seq {
+            Some(seq) => {
+                match self.remote.request(
+                    "GET",
+                    &format!("inventory/spaces/{space_id}/changes?after={seq}"),
+                    None,
+                ) {
+                    Ok(reply) if (200..300).contains(&reply.status) => {
+                        let changes: InventorySnapshot = parse(reply.body)?;
+                        let mut cache = self.cache();
+                        if let Some(entry) = cache.data.get_mut(space_id) {
+                            entry.merge(changes.locations, changes.categories, changes.items);
+                            entry.members = changes.members;
+                            entry.space = changes.space;
+                            entry.seq = entry.seq.max(changes.seq);
+                            entry.synced_at = crate::time::now_string();
+                        }
+                        Ok(())
+                    }
+                    Ok(reply) if reply.status == 410 => self.load_snapshot(space_id),
+                    Ok(reply) => {
+                        if reply.status == 404 {
+                            self.cache().data.remove(space_id);
+                        }
+                        return Err(http_error(&reply));
+                    }
+                    Err(detail) => Err(detail),
+                }
+            }
+            None => self.load_snapshot(space_id),
+        };
+        let cache = self.cache();
+        let entry = match (cache.data.get(space_id), &refreshed) {
+            (Some(entry), _) => entry,
+            (None, Err(detail)) => return Err(offline(detail)),
+            (None, Ok(())) => return Err(ToolError::Internal("读取空间数据失败".to_string())),
+        };
+        Ok(SpaceView {
+            space: entry.space.clone(),
+            members: entry.members.clone(),
+            locations: entry.locations.values().cloned().collect(),
+            categories: entry.categories.values().cloned().collect(),
+            items: entry.items.values().cloned().collect(),
+            stale: refreshed.is_err(),
+            synced_at: entry.synced_at.clone(),
+        })
+    }
+
+    /// 拉快照写入镜像；网络不通返回 `Err(说明)`，服务端错误直接作为工具错误返回。
+    fn load_snapshot(&self, space_id: &str) -> Result<(), String> {
+        match self.remote.request(
+            "GET",
+            &format!("inventory/spaces/{space_id}/snapshot"),
+            None,
+        ) {
+            Ok(reply) if (200..300).contains(&reply.status) => {
+                let snapshot: InventorySnapshot =
+                    serde_json::from_value(reply.body).map_err(|e| e.to_string())?;
+                self.cache()
+                    .data
+                    .insert(space_id.to_string(), CachedSpace::from_snapshot(snapshot));
+                Ok(())
+            }
+            Ok(reply) => Err(http_error(&reply).message()),
+            Err(detail) => Err(detail),
+        }
+    }
+
+    /// 写入：带来源头，成功后把返回的行合并进镜像并通知界面。
+    fn write(
+        &self,
+        method: &str,
+        path: &str,
+        space_id: &str,
+        body: Value,
+    ) -> ToolResult<InventoryMutation> {
+        let reply = self
+            .remote
+            .request(method, path, Some(body))
+            .map_err(|detail| offline(&detail))?;
+        if !(200..300).contains(&reply.status) {
+            return Err(http_error(&reply));
+        }
+        let mutation: InventoryMutation = parse(reply.body)?;
+        {
+            let mut cache = self.cache();
+            if let Some(entry) = cache.data.get_mut(space_id) {
+                entry.merge(
+                    mutation.locations.clone(),
+                    mutation.categories.clone(),
+                    mutation.items.clone(),
+                );
+                // 只有紧接着本机序号时才前移，否则下次查询补拉（不漏家人的改动）。
+                if mutation.seq == entry.seq + 1 {
+                    entry.seq = mutation.seq;
+                }
+            }
+        }
+        self.remote.changed(space_id, mutation.seq);
+        Ok(mutation)
+    }
+
+    pub fn run(
+        &self,
+        scope: InventoryScope,
+        name: &str,
+        args: &Map<String, Value>,
+    ) -> ToolResult<Value> {
+        let user_id = self.ready(scope)?;
+        match name {
+            "inventory_list_spaces" => self.list_spaces(scope),
+            "inventory_find" => self.find(scope, &user_id, args),
+            "inventory_get_item" => self.get_item(scope, &user_id, args),
+            "inventory_list_locations" => self.list_locations(scope, args),
+            "inventory_reminders" => self.reminders(scope, &user_id, args),
+            "inventory_create_item" => self.create_item(scope, &user_id, args),
+            "inventory_update_item" => self.update_item(scope, &user_id, args),
+            "inventory_move_items" => self.move_items(scope, args),
+            "inventory_create_location" => self.create_location(scope, args),
+            "inventory_delete_items" => self.delete_items(scope, args),
+            _ => Err(ToolError::NotFound(format!("没有这个工具：{}", name))),
+        }
+    }
+
+    // ---------- 读 ----------
+
+    fn list_spaces(&self, scope: InventoryScope) -> ToolResult<Value> {
+        let (spaces, stale, synced_at) = self.spaces(scope)?;
+        let list: Vec<Value> = spaces
+            .iter()
+            .map(|s| {
+                json!({
+                    "id": s.id,
+                    "name": s.name,
+                    "kind": if s.kind == SPACE_PERSONAL { "个人空间" } else { "家庭" },
+                    "myRole": if s.my_role == "owner" { "管理员" } else { "成员" },
+                    "memberCount": s.member_count,
+                    "itemCount": s.item_count,
+                })
+            })
+            .collect();
+        Ok(with_staleness(json!({ "spaces": list }), stale, &synced_at))
+    }
+
+    /// 要查的空间：指定了就只查那一个（须在范围内），否则全部可访问的空间。
+    fn target_spaces(
+        &self,
+        scope: InventoryScope,
+        args: &Map<String, Value>,
+    ) -> ToolResult<Vec<InventorySpace>> {
+        match str_arg(args, "spaceId")? {
+            Some(id) => Ok(vec![self.allowed_space(scope, id)?]),
+            None => Ok(self.spaces(scope)?.0),
+        }
+    }
+
+    fn find(
+        &self,
+        scope: InventoryScope,
+        user_id: &str,
+        args: &Map<String, Value>,
+    ) -> ToolResult<Value> {
+        let query = str_arg(args, "query")?
+            .map(str::trim)
+            .filter(|q| !q.is_empty())
+            .ok_or_else(|| ToolError::Invalid("请提供要找的东西（query）".to_string()))?;
+        let include_inactive = bool_arg(args, "includeInactive")?.unwrap_or(false);
+        let limit = int_arg(args, "limit")?
+            .map(|n| n.clamp(1, MAX_LIMIT as i64) as usize)
+            .unwrap_or(DEFAULT_LIMIT);
+        let terms = q::search_terms(query);
+        let mut results: Vec<(String, Value)> = Vec::new();
+        let mut stale = false;
+        let mut synced: Vec<String> = Vec::new();
+        for space in self.target_spaces(scope, args)? {
+            let view = self.view(&space.id)?;
+            stale |= view.stale;
+            if view.stale {
+                synced.push(view.synced_at.clone());
+            }
+            let places = Places::new(&view.locations);
+            for item in &view.items {
+                if !include_inactive && q::is_inactive(item) {
+                    continue;
+                }
+                if q::matches(
+                    item,
+                    &terms,
+                    &places,
+                    view.category_name(item.category_id.as_deref()),
+                ) {
+                    results.push((
+                        item.updated_at.clone(),
+                        item_summary(&view, &places, item, user_id),
+                    ));
+                }
+            }
+        }
+        results.sort_by(|a, b| b.0.cmp(&a.0));
+        let total = results.len();
+        let list: Vec<Value> = results.into_iter().take(limit).map(|(_, v)| v).collect();
+        let mut out = json!({ "query": query, "total": total, "results": list });
+        if total == 0 {
+            out["hint"] = json!("没有找到。可换个说法，或用 #标签、位置名（如“书房”）查找");
+        }
+        Ok(with_staleness(
+            out,
+            stale,
+            synced.first().map(String::as_str).unwrap_or_default(),
+        ))
+    }
+
+    fn get_item(
+        &self,
+        scope: InventoryScope,
+        user_id: &str,
+        args: &Map<String, Value>,
+    ) -> ToolResult<Value> {
+        let space_id = required(args, "spaceId")?;
+        self.allowed_space(scope, space_id)?;
+        let id = required(args, "id")?;
+        let view = self.view(space_id)?;
+        let places = Places::new(&view.locations);
+        let item = view
+            .items
+            .iter()
+            .find(|i| i.id == id)
+            .ok_or_else(|| ToolError::NotFound(format!("没有这件物品或已删除：{id}")))?;
+        let mut out = item_detail(&view, &places, item, user_id);
+        match self.remote.request(
+            "GET",
+            &format!("inventory/spaces/{space_id}/activities?targetId={id}"),
+            None,
+        ) {
+            Ok(reply) if (200..300).contains(&reply.status) => {
+                if let Ok(page) = serde_json::from_value::<InventoryActivityPage>(reply.body) {
+                    out["history"] = json!(page
+                        .items
+                        .iter()
+                        .take(10)
+                        .map(|a| json!({
+                            "time": a.created_at,
+                            "by": a.actor_name,
+                            "action": a.action,
+                            "summary": a.summary,
+                        }))
+                        .collect::<Vec<_>>());
+                }
+            }
+            _ => out["history"] = json!([]),
+        }
+        Ok(with_staleness(out, view.stale, &view.synced_at))
+    }
+
+    fn list_locations(
+        &self,
+        scope: InventoryScope,
+        args: &Map<String, Value>,
+    ) -> ToolResult<Value> {
+        let space_id = required(args, "spaceId")?;
+        self.allowed_space(scope, space_id)?;
+        let view = self.view(space_id)?;
+        let places = Places::new(&view.locations);
+        let parent = str_arg(args, "parentId")?;
+        let mut counts: HashMap<&str, usize> = HashMap::new();
+        let mut unplaced = 0usize;
+        for item in view.items.iter().filter(|i| !q::is_inactive(i)) {
+            match item
+                .location_id
+                .as_deref()
+                .filter(|l| places.get(l).is_some())
+            {
+                Some(mut current) => loop {
+                    *counts.entry(current).or_default() += 1;
+                    match places
+                        .get(current)
+                        .and_then(|l| l.parent_id.as_deref())
+                        .filter(|p| places.get(p).is_some())
+                    {
+                        Some(next) => current = next,
+                        None => break,
+                    }
+                },
+                None => unplaced += 1,
+            }
+        }
+        let mut rows: Vec<(String, Value)> = view
+            .locations
+            .iter()
+            .filter(|l| match parent {
+                Some(p) => l.parent_id.as_deref() == Some(p),
+                None => true,
+            })
+            .map(|l| {
+                let path = places.path(Some(&l.id));
+                (
+                    path.clone(),
+                    json!({
+                        "id": l.id,
+                        "name": l.name,
+                        "kind": kind_label(&l.kind),
+                        "path": path,
+                        "parentId": l.parent_id,
+                        "itemCount": counts.get(l.id.as_str()).copied().unwrap_or(0),
+                    }),
+                )
+            })
+            .collect();
+        rows.sort_by(|a, b| a.0.cmp(&b.0));
+        let out = json!({
+            "space": view.space.name,
+            "locations": rows.into_iter().map(|(_, v)| v).collect::<Vec<_>>(),
+            "unplacedCount": unplaced,
+        });
+        Ok(with_staleness(out, view.stale, &view.synced_at))
+    }
+
+    fn reminders(
+        &self,
+        scope: InventoryScope,
+        user_id: &str,
+        args: &Map<String, Value>,
+    ) -> ToolResult<Value> {
+        let days = int_arg(args, "days")?
+            .unwrap_or(30)
+            .clamp(0, MAX_REMINDER_DAYS);
+        let today = crate::time::now().date();
+        let mut entries: Vec<Value> = Vec::new();
+        let mut stale = false;
+        for space in self.target_spaces(scope, args)? {
+            let view = self.view(&space.id)?;
+            stale |= view.stale;
+            let places = Places::new(&view.locations);
+            for reminder in q::reminders(&view.items, today, days) {
+                let mut entry = item_summary(&view, &places, reminder.item, user_id);
+                entry["reminder"] = json!(match reminder.kind {
+                    "expired" => "已过期",
+                    "soon" => "即将到期",
+                    "warranty" => "保修将到期",
+                    "lowstock" => "库存不足",
+                    _ => "借出未还",
+                });
+                entry["state"] = json!(q::reminder_state(&reminder));
+                entry["date"] = json!(reminder.date);
+                entries.push(entry);
+            }
+        }
+        Ok(with_staleness(
+            json!({ "days": days, "total": entries.len(), "reminders": entries }),
+            stale,
+            "",
+        ))
+    }
+
+    // ---------- 写 ----------
+
+    /// `locationId` / `locationPath` / `unplaced` 解析为位置 ID（`None` 为未放置）。参数都没给时返回 `Ok(None)` 且 `given = false`。
+    fn location_arg(
+        view: &SpaceView,
+        args: &Map<String, Value>,
+        id_key: &str,
+        path_key: &str,
+    ) -> ToolResult<(bool, Option<String>)> {
+        if bool_arg(args, "unplaced")? == Some(true) {
+            return Ok((true, None));
+        }
+        let places = Places::new(&view.locations);
+        if let Some(id) = str_arg(args, id_key)?.filter(|v| !v.is_empty()) {
+            places
+                .get(id)
+                .ok_or_else(|| ToolError::NotFound(format!("没有这个位置：{id}")))?;
+            return Ok((true, Some(id.to_string())));
+        }
+        if let Some(path) = str_arg(args, path_key)?.filter(|v| !v.trim().is_empty()) {
+            let location = places.resolve(path).map_err(ToolError::Invalid)?;
+            return Ok((true, Some(location.id.clone())));
+        }
+        Ok((false, None))
+    }
+
+    fn category_arg(
+        view: &SpaceView,
+        args: &Map<String, Value>,
+    ) -> ToolResult<Option<Option<String>>> {
+        if let Some(id) = str_arg(args, "categoryId")? {
+            if id.is_empty() {
+                return Ok(Some(None));
+            }
+            view.categories
+                .iter()
+                .find(|c| c.id == id)
+                .ok_or_else(|| ToolError::NotFound(format!("没有这个分类：{id}")))?;
+            return Ok(Some(Some(id.to_string())));
+        }
+        match args.get("category") {
+            None => Ok(None),
+            Some(Value::Null) => Ok(Some(None)),
+            Some(Value::String(name)) if name.trim().is_empty() || name.trim() == "未分类" => {
+                Ok(Some(None))
+            }
+            Some(Value::String(name)) => {
+                let wanted = name.trim().to_lowercase();
+                view.categories
+                    .iter()
+                    .find(|c| c.name.to_lowercase() == wanted)
+                    .map(|c| Some(Some(c.id.clone())))
+                    .ok_or_else(|| {
+                        ToolError::Invalid(format!(
+                            "没有分类“{}”。现有分类：{}",
+                            name.trim(),
+                            view.categories
+                                .iter()
+                                .map(|c| c.name.as_str())
+                                .collect::<Vec<_>>()
+                                .join("、")
+                        ))
+                    })
+            }
+            Some(_) => Err(ToolError::Invalid("category 必须是字符串".to_string())),
+        }
+    }
+
+    fn owner_arg(
+        view: &SpaceView,
+        user_id: &str,
+        args: &Map<String, Value>,
+    ) -> ToolResult<Option<Option<String>>> {
+        match args.get("owner") {
+            None => Ok(None),
+            Some(Value::Null) => Ok(Some(None)),
+            Some(Value::String(value)) => {
+                if view.space.kind == SPACE_PERSONAL {
+                    return Ok(Some(None));
+                }
+                match value.trim() {
+                    "" | "public" | "公共" | "家庭公共" => Ok(Some(None)),
+                    "me" | "我" => Ok(Some(Some(user_id.to_string()))),
+                    other => view
+                        .members
+                        .iter()
+                        .find(|m| {
+                            m.user_id == other || m.username == other || m.nickname.trim() == other
+                        })
+                        .map(|m| Some(Some(m.user_id.clone())))
+                        .ok_or_else(|| ToolError::Invalid(format!("“{other}”不是这个家庭的成员"))),
+                }
+            }
+            Some(_) => Err(ToolError::Invalid("owner 必须是字符串".to_string())),
+        }
+    }
+
+    /// 物品的普通字段（新建与修改共用）：省略 = 不改，`null` = 清除。
+    fn item_fields(args: &Map<String, Value>, body: &mut Map<String, Value>) -> ToolResult<()> {
+        for key in ["name", "unit", "note"] {
+            if let Some(value) = str_arg(args, key)? {
+                body.insert(key.to_string(), json!(value));
+            }
+        }
+        for key in ["quantity", "minQuantity", "price"] {
+            match args.get(key) {
+                None => {}
+                Some(Value::Null) if key != "quantity" => {
+                    body.insert(key.to_string(), Value::Null);
+                }
+                Some(value) => {
+                    let number = value
+                        .as_f64()
+                        .or_else(|| value.as_str().and_then(|t| t.trim().parse().ok()))
+                        .ok_or_else(|| ToolError::Invalid(format!("{key} 必须是数字")))?;
+                    body.insert(key.to_string(), json!(number));
+                }
+            }
+        }
+        if let Some(status) = str_arg(args, "status")? {
+            let status = match status {
+                "收纳中" => "stored",
+                "在用" => "in_use",
+                "借出" => "lent",
+                "已用完" => "used_up",
+                "已处理" => "disposed",
+                other => other,
+            };
+            body.insert("status".to_string(), json!(status));
+        }
+        for key in [
+            "expireDate",
+            "warrantyUntil",
+            "purchaseDate",
+            "lentDue",
+            "lentTo",
+        ] {
+            match args.get(key) {
+                None => {}
+                Some(Value::Null) => {
+                    body.insert(key.to_string(), Value::Null);
+                }
+                Some(Value::String(text)) if text.trim().is_empty() => {
+                    body.insert(key.to_string(), Value::Null);
+                }
+                Some(Value::String(text)) => {
+                    if key != "lentTo"
+                        && NaiveDate::parse_from_str(text.trim(), "%Y-%m-%d").is_err()
+                    {
+                        return Err(ToolError::Invalid(format!(
+                            "{key} 必须是 YYYY-MM-DD 格式的日期"
+                        )));
+                    }
+                    body.insert(key.to_string(), json!(text.trim()));
+                }
+                Some(_) => return Err(ToolError::Invalid(format!("{key} 必须是字符串"))),
+            }
+        }
+        if let Some(tags) = args.get("tags") {
+            let list: Vec<String> = match tags {
+                Value::Null => Vec::new(),
+                Value::Array(values) => values
+                    .iter()
+                    .map(|v| {
+                        v.as_str()
+                            .map(str::to_string)
+                            .ok_or_else(|| ToolError::Invalid("tags 必须是字符串数组".to_string()))
+                    })
+                    .collect::<ToolResult<_>>()?,
+                _ => return Err(ToolError::Invalid("tags 必须是字符串数组".to_string())),
+            };
+            body.insert("tags".to_string(), json!(list));
+        }
+        // 借出时要有借给谁：给了借出对象但没给状态时，自动设为借出。
+        if body.get("lentTo").is_some_and(|v| v.is_string()) && !body.contains_key("status") {
+            body.insert("status".to_string(), json!("lent"));
+        }
+        Ok(())
+    }
+
+    fn create_item(
+        &self,
+        scope: InventoryScope,
+        user_id: &str,
+        args: &Map<String, Value>,
+    ) -> ToolResult<Value> {
+        let space_id = required(args, "spaceId")?;
+        self.allowed_space(scope, space_id)?;
+        required(args, "name")?;
+        let view = self.view(space_id)?;
+        if view.stale {
+            return Err(offline("只能查询"));
+        }
+        let mut body = Map::new();
+        let id = match str_arg(args, "requestId")?.filter(|r| !r.trim().is_empty()) {
+            Some(request) => stable_uuid(&format!("{space_id}:{request}")),
+            None => uuid::Uuid::new_v4().to_string(),
+        };
+        body.insert("id".to_string(), json!(id));
+        Self::item_fields(args, &mut body)?;
+        let (_, location) = Self::location_arg(&view, args, "locationId", "locationPath")?;
+        body.insert("locationId".to_string(), json!(location));
+        if let Some(category) = Self::category_arg(&view, args)? {
+            body.insert("categoryId".to_string(), json!(category));
+        }
+        if let Some(owner) = Self::owner_arg(&view, user_id, args)? {
+            body.insert("ownerUserId".to_string(), json!(owner));
+        }
+        // 新建接口里没有的值不能是 null（服务端按缺省处理）。
+        body.retain(|_, v| !v.is_null());
+        let mutation = self.write(
+            "POST",
+            &format!("inventory/spaces/{space_id}/items"),
+            space_id,
+            Value::Object(body),
+        )?;
+        self.mutated_item(space_id, user_id, &mutation, &id)
+    }
+
+    fn update_item(
+        &self,
+        scope: InventoryScope,
+        user_id: &str,
+        args: &Map<String, Value>,
+    ) -> ToolResult<Value> {
+        let space_id = required(args, "spaceId")?;
+        self.allowed_space(scope, space_id)?;
+        let id = required(args, "id")?;
+        let view = self.view(space_id)?;
+        if view.stale {
+            return Err(offline("只能查询"));
+        }
+        let item = view
+            .items
+            .iter()
+            .find(|i| i.id == id)
+            .ok_or_else(|| ToolError::NotFound(format!("没有这件物品或已删除：{id}")))?;
+        if let Some(expected) = str_arg(args, "expectedUpdatedAt")?.filter(|e| !e.is_empty()) {
+            if expected != item.updated_at {
+                return Err(ToolError::Conflict(format!(
+                    "这件物品已被修改（最新修改时间 {}），请重新读取后再改",
+                    item.updated_at
+                )));
+            }
+        }
+        let mut body = Map::new();
+        Self::item_fields(args, &mut body)?;
+        let (given, location) = Self::location_arg(&view, args, "locationId", "locationPath")?;
+        if given {
+            body.insert("locationId".to_string(), json!(location));
+        }
+        if let Some(category) = Self::category_arg(&view, args)? {
+            body.insert("categoryId".to_string(), json!(category));
+        }
+        if let Some(owner) = Self::owner_arg(&view, user_id, args)? {
+            body.insert("ownerUserId".to_string(), json!(owner));
+        }
+        if body.is_empty() {
+            return Err(ToolError::Invalid("没有要修改的字段".to_string()));
+        }
+        let mutation = self.write(
+            "PATCH",
+            &format!("inventory/spaces/{space_id}/items/{id}"),
+            space_id,
+            Value::Object(body),
+        )?;
+        self.mutated_item(space_id, user_id, &mutation, id)
+    }
+
+    fn move_items(&self, scope: InventoryScope, args: &Map<String, Value>) -> ToolResult<Value> {
+        let space_id = required(args, "spaceId")?;
+        self.allowed_space(scope, space_id)?;
+        let ids = ids_arg(args)?;
+        let view = self.view(space_id)?;
+        if view.stale {
+            return Err(offline("只能查询"));
+        }
+        let (given, location) = Self::location_arg(&view, args, "locationId", "locationPath")?;
+        if !given {
+            return Err(ToolError::Invalid(
+                "请提供目标位置：locationId、locationPath，或 unplaced: true".to_string(),
+            ));
+        }
+        let missing: Vec<&String> = ids
+            .iter()
+            .filter(|id| !view.items.iter().any(|i| &i.id == *id))
+            .collect();
+        if !missing.is_empty() {
+            return Err(ToolError::NotFound(format!(
+                "没有这些物品或已删除：{}",
+                missing
+                    .iter()
+                    .map(|s| s.as_str())
+                    .collect::<Vec<_>>()
+                    .join("、")
+            )));
+        }
+        let mutation = self.write(
+            "POST",
+            &format!("inventory/spaces/{space_id}/items/batch"),
+            space_id,
+            json!({ "ids": ids, "locationId": location }),
+        )?;
+        let places = Places::new(&view.locations);
+        Ok(json!({
+            "moved": mutation.items.len(),
+            "to": places.path(location.as_deref()),
+            "items": mutation.items.iter().map(|i| json!({ "id": i.id, "name": i.name })).collect::<Vec<_>>(),
+        }))
+    }
+
+    fn create_location(
+        &self,
+        scope: InventoryScope,
+        args: &Map<String, Value>,
+    ) -> ToolResult<Value> {
+        let space_id = required(args, "spaceId")?;
+        self.allowed_space(scope, space_id)?;
+        let name = required(args, "name")?;
+        let view = self.view(space_id)?;
+        if view.stale {
+            return Err(offline("只能查询"));
+        }
+        let (_, parent) = Self::location_arg(&view, args, "parentId", "parentPath")?;
+        let places = Places::new(&view.locations);
+        let kind = match str_arg(args, "kind")? {
+            Some(kind) => {
+                let kind = match kind {
+                    "房间" => "room",
+                    "家具" => "furniture",
+                    "收纳容器" | "容器" | "箱子" => "container",
+                    "区域" => "area",
+                    other => other,
+                };
+                if !LOCATION_KINDS.contains(&kind) {
+                    return Err(ToolError::Invalid(
+                        "kind 只能是 room、furniture、container、area".to_string(),
+                    ));
+                }
+                kind.to_string()
+            }
+            None => match parent
+                .as_deref()
+                .and_then(|p| places.get(p))
+                .map(|l| l.kind.as_str())
+            {
+                None => "room".to_string(),
+                Some("room") => "furniture".to_string(),
+                Some("furniture") => "area".to_string(),
+                Some(_) => "container".to_string(),
+            },
+        };
+        let id = match str_arg(args, "requestId")?.filter(|r| !r.trim().is_empty()) {
+            Some(request) => stable_uuid(&format!("{space_id}:location:{request}")),
+            None => uuid::Uuid::new_v4().to_string(),
+        };
+        let mutation = self.write(
+            "POST",
+            &format!("inventory/spaces/{space_id}/locations"),
+            space_id,
+            json!({
+                "id": id,
+                "parentId": parent,
+                "name": name,
+                "kind": kind,
+                "note": str_arg(args, "note")?.unwrap_or_default(),
+            }),
+        )?;
+        let created = mutation
+            .locations
+            .iter()
+            .find(|l| l.id == id)
+            .ok_or_else(|| ToolError::Internal("新建位置后没有返回结果".to_string()))?;
+        let mut locations = view.locations.clone();
+        locations.push(created.clone());
+        let places = Places::new(&locations);
+        Ok(json!({
+            "id": created.id,
+            "name": created.name,
+            "kind": kind_label(&created.kind),
+            "path": places.path(Some(&created.id)),
+        }))
+    }
+
+    fn delete_items(&self, scope: InventoryScope, args: &Map<String, Value>) -> ToolResult<Value> {
+        let space_id = required(args, "spaceId")?;
+        self.allowed_space(scope, space_id)?;
+        let ids = ids_arg(args)?;
+        let mutation = self.write(
+            "POST",
+            &format!("inventory/spaces/{space_id}/items/delete"),
+            space_id,
+            json!({ "ids": ids }),
+        )?;
+        Ok(json!({
+            "deleted": mutation.items.len(),
+            "items": mutation.items.iter().map(|i| json!({ "id": i.id, "name": i.name })).collect::<Vec<_>>(),
+            "note": "已移到回收站，30 天内可在物品收纳的回收站恢复",
+        }))
+    }
+
+    fn mutated_item(
+        &self,
+        space_id: &str,
+        user_id: &str,
+        mutation: &InventoryMutation,
+        id: &str,
+    ) -> ToolResult<Value> {
+        let item = mutation
+            .items
+            .iter()
+            .find(|i| i.id == id)
+            .ok_or_else(|| ToolError::Internal("保存后没有返回物品".to_string()))?;
+        let cache = self.cache();
+        let entry = cache.data.get(space_id);
+        let view = SpaceView {
+            space: entry
+                .map(|e| e.space.clone())
+                .unwrap_or_else(|| placeholder_space(space_id)),
+            members: entry.map(|e| e.members.clone()).unwrap_or_default(),
+            locations: entry
+                .map(|e| e.locations.values().cloned().collect())
+                .unwrap_or_default(),
+            categories: entry
+                .map(|e| e.categories.values().cloned().collect())
+                .unwrap_or_default(),
+            items: Vec::new(),
+            stale: false,
+            synced_at: String::new(),
+        };
+        drop(cache);
+        let places = Places::new(&view.locations);
+        Ok(item_detail(&view, &places, item, user_id))
+    }
+}
+
+fn placeholder_space(id: &str) -> InventorySpace {
+    InventorySpace {
+        id: id.to_string(),
+        kind: String::new(),
+        name: String::new(),
+        owner_id: String::new(),
+        my_role: String::new(),
+        member_count: 0,
+        item_count: 0,
+        seq: 0,
+        created_at: String::new(),
+    }
+}
+
+/// 由请求 ID 得到稳定的物品 ID：同一请求重试得到同一 ID，服务端按 ID 去重。
+fn stable_uuid(seed: &str) -> String {
+    let digest = Sha256::digest(format!("task-reminder/local-api/inventory/{seed}").as_bytes());
+    let mut bytes = [0u8; 16];
+    bytes.copy_from_slice(&digest[..16]);
+    bytes[6] = (bytes[6] & 0x0f) | 0x80;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    uuid::Uuid::from_bytes(bytes).to_string()
+}
+
+fn kind_label(kind: &str) -> &'static str {
+    match kind {
+        "room" => "房间",
+        "furniture" => "家具",
+        "container" => "收纳容器",
+        _ => "区域",
+    }
+}
+
+fn owner_text(view: &SpaceView, owner: Option<&str>, user_id: &str) -> Option<String> {
+    if view.space.kind == SPACE_PERSONAL {
+        return None;
+    }
+    Some(match owner {
+        None => "家庭公共".to_string(),
+        Some(id) if id == user_id => "我".to_string(),
+        Some(id) => view.member_name(id),
+    })
+}
+
+/// 搜索结果与需关注列表里的一条。
+fn item_summary(
+    view: &SpaceView,
+    places: &Places<'_>,
+    item: &InventoryItem,
+    user_id: &str,
+) -> Value {
+    let mut out = json!({
+        "spaceId": view.space.id,
+        "space": view.space.name,
+        "id": item.id,
+        "name": item.name,
+        "location": places.path(item.location_id.as_deref()),
+        "quantity": format!("{}{}", format_quantity(item.quantity), item.unit),
+        "status": status_label(&item.status),
+        "updatedAt": item.updated_at,
+    });
+    if let Some(category) = view.category_name(item.category_id.as_deref()) {
+        out["category"] = json!(category);
+    }
+    if let Some(owner) = owner_text(view, item.owner_user_id.as_deref(), user_id) {
+        out["owner"] = json!(owner);
+    }
+    if let Some(date) = &item.expire_date {
+        out["expireDate"] = json!(date);
+    }
+    if let Some(to) = &item.lent_to {
+        out["lentTo"] = json!(to);
+    }
+    if let Some(by) = item.updated_by.as_deref() {
+        out["updatedBy"] = json!(if by == user_id {
+            "我".to_string()
+        } else {
+            view.member_name(by)
+        });
+    }
+    out
+}
+
+/// 单件物品的全部字段（不含照片内容，只给张数）。
+fn item_detail(
+    view: &SpaceView,
+    places: &Places<'_>,
+    item: &InventoryItem,
+    user_id: &str,
+) -> Value {
+    let mut out = item_summary(view, places, item, user_id);
+    out["locationId"] = json!(item.location_id);
+    out["categoryId"] = json!(item.category_id);
+    out["quantityValue"] = json!(item.quantity);
+    out["unit"] = json!(item.unit);
+    out["statusCode"] = json!(item.status);
+    out["tags"] = json!(item.tags);
+    out["minQuantity"] = json!(item.min_quantity);
+    out["purchaseDate"] = json!(item.purchase_date);
+    out["price"] = json!(item.price);
+    out["warrantyUntil"] = json!(item.warranty_until);
+    out["lentDue"] = json!(item.lent_due);
+    out["note"] = json!(item.note);
+    out["photoCount"] = json!(item.photos.len());
+    out["createdAt"] = json!(item.created_at);
+    out
+}
+
+fn with_staleness(mut value: Value, stale: bool, synced_at: &str) -> Value {
+    if stale {
+        value["stale"] = json!(true);
+        value["notice"] = json!("连不上云端，以下是本机上次同步的数据，可能不是最新");
+        if !synced_at.is_empty() {
+            value["syncedAt"] = json!(synced_at);
+        }
+    }
+    value
+}
+
+// ---------- 参数 ----------
+
+fn str_arg<'a>(args: &'a Map<String, Value>, key: &str) -> ToolResult<Option<&'a str>> {
+    match args.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(value)) => Ok(Some(value.as_str())),
+        Some(_) => Err(ToolError::Invalid(format!("{} 必须是字符串", key))),
+    }
+}
+
+fn required<'a>(args: &'a Map<String, Value>, key: &str) -> ToolResult<&'a str> {
+    str_arg(args, key)?
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .ok_or_else(|| ToolError::Invalid(format!("缺少参数 {}", key)))
+}
+
+fn bool_arg(args: &Map<String, Value>, key: &str) -> ToolResult<Option<bool>> {
+    match args.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Bool(value)) => Ok(Some(*value)),
+        Some(Value::String(text)) if text == "true" || text == "1" => Ok(Some(true)),
+        Some(Value::String(text)) if text == "false" || text == "0" => Ok(Some(false)),
+        Some(_) => Err(ToolError::Invalid(format!("{} 必须是 true 或 false", key))),
+    }
+}
+
+fn int_arg(args: &Map<String, Value>, key: &str) -> ToolResult<Option<i64>> {
+    match args.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(value) => value
+            .as_i64()
+            .or_else(|| value.as_str().and_then(|t| t.trim().parse().ok()))
+            .map(Some)
+            .ok_or_else(|| ToolError::Invalid(format!("{} 必须是整数", key))),
+    }
+}
+
+fn ids_arg(args: &Map<String, Value>) -> ToolResult<Vec<String>> {
+    let ids: Vec<String> = match args.get("ids") {
+        Some(Value::Array(values)) => values
+            .iter()
+            .filter_map(|v| {
+                v.as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+            })
+            .collect(),
+        Some(Value::String(one)) if !one.trim().is_empty() => vec![one.trim().to_string()],
+        _ => return Err(ToolError::Invalid("请提供物品 ID 列表 ids".to_string())),
+    };
+    if ids.is_empty() {
+        return Err(ToolError::Invalid("请提供物品 ID 列表 ids".to_string()));
+    }
+    if ids.len() > MAX_MOVE {
+        return Err(ToolError::Invalid(format!("一次最多 {MAX_MOVE} 件")));
+    }
+    Ok(ids)
+}
+
+// ---------- 工具定义 ----------
+
+const LOCATION_PATH_HINT: &str =
+    "位置路径，如“主卧 › 衣柜”或“主卧/衣柜”；只写最后一级时须唯一。找不到时会列出相近的位置";
+
+pub fn item_field_schema() -> Map<String, Value> {
+    json!({
+        "name": { "type": "string", "description": "名称，最多 40 字" },
+        "quantity": { "type": "number", "minimum": 0, "description": "数量（可有两位小数）" },
+        "unit": { "type": "string", "description": "单位，如 件、盒、包" },
+        "category": { "type": ["string", "null"], "description": "分类名称（如 药品保健、证件文件）；null 或“未分类”为清除" },
+        "owner": { "type": ["string", "null"], "description": "归属：me（我）、public（家庭公共）或成员 ID / 账号 / 昵称；个人空间忽略" },
+        "status": { "type": "string", "enum": ["stored", "in_use", "lent", "used_up", "disposed"], "description": "状态：stored 收纳中、in_use 在用、lent 借出（须有 lentTo）、used_up 已用完、disposed 已处理" },
+        "tags": { "type": "array", "items": { "type": "string" }, "description": "标签（不带 #），整体替换" },
+        "expireDate": { "type": ["string", "null"], "description": "到期日（保质期 / 有效期）YYYY-MM-DD；null 清除" },
+        "warrantyUntil": { "type": ["string", "null"], "description": "保修截止 YYYY-MM-DD；null 清除" },
+        "purchaseDate": { "type": ["string", "null"], "description": "购买日期 YYYY-MM-DD；null 清除" },
+        "price": { "type": ["number", "null"], "description": "价格（元）；null 清除" },
+        "lentTo": { "type": ["string", "null"], "description": "借给谁（给了且没写 status 时自动设为借出）" },
+        "lentDue": { "type": ["string", "null"], "description": "应还日期 YYYY-MM-DD" },
+        "minQuantity": { "type": ["number", "null"], "description": "库存提醒：数量小于等于它时列入“库存不足”；null 清除" },
+        "note": { "type": "string", "description": "备注，最多 2000 字" },
+        "locationId": { "type": ["string", "null"], "description": "位置 ID（来自 inventory_list_locations）" },
+        "locationPath": { "type": "string", "description": LOCATION_PATH_HINT },
+        "unplaced": { "type": "boolean", "description": "true 表示放到“未放置”" }
+    })
+    .as_object()
+    .cloned()
+    .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    type Calls = Arc<Mutex<Vec<(String, String, Option<Value>)>>>;
+
+    /// 内存版服务端：记录请求，按路径返回预设结果。
+    #[derive(Default)]
+    struct FakeRemote {
+        offline: Mutex<bool>,
+        supported: bool,
+        replies: Mutex<HashMap<String, Reply>>,
+        calls: Calls,
+    }
+
+    impl Remote for FakeRemote {
+        fn status(&self) -> RemoteStatus {
+            RemoteStatus {
+                cloud: true,
+                supported: self.supported,
+                user_id: "u-me".into(),
+            }
+        }
+        fn request(&self, method: &str, path: &str, body: Option<Value>) -> Result<Reply, String> {
+            self.calls
+                .lock()
+                .unwrap()
+                .push((method.into(), path.into(), body));
+            if *self.offline.lock().unwrap() {
+                return Err("网络请求失败".into());
+            }
+            let key = format!("{method} {}", path.split('?').next().unwrap());
+            Ok(self
+                .replies
+                .lock()
+                .unwrap()
+                .get(&key)
+                .cloned()
+                .unwrap_or(Reply {
+                    status: 404,
+                    body: json!({ "message": "未模拟" }),
+                }))
+        }
+        fn changed(&self, _space_id: &str, _seq: i64) {}
+    }
+
+    fn space(id: &str, kind: &str) -> Value {
+        json!({ "id": id, "kind": kind, "name": if kind == "personal" { "我的物品" } else { "我家" }, "ownerId": "u-me",
+                "myRole": "owner", "memberCount": 2, "itemCount": 1, "seq": 3, "createdAt": "2026-12-01T00:00:00Z" })
+    }
+
+    fn row_location(id: &str, name: &str, parent: Option<&str>) -> Value {
+        json!({ "id": id, "parentId": parent, "name": name, "kind": if parent.is_some() { "furniture" } else { "room" }, "note": "",
+                "sortOrder": 0, "seq": 1, "createdBy": null, "updatedBy": null, "createdAt": "", "updatedAt": "", "deletedAt": null })
+    }
+
+    fn row_item(id: &str, name: &str, location: Option<&str>, extra: Value) -> Value {
+        let mut base = json!({ "id": id, "locationId": location, "categoryId": null, "name": name, "quantity": 1.0, "unit": "",
+            "minQuantity": null, "ownerUserId": null, "status": "stored", "tags": [], "purchaseDate": null, "price": null,
+            "expireDate": null, "warrantyUntil": null, "lentTo": null, "lentDue": null, "note": "", "photos": [], "seq": 2,
+            "createdBy": "u-me", "updatedBy": "u-mom", "createdAt": "2026-12-01T00:00:00Z", "updatedAt": "2026-12-05T00:00:00Z", "deletedAt": null });
+        if let (Value::Object(base), Value::Object(extra)) = (&mut base, extra) {
+            base.extend(extra);
+        }
+        base
+    }
+
+    fn fixture() -> (InventoryTools, Calls, Arc<FakeRemote>) {
+        let remote = Arc::new(FakeRemote {
+            supported: true,
+            ..FakeRemote::default()
+        });
+        let mut replies = remote.replies.lock().unwrap();
+        replies.insert("GET inventory/spaces".into(), Reply { status: 200, body: json!({ "spaces": [space("p", "personal"), space("f", "family")], "invites": [] }) });
+        let members = json!([{ "userId": "u-me", "username": "zhou", "nickname": "周", "role": "owner", "joinedAt": "" },
+                             { "userId": "u-mom", "username": "mom", "nickname": "妈妈", "role": "member", "joinedAt": "" }]);
+        replies.insert("GET inventory/spaces/f/snapshot".into(), Reply { status: 200, body: json!({
+            "space": space("f", "family"), "members": members, "seq": 3,
+            "locations": [row_location("bed", "主卧", None), row_location("w", "衣柜", Some("bed")), row_location("s", "书房", None)],
+            "categories": [{ "id": "doc", "name": "证件文件", "icon": "file", "sortOrder": 1, "seq": 1, "deletedAt": null }],
+            "items": [row_item("quilt", "冬季被芯", Some("w"), json!({ "ownerUserId": "u-mom" })),
+                      row_item("milk", "牛奶", None, json!({ "expireDate": "2000-01-01" }))]
+        })});
+        replies.insert("GET inventory/spaces/f/changes".into(), Reply { status: 200, body: json!({
+            "space": space("f", "family"), "members": members, "seq": 3, "locations": [], "categories": [], "items": [] })});
+        replies.insert("GET inventory/spaces/p/snapshot".into(), Reply { status: 200, body: json!({
+            "space": space("p", "personal"), "members": [], "seq": 1, "locations": [], "categories": [],
+            "items": [row_item("passport", "护照", None, json!({}))] })});
+        replies.insert("GET inventory/spaces/p/changes".into(), Reply { status: 200, body: json!({
+            "space": space("p", "personal"), "members": [], "seq": 1, "locations": [], "categories": [], "items": [] })});
+        drop(replies);
+        let calls = remote.calls.clone();
+        struct Shared(Arc<FakeRemote>);
+        impl Remote for Shared {
+            fn status(&self) -> RemoteStatus {
+                self.0.status()
+            }
+            fn request(&self, m: &str, p: &str, b: Option<Value>) -> Result<Reply, String> {
+                self.0.request(m, p, b)
+            }
+            fn changed(&self, s: &str, q: i64) {
+                self.0.changed(s, q)
+            }
+        }
+        (
+            InventoryTools::new(Box::new(Shared(remote.clone()))),
+            calls,
+            remote,
+        )
+    }
+
+    fn args(value: Value) -> Map<String, Value> {
+        value.as_object().cloned().unwrap()
+    }
+
+    #[test]
+    fn scope_filters_spaces_and_none_is_forbidden() {
+        let (tools, _, _) = fixture();
+        let err = tools
+            .run(InventoryScope::None, "inventory_list_spaces", &Map::new())
+            .unwrap_err();
+        assert_eq!(err.code(), "forbidden");
+        let personal = tools
+            .run(
+                InventoryScope::Personal,
+                "inventory_list_spaces",
+                &Map::new(),
+            )
+            .unwrap();
+        assert_eq!(personal["spaces"].as_array().unwrap().len(), 1);
+        let all = tools
+            .run(InventoryScope::All, "inventory_list_spaces", &Map::new())
+            .unwrap();
+        assert_eq!(all["spaces"].as_array().unwrap().len(), 2);
+        // 仅个人空间时不能读家庭。
+        let err = tools
+            .run(
+                InventoryScope::Personal,
+                "inventory_list_locations",
+                &args(json!({ "spaceId": "f" })),
+            )
+            .unwrap_err();
+        assert_eq!(err.code(), "not_found");
+    }
+
+    #[test]
+    fn find_returns_full_paths_and_uses_increments_after_first_load() {
+        let (tools, calls, _) = fixture();
+        let found = tools
+            .run(
+                InventoryScope::All,
+                "inventory_find",
+                &args(json!({ "query": "衣柜" })),
+            )
+            .unwrap();
+        assert_eq!(found["total"], 1);
+        assert_eq!(found["results"][0]["location"], "主卧 › 衣柜");
+        assert_eq!(found["results"][0]["owner"], "妈妈");
+        assert_eq!(found["results"][0]["updatedBy"], "妈妈");
+        tools
+            .run(
+                InventoryScope::All,
+                "inventory_find",
+                &args(json!({ "query": "护照" })),
+            )
+            .unwrap();
+        let paths: Vec<String> = calls.lock().unwrap().iter().map(|c| c.1.clone()).collect();
+        assert_eq!(
+            paths.iter().filter(|p| p.ends_with("/snapshot")).count(),
+            2,
+            "{paths:?}"
+        );
+        assert!(paths.iter().any(|p| p.contains("/changes?after=3")));
+    }
+
+    #[test]
+    fn reminders_and_offline_reads_are_stale() {
+        let (tools, _, remote) = fixture();
+        let list = tools
+            .run(InventoryScope::All, "inventory_reminders", &Map::new())
+            .unwrap();
+        assert_eq!(list["reminders"][0]["name"], "牛奶");
+        assert_eq!(list["reminders"][0]["reminder"], "已过期");
+        *remote.offline.lock().unwrap() = true;
+        let found = tools
+            .run(
+                InventoryScope::All,
+                "inventory_find",
+                &args(json!({ "query": "被芯" })),
+            )
+            .unwrap();
+        assert_eq!(found["stale"], true);
+        assert_eq!(found["total"], 1);
+        let err = tools
+            .run(
+                InventoryScope::All,
+                "inventory_move_items",
+                &args(json!({ "spaceId": "f", "ids": ["quilt"], "locationPath": "书房" })),
+            )
+            .unwrap_err();
+        assert_eq!(err.code(), "unavailable");
+    }
+
+    #[test]
+    fn writes_resolve_paths_categories_and_conflicts() {
+        let (tools, calls, remote) = fixture();
+        remote.replies.lock().unwrap().insert("POST inventory/spaces/f/items".into(), Reply { status: 201, body: json!({
+            "seq": 4, "locations": [], "categories": [],
+            "items": [row_item(&stable_uuid("f:req-1"), "护照", Some("s"), json!({ "categoryId": "doc" }))] })});
+        let created = tools
+            .run(InventoryScope::All, "inventory_create_item", &args(json!({
+                "spaceId": "f", "name": "护照", "locationPath": "书房", "category": "证件文件", "owner": "me", "requestId": "req-1" })))
+            .unwrap();
+        assert_eq!(created["location"], "书房");
+        let (_, path, body) = calls
+            .lock()
+            .unwrap()
+            .iter()
+            .rev()
+            .find(|c| c.0 == "POST")
+            .cloned()
+            .unwrap();
+        assert_eq!(path, "inventory/spaces/f/items");
+        let body = body.unwrap();
+        assert_eq!(body["id"], stable_uuid("f:req-1"));
+        assert_eq!(body["locationId"], "s");
+        assert_eq!(body["categoryId"], "doc");
+        assert_eq!(body["ownerUserId"], "u-me");
+
+        let err = tools
+            .run(
+                InventoryScope::All,
+                "inventory_create_item",
+                &args(json!({ "spaceId": "f", "name": "x", "category": "不存在" })),
+            )
+            .unwrap_err();
+        assert!(err.message().contains("现有分类：证件文件"));
+        let err = tools
+            .run(
+                InventoryScope::All,
+                "inventory_move_items",
+                &args(json!({ "spaceId": "f", "ids": ["quilt"], "locationPath": "储藏室" })),
+            )
+            .unwrap_err();
+        assert_eq!(err.code(), "invalid");
+        let err = tools
+            .run(InventoryScope::All, "inventory_update_item", &args(json!({ "spaceId": "f", "id": "quilt", "quantity": 2, "expectedUpdatedAt": "旧的" })))
+            .unwrap_err();
+        assert_eq!(err.code(), "conflict");
+        // 修改只带改动的字段；借出对象自动带上状态。
+        remote.replies.lock().unwrap().insert("PATCH inventory/spaces/f/items/quilt".into(), Reply { status: 200, body: json!({
+            "seq": 5, "locations": [], "categories": [], "items": [row_item("quilt", "冬季被芯", Some("w"), json!({ "status": "lent", "lentTo": "小王" }))] })});
+        tools
+            .run(
+                InventoryScope::All,
+                "inventory_update_item",
+                &args(json!({ "spaceId": "f", "id": "quilt", "lentTo": "小王" })),
+            )
+            .unwrap();
+        let (_, _, body) = calls
+            .lock()
+            .unwrap()
+            .iter()
+            .rev()
+            .find(|c| c.0 == "PATCH")
+            .cloned()
+            .unwrap();
+        assert_eq!(body.unwrap(), json!({ "lentTo": "小王", "status": "lent" }));
+    }
+
+    #[test]
+    fn stable_ids_are_uuid_shaped() {
+        let a = stable_uuid("f:x");
+        assert_eq!(a, stable_uuid("f:x"));
+        assert_ne!(a, stable_uuid("p:x"));
+        assert_eq!(a.len(), 36);
+    }
+}

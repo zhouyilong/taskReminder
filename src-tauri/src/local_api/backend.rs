@@ -1,9 +1,13 @@
 //! 本地接口的正式后端：直接调用界面使用的 Tauri 命令，提醒调度、便签窗口、待推送队列等副作用
 //! 与界面操作完全一致；写入后再通知主窗口、便签集合与托盘刷新。
 
-use serde_json::Value;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager};
 
+use super::inventory::{InventoryTools, Remote, RemoteStatus, Reply};
 use super::tools::{Backend, ToolError, ToolResult};
 use crate::commands::{recurring, tasks, trash};
 use crate::models::{RecurringTask, Task};
@@ -13,11 +17,18 @@ use crate::windows::sticky::sticky_note_item_label;
 
 pub struct TauriBackend {
     app: AppHandle,
+    inventory: InventoryTools,
 }
 
 impl TauriBackend {
     pub fn new(app: AppHandle) -> Self {
-        Self { app }
+        Self {
+            inventory: InventoryTools::new(Box::new(TauriRemote {
+                app: app.clone(),
+                health: Mutex::new(None),
+            })),
+            app,
+        }
     }
 
     fn state(&self) -> tauri::State<'_, AppState> {
@@ -141,5 +152,101 @@ impl Backend for TauriBackend {
     fn changed(&self) {
         let _ = self.app.emit("data-updated", ());
         tray::request_refresh(&self.app);
+    }
+
+    fn inventory(&self) -> Option<&InventoryTools> {
+        Some(&self.inventory)
+    }
+}
+
+/// 在工具的阻塞线程（`spawn_blocking`）里等待异步请求完成。
+fn wait<F: std::future::Future>(future: F) -> F::Output {
+    match tokio::runtime::Handle::try_current() {
+        Ok(handle) => handle.block_on(future),
+        Err(_) => tauri::async_runtime::block_on(future),
+    }
+}
+
+/// 一次收纳请求最长等多久（工具在阻塞线程里等待）。
+const INVENTORY_TIMEOUT: Duration = Duration::from_secs(20);
+/// 服务端是否支持收纳的检查结果缓存多久。
+const HEALTH_TTL: Duration = Duration::from_secs(5 * 60);
+
+/// 物品收纳工具访问云端的方式：与界面同一条通道（`CloudSyncService::inventory_api`），
+/// 带 `X-Client-Source: local-api`（v3.2.10）。
+struct TauriRemote {
+    app: AppHandle,
+    /// (账号, 服务端是否支持, 检查时间)
+    health: Mutex<Option<(String, bool, Instant)>>,
+}
+
+impl Remote for TauriRemote {
+    fn status(&self) -> RemoteStatus {
+        let state = self.app.state::<AppState>();
+        let Ok(settings) = state.db.load_settings() else {
+            return RemoteStatus::default();
+        };
+        let cloud = settings.app_mode == crate::kinds::AppMode::Cloud
+            && !settings.cloud_user_id.trim().is_empty();
+        if !cloud {
+            return RemoteStatus::default();
+        }
+        let user_id = settings.cloud_user_id.clone();
+        let cached = self
+            .health
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+            .filter(|(user, _, at)| *user == user_id && at.elapsed() < HEALTH_TTL);
+        let supported = match cached {
+            Some((_, supported, _)) => supported,
+            None => {
+                let sync = state.sync.clone();
+                let result = wait(async move {
+                    tokio::time::timeout(INVENTORY_TIMEOUT, sync.inventory_status()).await
+                });
+                match result {
+                    Ok(Ok(status)) if status.online => {
+                        *self.health.lock().unwrap_or_else(|e| e.into_inner()) =
+                            Some((user_id.clone(), status.supported, Instant::now()));
+                        status.supported
+                    }
+                    // 连不上时先按支持处理，由后续请求报“离线”并用镜像回答。
+                    _ => true,
+                }
+            }
+        };
+        RemoteStatus {
+            cloud,
+            supported,
+            user_id,
+        }
+    }
+
+    fn request(&self, method: &str, path: &str, body: Option<Value>) -> Result<Reply, String> {
+        let sync = self.app.state::<AppState>().sync.clone();
+        let (method, path) = (method.to_string(), path.to_string());
+        let result = wait(async move {
+            tokio::time::timeout(
+                INVENTORY_TIMEOUT,
+                sync.inventory_api_from(&method, &path, body, Some("local-api")),
+            )
+            .await
+        });
+        match result {
+            Ok(Ok(response)) => Ok(Reply {
+                status: response.status,
+                body: response.body,
+            }),
+            Ok(Err(err)) => Err(err.to_string()),
+            Err(_) => Err("请求超时".to_string()),
+        }
+    }
+
+    fn changed(&self, space_id: &str, seq: i64) {
+        let _ = self.app.emit(
+            "inventory-changed",
+            json!({ "spaceId": space_id, "seq": seq, "kind": "data" }),
+        );
     }
 }

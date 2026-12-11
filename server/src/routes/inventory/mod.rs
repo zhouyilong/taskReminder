@@ -41,6 +41,37 @@ pub use spaces::{
     transfer_owner,
 };
 
+tokio::task_local! {
+    /// 本次请求的来源（请求头 `X-Client-Source`，v3.2.10）：桌面端本地接口为 `local-api`。
+    static CLIENT_SOURCE: Option<String>;
+}
+
+/// 记下请求来源，供写动态时标注“经本地 AI”。挂在整个 API 路由上，开销可忽略。
+pub async fn capture_client_source(
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let source = request
+        .headers()
+        .get("x-client-source")
+        .and_then(|value| value.to_str().ok())
+        .map(|value| value.trim().to_ascii_lowercase())
+        .filter(|value| !value.is_empty());
+    CLIENT_SOURCE.scope(source, next.run(request)).await
+}
+
+/// 动态说明的来源后缀（经桌面端本地接口写入时为“ · 经本地 AI”）。
+fn source_suffix() -> &'static str {
+    let local_api = CLIENT_SOURCE
+        .try_with(|source| source.as_deref() == Some("local-api"))
+        .unwrap_or(false);
+    if local_api {
+        " · 经本地 AI"
+    } else {
+        ""
+    }
+}
+
 /// 已登录且收纳功能开启时的请求上下文。
 pub struct InventoryUser(pub AuthUser);
 
@@ -230,7 +261,8 @@ pub(crate) async fn record_activity(
     conn: &mut MySqlConnection,
     activity: Activity<'_>,
 ) -> ServerResult<()> {
-    let summary: String = activity.summary.chars().take(480).collect();
+    let mut summary: String = activity.summary.chars().take(470).collect();
+    summary.push_str(source_suffix());
     let target_name: String = activity.target_name.chars().take(150).collect();
     sqlx::query(
         "INSERT INTO inventory_activities

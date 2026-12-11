@@ -366,6 +366,41 @@ pub struct LocalApiConfig {
     pub allow_write: bool,
     /// 允许删除（删除只进回收站）。
     pub allow_delete: bool,
+    /// 能访问的物品收纳范围（v3.2.10，默认不允许）。
+    #[serde(default)]
+    pub inventory_scope: InventoryScope,
+}
+
+/// 本地接口能访问的物品收纳范围（v3.2.10）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum InventoryScope {
+    /// 不允许（默认）：不列出、不执行任何收纳工具。
+    #[default]
+    None,
+    /// 只能访问本人的个人空间。
+    Personal,
+    /// 个人空间和所在的全部家庭。
+    All,
+}
+
+impl InventoryScope {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Personal => "personal",
+            Self::All => "all",
+        }
+    }
+
+    /// 不认识的值按“不允许”处理。
+    pub fn parse(value: &str) -> Self {
+        match value {
+            "personal" => Self::Personal,
+            "all" => Self::All,
+            _ => Self::None,
+        }
+    }
 }
 
 impl LocalApiConfig {
@@ -379,6 +414,7 @@ impl Default for LocalApiConfig {
             port: Self::DEFAULT_PORT,
             allow_write: true,
             allow_delete: true,
+            inventory_scope: InventoryScope::None,
         }
     }
 }

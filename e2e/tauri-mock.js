@@ -125,7 +125,7 @@
     // 网络代理（v3.2.5）。
     network: { proxyMode: "none", effectiveProxy: null, serverUrl: "https://cloud.example.test", ...(seed.network ?? {}) },
     updater: {
-      revision: 0, phase: "idle", release: null, currentVersion: "3.2.9",
+      revision: 0, phase: "idle", release: null, currentVersion: "3.2.10",
       serverUrl: "https://updates.example.test", secureTransport: true, platformSupported: true,
       lastCheckAt: null, downloadedBytes: 0, error: null, ...(seed.updater ?? {})
     },
@@ -145,7 +145,7 @@
     },
     // 本地接口（v3.2.3）。
     localApi: {
-      config: { enabled: false, port: 18630, allowWrite: true, allowDelete: true },
+      config: { enabled: false, port: 18630, allowWrite: true, allowDelete: true, inventoryScope: "none" },
       token: "trk_mocktoken0123456789abcdef",
       calls: []
     },
@@ -1193,7 +1193,7 @@
     }),
     cloud_test_connection: () => ({
       status: "ok",
-      version: "3.2.9",
+      version: "3.2.10",
       schemaVersion: "3.0.0",
       syncFeatures: ["task.reminderOffsets", "recurring.repeatOptions", "time.sessions", "task.note"],
       authFeatures: ["auth.qr"]
@@ -1462,7 +1462,7 @@
     list_backups: () => ({ backups: [], dir: "" }),
     create_backup_now: () => null,
     open_backup_dir: () => null,
-    "plugin:app|version": () => "3.2.9",
+    "plugin:app|version": () => "3.2.10",
     "plugin:app|name": () => "任务提醒",
     "plugin:event|listen": ({ event, handler }) => {
       const list = listeners.get(event) ?? [];
@@ -1491,7 +1491,7 @@
     admin_list_releases: () => state.releases,
     admin_pick_release_file: () => ({
       path: "/mock/任务提醒_3.2.5_x64_zh-CN.msi",
-      fileName: "任务提醒_3.2.9_x64_zh-CN.msi", fileSize: 2048, guessedVersion: "3.2.9"
+      fileName: "任务提醒_3.2.10_x64_zh-CN.msi", fileSize: 2048, guessedVersion: "3.2.10"
     }),
     admin_upload_release: ({ upload }) => {
       const release = {

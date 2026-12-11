@@ -1,0 +1,47 @@
+{
+  "comment": "物品收纳搜索规则的共用用例：前端 logic.spec.ts 与桌面端 local_api/inventory_query.rs 都跑这一份，保证界面与本地接口找到的一样（v3.2.10）。",
+  "locations": [
+    { "id": "bed", "name": "主卧", "parentId": null },
+    { "id": "wardrobe", "name": "衣柜", "parentId": "bed" },
+    { "id": "shelf", "name": "第二层", "parentId": "wardrobe" },
+    { "id": "store", "name": "储藏室", "parentId": null },
+    { "id": "rack", "name": "货架", "parentId": "store" },
+    { "id": "study", "name": "书房", "parentId": null },
+    { "id": "desk", "name": "书桌", "parentId": "study" },
+    { "id": "drawer", "name": "抽屉", "parentId": "desk" },
+    { "id": "living", "name": "客厅", "parentId": null },
+    { "id": "medbox", "name": "药箱", "parentId": "living" }
+  ],
+  "categories": [
+    { "id": "med", "name": "药品保健" },
+    { "id": "doc", "name": "证件文件" },
+    { "id": "digital", "name": "数码电器" }
+  ],
+  "items": [
+    { "id": "passport", "name": "护照", "locationId": "drawer", "categoryId": "doc", "tags": ["证件"], "note": "", "lentTo": null, "status": "stored" },
+    { "id": "charger", "name": "笔记本充电器 65W", "locationId": "drawer", "categoryId": "digital", "tags": ["数码"], "note": "", "lentTo": null, "status": "in_use" },
+    { "id": "old-charger", "name": "旧充电器", "locationId": "rack", "categoryId": "digital", "tags": [], "note": "", "lentTo": null, "status": "disposed" },
+    { "id": "ibuprofen", "name": "布洛芬", "locationId": "medbox", "categoryId": "med", "tags": [], "note": "退烧止痛", "lentTo": null, "status": "stored" },
+    { "id": "quilt", "name": "冬季被芯", "locationId": "shelf", "categoryId": null, "tags": ["换季", "冬季"], "note": "", "lentTo": null, "status": "stored" },
+    { "id": "projector", "name": "Projector 投影仪", "locationId": null, "categoryId": "digital", "tags": [], "note": "", "lentTo": "小王", "status": "lent" }
+  ],
+  "cases": [
+    { "query": "充电器", "expect": ["charger", "old-charger"] },
+    { "query": "护照", "expect": ["passport"] },
+    { "query": "抽屉", "expect": ["passport", "charger"] },
+    { "query": "书房 证件", "expect": ["passport"] },
+    { "query": "主卧", "expect": ["quilt"] },
+    { "query": "药品", "expect": ["ibuprofen"] },
+    { "query": "退烧", "expect": ["ibuprofen"] },
+    { "query": "小王", "expect": ["projector"] },
+    { "query": "projector", "expect": ["projector"] },
+    { "query": "PROJ", "expect": ["projector"] },
+    { "query": "#冬", "expect": ["quilt"] },
+    { "query": "#数码 书桌", "expect": ["charger"] },
+    { "query": "#退烧", "expect": [] },
+    { "query": "未放置", "expect": ["projector"] },
+    { "query": "65w", "expect": ["charger"] },
+    { "query": "   ", "expect": [] },
+    { "query": "不存在的东西", "expect": [] }
+  ]
+}

@@ -4,6 +4,7 @@ import {
   isValidLocalApiPort,
   localApiStatusText,
   localApiToolLabel,
+  inventoryScopeHint,
   maskToken,
   mcpJsonConfig
 } from "./localApi";
@@ -40,5 +41,14 @@ describe("本地接口设置（v3.2.3）", () => {
     expect(localApiStatusText({ ...base, enabled: false })).toBe("已关闭");
     expect(localApiToolLabel("create_task")).toBe("新建待办");
     expect(localApiToolLabel("future_tool")).toBe("future_tool");
+    expect(localApiToolLabel("inventory_find")).toBe("收纳：找东西");
+  });
+
+  it("物品收纳范围的说明（v3.2.10）", () => {
+    expect(inventoryScopeHint("none", true, null)).toBe("AI 不能访问物品收纳");
+    expect(inventoryScopeHint("all", false, null)).toContain("只能查找物品");
+    expect(inventoryScopeHint("personal", true, { cloud: false, online: false, supported: false })).toContain("本地模式");
+    expect(inventoryScopeHint("all", true, { cloud: true, online: true, supported: false })).toContain("不支持物品收纳");
+    expect(inventoryScopeHint("all", true, { cloud: true, online: true, supported: true })).toContain("新增、修改、移动");
   });
 });

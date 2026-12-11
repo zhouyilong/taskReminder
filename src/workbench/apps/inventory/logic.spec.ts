@@ -27,6 +27,7 @@ import {
   UNPLACED
 } from "./logic";
 import { mergeRows } from "./store";
+import searchCases from "./testdata/search-cases.json";
 import type { InventoryCategory, InventoryItem, InventoryLocation } from "./types";
 
 const location = (id: string, name: string, parentId: string | null = null, sortOrder = 10): InventoryLocation => ({
@@ -160,6 +161,30 @@ describe("筛选与搜索", () => {
     ];
     expect(sortItems(list, "updated").map(i => i.id)).toEqual(["y", "z", "x"]);
     expect(sortItems(list, "expire").map(i => i.id)).toEqual(["z", "x", "y"]);
+  });
+});
+
+describe("与本地接口共用的搜索用例（v3.2.10）", () => {
+  it("search-cases.json 全部通过", () => {
+    const locs = searchCases.locations.map(l => location(l.id, l.name, l.parentId));
+    const caseById = new Map(locs.map(l => [l.id, l]));
+    const caseCategories = new Map<string, InventoryCategory>(
+      searchCases.categories.map(c => [c.id, { id: c.id, name: c.name, icon: "box", sortOrder: 0, seq: 1, deletedAt: null }])
+    );
+    const caseItems = searchCases.items.map(i =>
+      item(i.id, i.name, {
+        locationId: i.locationId,
+        categoryId: i.categoryId,
+        tags: i.tags,
+        note: i.note,
+        lentTo: i.lentTo,
+        status: i.status as InventoryItem["status"]
+      })
+    );
+    const caseCtx = { byId: caseById, categories: caseCategories, children: childrenMap(locs), userId: "me" };
+    for (const c of searchCases.cases) {
+      expect(searchItems(caseItems, c.query, caseCtx).map(i => i.id), c.query).toEqual(c.expect);
+    }
   });
 });
 

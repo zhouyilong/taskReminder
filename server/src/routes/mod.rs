@@ -322,6 +322,8 @@ pub fn build_router(state: AppState) -> Router {
 
     Router::new()
         .nest("/api/v1", api)
+        // v3.2.10：记下请求来源（X-Client-Source），收纳动态据此标注“经本地 AI”。
+        .layer(axum::middleware::from_fn(inventory::capture_client_source))
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         .layer(
             CorsLayer::new()
