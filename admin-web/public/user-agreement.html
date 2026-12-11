@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <title>轻醒 · 任务提醒用户协议</title>
+  <style>
+    :root {
+      --bg-canvas: #f5f7fb;
+      --bg-card: #ffffff;
+      --bg-soft: #eef3ff;
+      --text-title: #111827;
+      --text-body: #334155;
+      --text-muted: #64748b;
+      --brand: #5282ff;
+      --brand-text: #2b4c9b;
+      --border: #e2e8f0;
+      --shadow: 0 4px 20px rgba(15, 23, 42, 0.05);
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg-canvas: #0e1422;
+        --bg-card: #151e30;
+        --bg-soft: rgba(82, 130, 255, 0.14);
+        --text-title: #f1f5f9;
+        --text-body: #cbd5e1;
+        --text-muted: #94a3b8;
+        --brand: #6b96ff;
+        --brand-text: #93b4ff;
+        --border: #24314a;
+        --shadow: 0 6px 24px rgba(0, 0, 0, 0.35);
+      }
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "HarmonyOS Sans SC", "PingFang SC",
+        "Microsoft YaHei", "Helvetica Neue", Arial, sans-serif;
+      background-color: var(--bg-canvas);
+      color: var(--text-body);
+      line-height: 1.75;
+      font-size: 15px;
+      -webkit-font-smoothing: antialiased;
+      padding: max(16px, env(safe-area-inset-top)) 16px max(32px, env(safe-area-inset-bottom));
+    }
+
+    .container {
+      max-width: 780px;
+      margin: 0 auto;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      box-shadow: var(--shadow);
+      padding: 28px 22px 36px;
+    }
+
+    @media (min-width: 640px) {
+      body {
+        padding: 32px 24px 48px;
+      }
+      .container {
+        padding: 40px 42px 48px;
+      }
+    }
+
+    header {
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 20px;
+      margin-bottom: 24px;
+    }
+
+    .badge {
+      display: inline-block;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--brand-text);
+      background: var(--bg-soft);
+      padding: 3px 10px;
+      border-radius: 999px;
+      margin-bottom: 10px;
+    }
+
+    h1 {
+      font-size: 24px;
+      font-weight: 700;
+      color: var(--text-title);
+      line-height: 1.35;
+      margin-bottom: 10px;
+    }
+
+    .meta {
+      font-size: 13px;
+      color: var(--text-muted);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px 18px;
+    }
+
+    .lead {
+      background: var(--bg-soft);
+      border-left: 4px solid var(--brand);
+      border-radius: 8px;
+      padding: 14px 16px;
+      margin-bottom: 24px;
+      font-size: 14px;
+      color: var(--text-body);
+    }
+
+    section {
+      margin-bottom: 24px;
+    }
+
+    h2 {
+      font-size: 17px;
+      font-weight: 700;
+      color: var(--text-title);
+      margin-bottom: 10px;
+      padding-left: 10px;
+      border-left: 3px solid var(--brand);
+      line-height: 1.4;
+    }
+
+    p {
+      margin-bottom: 10px;
+      text-align: justify;
+    }
+
+    ul, ol {
+      padding-left: 22px;
+      margin-bottom: 10px;
+    }
+
+    li {
+      margin-bottom: 6px;
+    }
+
+    strong {
+      color: var(--text-title);
+      font-weight: 600;
+    }
+
+    footer {
+      margin-top: 32px;
+      padding-top: 18px;
+      border-top: 1px solid var(--border);
+      font-size: 13px;
+      color: var(--text-muted);
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+  <main class="container">
+    <header>
+      <span class="badge">用户服务协议</span>
+      <h1>轻醒 · 任务提醒用户协议</h1>
+      <div class="meta">
+        <span>应用名称：轻醒（轻醒 · 任务提醒）</span>
+        <span>包名：top.ylfty.taskreminder</span>
+        <span>更新日期：2026年12月10日</span>
+        <span>生效日期：2026年12月10日</span>
+      </div>
+    </header>
+
+    <div class="lead">
+      欢迎您使用「轻醒 · 任务提醒」（以下简称“本应用”或“轻醒”）。在您注册、登录或使用本应用及相关服务前，请您仔细阅读并充分理解本《用户协议》（以下简称“本协议”）的全部内容，尤其是免除或者限制责任的条款、账号与数据安全条款以及法律适用条款。<strong>当您点击同意或实际开始使用本应用，即视为您已阅读并同意接受本协议的全部约束。</strong>
+    </div>
+
+    <section>
+      <h2>一、协议范围与主体</h2>
+      <p>1.1 本协议是您（以下简称“用户”）与「轻醒 · 任务提醒」开发者及运营方（以下简称“我们”）之间就您下载、安装、登录及使用本应用所订立的有效协议。</p>
+      <p>1.2 本应用为面向个人与团队的多端效率协作客户端，支持对接团队自托管或指定的云端服务，实现鸿蒙手机端与桌面端的数据实时同步。</p>
+    </section>
+
+    <section>
+      <h2>二、服务内容与使用说明</h2>
+      <p>2.1 本应用向用户提供包括但不限于以下功能与服务：</p>
+      <ul>
+        <li><strong>待办与日程管理</strong>：今日时间线、待办清单、自然语言快捷添加、优先级、标签与项目分类、四象限管理、多提醒点与系统代理提醒；</li>
+        <li><strong>循环提醒</strong>：支持按日、按周、按月、按年（公历/农历）、间隔周期及中国法定工作日/调休规则配置循环提醒；</li>
+        <li><strong>便签记录</strong>：纯记事便签与待办关联便签、多色卡片、优先级标记、Markdown 预览与清单勾选；</li>
+        <li><strong>团队在线聊天</strong>（需云端服务开启）：公共大厅、单聊与群聊、文本/表情/图片/文件消息收发、消息撤回与历史搜索；</li>
+        <li><strong>多端协同与辅助工具</strong>：跨端实时数据同步、扫码授权桌面端登录、登录设备查看与远程下线、全局搜索、日/周回顾复盘、效率统计与回收站恢复。</li>
+      </ul>
+      <p>2.2 我们保留根据业务发展、技术演进或合规要求对本应用的功能进行优化、调整、升级或暂停部分非核心功能的权利。</p>
+    </section>
+
+    <section>
+      <h2>三、账号登录与安全责任</h2>
+      <p>3.1 本应用需登录对应云端服务器账号方可使用完整同步与协作能力。账号可由您所属团队的管理员创建与分配，您亦可自行配置所连接的合法云端服务器地址。</p>
+      <p>3.2 您应妥善保管您的账号、密码及登录设备，不应将账号出借、转让或交由他人违规使用。您可在应用「我的 → 登录设备」中随时查看已登录设备并远程下线非本人设备，亦可在「我的 → 修改登录密码」中及时更新密码。</p>
+      <p>3.3 如发现任何未经授权使用您账号的情形，请立即修改密码、下线异常设备并联系所属团队管理员或我们处理。</p>
+    </section>
+
+    <section>
+      <h2>四、用户行为规范</h2>
+      <p>4.1 您承诺在使用本应用（包括但不限于创建待办、便签内容以及在线聊天发送文本、图片和文件）时，严格遵守中华人民共和国相关法律法规，不得发布、传播或存储以下内容：</p>
+      <ol>
+        <li>反对宪法所确定的基本原则，危害国家安全、泄露国家秘密、颠覆国家政权、破坏国家统一的；</li>
+        <li>宣扬恐怖主义、极端主义、民族仇恨、民族歧视，或破坏社会稳定、传播谣言的；</li>
+        <li>含有淫秽、色情、赌博、暴力、凶杀、恐怖或者教唆犯罪内容的；</li>
+        <li>侮辱、诽谤他人，或侵害他人名誉权、肖像权、隐私权、知识产权及其他合法权益的；</li>
+        <li>含有恶意代码、病毒、木马，或干扰、破坏本应用及服务端正常运行的。</li>
+      </ol>
+      <p>4.2 如用户违反本协议约定，我们或对应自托管服务的管理员有权依法采取删除违规内容、限制或暂停账号使用等处置措施。</p>
+    </section>
+
+    <section>
+      <h2>五、知识产权与数据归属</h2>
+      <p>5.1 本应用软件本身（包括但不限于程序代码、界面设计、图标、文案与交互架构）的著作权及其他知识产权归开发者依法享有。未经书面许可，任何个人或组织不得对本应用进行反向工程、反编译、恶意篡改或用于未授权的商业分发。</p>
+      <p>5.2 您在使用本应用过程中自行创建、上传和保存的任务、便签、聊天消息及附件文件等内容，其知识产权与数据权益仍归您本人或您所属团队所有。</p>
+    </section>
+
+    <section>
+      <h2>六、个人信息与隐私保护</h2>
+      <p>6.1 我们高度重视您的个人信息与数据安全。本应用遵循最小必要原则处理信息，登录刷新凭据采用 HarmonyOS 系统关键资产库（Asset Store）加密存储，扫码与图片/文件选取均通过系统安全控件完成。</p>
+      <p>6.2 关于我们如何收集、使用、存储与保护您的个人信息，以及您如何行使查询、更正、删除或注销账号等权利，详见本应用单独公布的《轻醒隐私政策》。</p>
+    </section>
+
+    <section>
+      <h2>七、服务中断与免责声明</h2>
+      <p>7.1 本应用在您选择的自托管或指定云端服务环境下运行。因不可抗力、运营商网络故障、设备系统限制（如后台省电策略导致提醒延迟）、第三方服务端维护或您自行配置的服务器不可达导致的服务中断或数据同步延迟，我们将在合理范围内提供技术协助，但不承担超出法律规定范围的赔偿责任。</p>
+      <p>7.2 建议您和所属团队定期对重要业务数据进行备份，并优先通过 HTTPS 加密连接访问云端服务。</p>
+    </section>
+
+    <section>
+      <h2>八、未成年人保护</h2>
+      <p>本应用主要面向个人日程管理及团队协作办公场景。若您为未满 18 周岁的未成年人，请在您的父母或其他法定监护人的陪同、同意和指导下阅读本协议并使用本应用。</p>
+    </section>
+
+    <section>
+      <h2>九、协议变更、法律适用与联系方式</h2>
+      <p>9.1 如本协议内容发生重大变更，我们将通过应用内提示或更新本页面日期的方式通知您。若您在协议更新后继续使用本应用，即表示您同意接受修订后的协议。</p>
+      <p>9.2 本协议的订立、执行、解释及争议解决均适用中华人民共和国法律（不含冲突法规则）。如双方就本协议内容或其执行发生争议，应首先友好协商解决；协商不成的，任一方均可向开发者所在地有管辖权的人民法院提起诉讼。</p>
+      <p>9.3 如您对本协议或本应用有任何疑问、建议或投诉，请通过以下方式联系我们：</p>
+      <ul>
+        <li>应用开发者：周益龙</li>
+        <li>联系邮箱：1023471981@qq.com</li>
+      </ul>
+    </section>
+
+    <footer>
+      轻醒 · 任务提醒（HarmonyOS）&copy; 2026 保留所有权利
+    </footer>
+  </main>
+</body>
+</html>
