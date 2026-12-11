@@ -6,6 +6,8 @@
 
 mod backend;
 mod http;
+mod inventory;
+mod inventory_query;
 mod query;
 mod tools;
 
@@ -306,6 +308,7 @@ mod tests {
             port: 20000,
             allow_write: true,
             allow_delete: false,
+            inventory_scope: crate::models::InventoryScope::Personal,
         };
         db.save_local_api_config(&config).unwrap();
         assert_eq!(db.load_local_api_config().unwrap(), config);

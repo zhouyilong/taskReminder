@@ -322,7 +322,8 @@
 - **写入路径**：工具一律经 `backend.rs` 调用界面所用的 Tauri 命令（`app.state::<AppState>()`），不要直接写库；写入成功后 `Backend::changed` 广播 `data-updated` 并刷新托盘。工具在 `spawn_blocking` 中执行。合并中（`is_merging`）写入返回 `busy`；便签窗口打开时不改正文（`sticky_open`）。
 - **工具与权限**：新增工具在 `tools.rs::tool_defs` 登记访问级别（`Read` / `Write` / `Delete`），`tools/list` 只列出当前权限允许的；“允许删除”依赖“允许修改”。修改类工具支持 `expectedUpdatedAt`（REST 用 `If-Match`），新建支持 `requestId`（REST 用 `Idempotency-Key`，内存缓存 10 分钟）。
 - **MCP**：无状态 Streamable HTTP 子集——`POST /mcp` 一次一条 JSON-RPC 消息，只回 JSON；通知回 202；`GET /mcp` 回 405；工具执行失败放在结果的 `isError`，未知工具 / 方法才用 JSON-RPC 错误。
-- **本机设置**：`settings.local_api_enabled` / `local_api_port` / `local_api_allow_write` / `local_api_allow_delete`；令牌经 `secrets` 存凭据库（键 `local_api_token`，失败时存 `settings.local_api_token`）。权限与令牌即时生效，开关与端口变化才重启服务。
+- **物品收纳工具（v3.2.10）**：`local_api/inventory.rs`（10 个 `inventory_*` 工具、内存镜像、`Remote` 抽象便于单测）+ `inventory_query.rs`（路径解析、搜索、需关注，纯函数）。另受本机设置 `local_api_inventory_scope`（`none` 默认 / `personal` / `all`）控制：为 `none` 时不列出也不执行；`personal` 只看个人空间。只在云端模式可用，经 `CloudSyncService::inventory_api_from(…, Some("local-api"))` 请求（服务端据请求头 `X-Client-Source` 在动态里标“ · 经本地 AI”，见 `routes/inventory::capture_client_source`），网络请求在工具的阻塞线程里经 `Handle::block_on` 等待（20 秒超时）。每次查询前按 `seq` 补拉增量，连不上时用镜像回答并带 `stale`，写入一律拒绝；写入后发 `inventory-changed` 让收纳界面刷新。搜索规则与前端 `logic.ts` 共用用例 `src/workbench/apps/inventory/testdata/search-cases.json`（两边单测都读），改规则时两边一起改。家庭管理、跨空间移动、照片、永久删除不提供工具；调用记录只记物品名称，不记搜索词。
+- **本机设置**：`settings.local_api_enabled` / `local_api_port` / `local_api_allow_write` / `local_api_allow_delete` / `local_api_inventory_scope`（v3.2.10）；令牌经 `secrets` 存凭据库（键 `local_api_token`，失败时存 `settings.local_api_token`）。权限与令牌即时生效，开关与端口变化才重启服务。
 
 ### 8. 前端、托盘、快捷键与打包陷阱
 - **Vue Proxy 与 Tauri 插件实例**：凡是 Tauri 插件返回、带 JS 私有字段（`#field`）的类实例（如 `Channel`、`Update`），一律使用 `shallowRef` 而非 `ref` 存储。

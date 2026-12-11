@@ -16,7 +16,7 @@ test("设置页开启本地接口、复制 Claude Code 命令与调整权限", a
   await section.getByText("启用本地接口").click();
   await expect(section).toContainText("运行中 · http://127.0.0.1:18630");
   const [enable] = await invokeCalls(app, "save_local_api_config");
-  expect(enable.args.config).toEqual({ enabled: true, port: 18630, allowWrite: true, allowDelete: true });
+  expect(enable.args.config).toEqual({ enabled: true, port: 18630, allowWrite: true, allowDelete: true, inventoryScope: "none" });
 
   await section.getByRole("button", { name: "复制 Claude Code 命令" }).click();
   await expect(section).toContainText("已复制");

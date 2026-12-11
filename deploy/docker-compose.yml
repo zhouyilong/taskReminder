@@ -19,7 +19,7 @@ services:
       retries: 10
 
   server:
-    image: ${SERVER_IMAGE:-ghcr.io/zhouyilong/task-reminder-server:3.2.9}
+    image: ${SERVER_IMAGE:-ghcr.io/zhouyilong/task-reminder-server:3.2.10}
     container_name: task-reminder-server
     restart: unless-stopped
     depends_on:

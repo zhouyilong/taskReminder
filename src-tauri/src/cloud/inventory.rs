@@ -159,16 +159,30 @@ impl CloudSyncService {
         path: &str,
         body: Option<serde_json::Value>,
     ) -> Result<InventoryApiResponse, AppError> {
+        self.inventory_api_from(method, path, body, None).await
+    }
+
+    /// 同上，`source` 写入请求头 `X-Client-Source`（本地接口为 `local-api`，服务端据此在动态里标注，v3.2.10）。
+    pub async fn inventory_api_from(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<serde_json::Value>,
+        source: Option<&'static str>,
+    ) -> Result<InventoryApiResponse, AppError> {
         self.inventory_session()?;
         let path = checked_path(path)?;
         let method = Method::from_bytes(method.to_ascii_uppercase().as_bytes())
             .map_err(|_| AppError::Invalid("请求方法无效".to_string()))?;
         let resp = self
             .authed_send(|client, base, token| {
-                let builder = client
+                let mut builder = client
                     .request(method.clone(), format!("{}/api/v1/{}", base, path))
                     .bearer_auth(token)
                     .timeout(REQUEST_TIMEOUT);
+                if let Some(source) = source {
+                    builder = builder.header("x-client-source", source);
+                }
                 match body.as_ref() {
                     Some(body) => builder.json(body),
                     None => builder,

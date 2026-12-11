@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use chrono::{Datelike, NaiveDate};
 use serde_json::{json, Map, Value};
 
+use super::inventory::{self as inventory_tools, InventoryTools};
 use super::query::{self, ParsedQuery, StatusFilter, TaskFilter};
 use crate::kinds::{RepeatMode, TaskStatus};
 use crate::models::{LocalApiConfig, RecurringTask, RepeatOptions, Task};
@@ -21,6 +22,8 @@ pub enum ToolError {
     Forbidden(String),
     Busy,
     StickyOpen,
+    /// 暂时用不了（如物品收纳需要云端模式、连不上服务端），v3.2.10。
+    Unavailable(String),
     Internal(String),
 }
 
@@ -33,6 +36,7 @@ impl ToolError {
             Self::Forbidden(_) => "forbidden",
             Self::Busy => "busy",
             Self::StickyOpen => "sticky_open",
+            Self::Unavailable(_) => "unavailable",
             Self::Internal(_) => "internal",
         }
     }
@@ -43,7 +47,7 @@ impl ToolError {
             Self::Conflict(_) | Self::StickyOpen => 409,
             Self::Invalid(_) => 400,
             Self::Forbidden(_) => 403,
-            Self::Busy => 503,
+            Self::Busy | Self::Unavailable(_) => 503,
             Self::Internal(_) => 500,
         }
     }
@@ -54,6 +58,7 @@ impl ToolError {
             | Self::Conflict(msg)
             | Self::Invalid(msg)
             | Self::Forbidden(msg)
+            | Self::Unavailable(msg)
             | Self::Internal(msg) => msg.clone(),
             Self::Busy => "正在切换模式或合并数据，请稍后重试".to_string(),
             Self::StickyOpen => {
@@ -105,6 +110,10 @@ pub trait Backend: Send + Sync {
     fn sticky_open(&self, id: &str) -> bool;
     /// 写入成功后通知界面刷新。
     fn changed(&self);
+    /// 物品收纳工具（v3.2.10）；测试用的后端没有时为 None。
+    fn inventory(&self) -> Option<&InventoryTools> {
+        None
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -112,6 +121,18 @@ pub enum Access {
     Read,
     Write,
     Delete,
+}
+
+/// 物品收纳的工具都以 `inventory_` 开头，另受访问范围控制（v3.2.10）。
+pub fn is_inventory_tool(name: &str) -> bool {
+    name.starts_with("inventory_")
+}
+
+/// 工具在当前设置下是否可用（读写权限 + 物品收纳范围）。
+fn tool_allowed(name: &str, access: Access, config: &LocalApiConfig) -> bool {
+    access.allowed(config)
+        && (!is_inventory_tool(name)
+            || config.inventory_scope != crate::models::InventoryScope::None)
 }
 
 impl Access {
@@ -408,7 +429,190 @@ fn tool_defs() -> Vec<ToolDef> {
             access: Access::Delete,
             schema: || id_schema("循环提醒 ID"),
         },
+        // ---- 物品收纳（v3.2.10，受“物品收纳”访问范围控制） ----
+        ToolDef {
+            name: "inventory_list_spaces",
+            title: "物品收纳：空间",
+            description: "列出可访问的收纳空间（个人空间与家庭）：ID、名称、成员数、物品数。其他收纳工具的 spaceId 从这里取。",
+            access: Access::Read,
+            schema: || object_schema(Map::new(), &[]),
+        },
+        ToolDef {
+            name: "inventory_find",
+            title: "物品收纳：找东西",
+            description: "按名称、分类、标签、备注、借给谁以及位置名查找物品，返回每件物品的完整位置（如“主卧 › 衣柜 › 第二层”）。多个词为“且”；#词 只匹配标签。默认查全部可访问的空间，不含已用完 / 已处理的物品。",
+            access: Access::Read,
+            schema: || {
+                object_schema(
+                    json!({
+                        "query": { "type": "string", "description": "要找的东西，如“护照”“充电器 书房”“#证件”" },
+                        "spaceId": { "type": "string", "description": "只在这个空间里找（省略为全部可访问的空间）" },
+                        "includeInactive": { "type": "boolean", "description": "也包括已用完、已处理的物品，默认 false" },
+                        "limit": { "type": "integer", "minimum": 1, "maximum": 50, "description": "最多返回几条，默认 20" }
+                    })
+                    .as_object()
+                    .cloned()
+                    .unwrap_or_default(),
+                    &["query"],
+                )
+            },
+        },
+        ToolDef {
+            name: "inventory_get_item",
+            title: "物品收纳：物品详情",
+            description: "查看一件物品的全部信息与最近的位置 / 修改记录（谁在什么时候移动或修改过）。",
+            access: Access::Read,
+            schema: || inventory_item_ref_schema(),
+        },
+        ToolDef {
+            name: "inventory_list_locations",
+            title: "物品收纳：位置",
+            description: "列出某个空间的位置（房间、家具、收纳容器、区域）及完整路径和物品数，用于选择存放位置。",
+            access: Access::Read,
+            schema: || {
+                object_schema(
+                    json!({
+                        "spaceId": { "type": "string", "description": "空间 ID" },
+                        "parentId": { "type": "string", "description": "只列出这个位置下一层（省略为全部）" }
+                    })
+                    .as_object()
+                    .cloned()
+                    .unwrap_or_default(),
+                    &["spaceId"],
+                )
+            },
+        },
+        ToolDef {
+            name: "inventory_reminders",
+            title: "物品收纳：需关注",
+            description: "列出需关注的物品：已过期或 N 天内到期、保修将到期、库存不足、借出未还（与物品收纳的“提醒”页一致）。",
+            access: Access::Read,
+            schema: || {
+                object_schema(
+                    json!({
+                        "spaceId": { "type": "string", "description": "只看这个空间（省略为全部可访问的空间）" },
+                        "days": { "type": "integer", "minimum": 0, "maximum": 90, "description": "多少天内到期算“即将到期”，默认 30" }
+                    })
+                    .as_object()
+                    .cloned()
+                    .unwrap_or_default(),
+                    &[],
+                )
+            },
+        },
+        ToolDef {
+            name: "inventory_create_item",
+            title: "物品收纳：新增物品",
+            description: "在某个空间新增一件物品。位置用 locationPath（如“储藏室/工具箱”）或 locationId；位置不存在时不会自动新建，请先用 inventory_create_location。家庭空间里的改动家人都能看到，动态里会标注“经本地 AI”。",
+            access: Access::Write,
+            schema: || {
+                object_schema(
+                    with(
+                        inventory_tools::item_field_schema(),
+                        json!({
+                            "spaceId": { "type": "string", "description": "空间 ID" },
+                            "requestId": { "type": "string", "description": REQUEST_ID }
+                        }),
+                    ),
+                    &["spaceId", "name"],
+                )
+            },
+        },
+        ToolDef {
+            name: "inventory_update_item",
+            title: "物品收纳：修改物品",
+            description: "修改一件物品：只改传了的字段（数量、状态、借出、到期、备注、分类、归属、位置等）；可清除的字段传 null。",
+            access: Access::Write,
+            schema: || {
+                object_schema(
+                    with(
+                        inventory_tools::item_field_schema(),
+                        json!({
+                            "spaceId": { "type": "string", "description": "空间 ID" },
+                            "id": { "type": "string", "description": "物品 ID" },
+                            "expectedUpdatedAt": { "type": "string", "description": EXPECTED }
+                        }),
+                    ),
+                    &["spaceId", "id"],
+                )
+            },
+        },
+        ToolDef {
+            name: "inventory_move_items",
+            title: "物品收纳：移动物品",
+            description: "把同一空间里的一件或多件物品（最多 50 件）移到另一个位置，或放到“未放置”。",
+            access: Access::Write,
+            schema: || {
+                object_schema(
+                    json!({
+                        "spaceId": { "type": "string", "description": "空间 ID" },
+                        "ids": { "type": "array", "items": { "type": "string" }, "description": "物品 ID 列表" },
+                        "locationId": { "type": "string", "description": "目标位置 ID" },
+                        "locationPath": { "type": "string", "description": "目标位置路径，如“主卧/衣柜”" },
+                        "unplaced": { "type": "boolean", "description": "true 表示移到“未放置”" }
+                    })
+                    .as_object()
+                    .cloned()
+                    .unwrap_or_default(),
+                    &["spaceId", "ids"],
+                )
+            },
+        },
+        ToolDef {
+            name: "inventory_create_location",
+            title: "物品收纳：新建位置",
+            description: "在某个空间新建位置（房间、家具、收纳容器或区域），最多 6 层。省略 kind 时按上级推断：顶层为房间。",
+            access: Access::Write,
+            schema: || {
+                object_schema(
+                    json!({
+                        "spaceId": { "type": "string", "description": "空间 ID" },
+                        "name": { "type": "string", "description": "位置名称，如“工具箱”" },
+                        "kind": { "type": "string", "enum": ["room", "furniture", "container", "area"], "description": "类型：room 房间、furniture 家具、container 收纳容器、area 区域" },
+                        "parentId": { "type": "string", "description": "上级位置 ID（省略为顶层）" },
+                        "parentPath": { "type": "string", "description": "上级位置路径，如“储藏室”" },
+                        "note": { "type": "string", "description": "备注" },
+                        "requestId": { "type": "string", "description": REQUEST_ID }
+                    })
+                    .as_object()
+                    .cloned()
+                    .unwrap_or_default(),
+                    &["spaceId", "name"],
+                )
+            },
+        },
+        ToolDef {
+            name: "inventory_delete_items",
+            title: "物品收纳：删除物品",
+            description: "删除物品（移到回收站，30 天内可在物品收纳里恢复）。删除前请先向用户确认。",
+            access: Access::Delete,
+            schema: || {
+                object_schema(
+                    json!({
+                        "spaceId": { "type": "string", "description": "空间 ID" },
+                        "ids": { "type": "array", "items": { "type": "string" }, "description": "物品 ID 列表（最多 50 件）" }
+                    })
+                    .as_object()
+                    .cloned()
+                    .unwrap_or_default(),
+                    &["spaceId", "ids"],
+                )
+            },
+        },
     ]
+}
+
+fn inventory_item_ref_schema() -> Value {
+    object_schema(
+        json!({
+            "spaceId": { "type": "string", "description": "空间 ID" },
+            "id": { "type": "string", "description": "物品 ID" }
+        })
+        .as_object()
+        .cloned()
+        .unwrap_or_default(),
+        &["spaceId", "id"],
+    )
 }
 
 /// 工具的访问级别；不存在的工具为 None。
@@ -423,7 +627,7 @@ pub fn access_of(name: &str) -> Option<Access> {
 pub fn definitions(config: &LocalApiConfig) -> Vec<Value> {
     tool_defs()
         .into_iter()
-        .filter(|def| def.access.allowed(config))
+        .filter(|def| tool_allowed(def.name, def.access, config))
         .map(|def| {
             json!({
                 "name": def.name,
@@ -463,6 +667,12 @@ impl Dispatcher {
     pub fn call(&self, config: &LocalApiConfig, name: &str, args: Value) -> ToolResult<Value> {
         let access = access_of(name)
             .ok_or_else(|| ToolError::NotFound(format!("没有这个工具：{}", name)))?;
+        if is_inventory_tool(name) && config.inventory_scope == crate::models::InventoryScope::None
+        {
+            return Err(ToolError::Forbidden(
+                "已在“设置 → AI 与本地接口”中关闭了物品收纳的访问".to_string(),
+            ));
+        }
         if !access.allowed(config) {
             return Err(ToolError::Forbidden(match access {
                 Access::Delete => "已在“设置 → AI 与本地接口”中关闭了“允许删除”".to_string(),
@@ -483,7 +693,14 @@ impl Dispatcher {
                 return Ok(value);
             }
         }
-        let result = self.run(name, &args)?;
+        let result = if is_inventory_tool(name) {
+            self.backend
+                .inventory()
+                .ok_or_else(|| ToolError::Unavailable("物品收纳暂不可用".to_string()))?
+                .run(config.inventory_scope, name, &args)?
+        } else {
+            self.run(name, &args)?
+        };
         if access != Access::Read {
             self.backend.changed();
         }
@@ -1258,8 +1475,28 @@ pub(crate) mod tests {
 
     #[test]
     fn definitions_follow_permissions() {
-        let all = definitions(&config());
+        // 默认不开放物品收纳：不列出 inventory_ 工具。
+        let default = definitions(&config());
+        assert!(default
+            .iter()
+            .all(|t| !t["name"].as_str().unwrap().starts_with("inventory_")));
+        let all = definitions(&LocalApiConfig {
+            inventory_scope: crate::models::InventoryScope::All,
+            ..config()
+        });
         assert_eq!(all.len(), tool_defs().len());
+        let inventory_read_only = definitions(&LocalApiConfig {
+            inventory_scope: crate::models::InventoryScope::Personal,
+            allow_write: false,
+            ..config()
+        });
+        assert_eq!(
+            inventory_read_only
+                .iter()
+                .filter(|t| t["name"].as_str().unwrap().starts_with("inventory_"))
+                .count(),
+            5
+        );
         let read_only = definitions(&LocalApiConfig {
             allow_write: false,
             ..config()
@@ -1275,6 +1512,24 @@ pub(crate) mod tests {
             .iter()
             .all(|tool| tool["annotations"]["destructiveHint"] == false));
         assert!(no_delete.iter().any(|tool| tool["name"] == "create_task"));
+    }
+
+    #[test]
+    fn inventory_tools_need_scope_and_a_backend() {
+        let (dispatcher, _) = dispatcher();
+        let err = dispatcher
+            .call(&config(), "inventory_find", json!({ "query": "护照" }))
+            .unwrap_err();
+        assert_eq!(err.code(), "forbidden");
+        let scoped = LocalApiConfig {
+            inventory_scope: crate::models::InventoryScope::All,
+            ..config()
+        };
+        let err = dispatcher
+            .call(&scoped, "inventory_find", json!({ "query": "护照" }))
+            .unwrap_err();
+        assert_eq!(err.code(), "unavailable");
+        assert_eq!(err.http_status(), 503);
     }
 
     #[test]

@@ -529,7 +529,8 @@ impl DbManager {
     pub fn load_local_api_config(&self) -> Result<LocalApiConfig, AppError> {
         let conn = self.get_settings_conn()?;
         Ok(conn.query_row(
-            "SELECT local_api_enabled, local_api_port, local_api_allow_write, local_api_allow_delete
+            "SELECT local_api_enabled, local_api_port, local_api_allow_write, local_api_allow_delete,
+                    local_api_inventory_scope
              FROM settings WHERE id = 1",
             [],
             |row| {
@@ -538,6 +539,7 @@ impl DbManager {
                     port: u16::try_from(row.get::<_, i64>(1)?).unwrap_or(LocalApiConfig::DEFAULT_PORT),
                     allow_write: row.get::<_, i64>(2)? != 0,
                     allow_delete: row.get::<_, i64>(3)? != 0,
+                    inventory_scope: crate::models::InventoryScope::parse(&row.get::<_, String>(4)?),
                 })
             },
         )?)
@@ -548,13 +550,14 @@ impl DbManager {
         conn.execute(
             "UPDATE settings
              SET local_api_enabled = ?, local_api_port = ?, local_api_allow_write = ?,
-                 local_api_allow_delete = ?
+                 local_api_allow_delete = ?, local_api_inventory_scope = ?
              WHERE id = 1",
             params![
                 config.enabled as i64,
                 i64::from(config.port),
                 config.allow_write as i64,
-                config.allow_delete as i64
+                config.allow_delete as i64,
+                config.inventory_scope.as_str()
             ],
         )?;
         Ok(())

@@ -449,6 +449,32 @@ async fn inventory_spaces_items_and_family_flow() {
     assert!(history.items[0].summary.contains("主卧 › 衣柜 → 主卧"));
     assert!(history.items[1].summary.contains("数量 1条 → 2条"));
 
+    // 经桌面端本地接口写入（X-Client-Source: local-api）时，动态里标注“经本地 AI”。
+    let req = Request::builder()
+        .method(Method::PATCH)
+        .uri(format!("/api/v1/inventory/spaces/{fid}/items/{quilt}"))
+        .header(header::AUTHORIZATION, format!("Bearer {}", alice.token))
+        .header(header::CONTENT_TYPE, "application/json")
+        .header("X-Client-Source", "local-api")
+        .body(Body::from(json!({ "note": "AI 记录" }).to_string()))
+        .unwrap();
+    let resp = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let history: InventoryActivityPage = ok(
+        &app,
+        Method::GET,
+        &format!("/spaces/{fid}/activities?targetId={quilt}"),
+        &bob,
+        None,
+    )
+    .await;
+    assert!(
+        history.items[0].summary.ends_with(" · 经本地 AI"),
+        "{}",
+        history.items[0].summary
+    );
+    assert!(!history.items[1].summary.contains("经本地 AI"));
+
     // 位置不能移到自己里面。
     let (st, _) = call(
         &app,
