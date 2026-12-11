@@ -1315,6 +1315,9 @@ fn to_sse_event(event: ServerEvent) -> Event {
         ServerEvent::Chat(payload) => Event::default()
             .event("chat")
             .data(serde_json::to_string(&payload).unwrap_or_else(|_| "{}".to_string())),
+        ServerEvent::Workbench(payload) => Event::default()
+            .event("workbench")
+            .data(serde_json::to_string(&payload).unwrap_or_else(|_| "{}".to_string())),
     }
 }
 

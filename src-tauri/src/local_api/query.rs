@@ -267,6 +267,7 @@ pub fn recurring_json(task: &RecurringTask) -> Value {
         "nextTrigger": task.next_trigger,
         "isPaused": task.is_paused,
         "workdayOnly": recurrence::is_workday_only(task),
+        "todoOnTrigger": recurrence::is_todo_on_trigger(task),
         "tags": task.tags,
         "endsOn": task.ends_on,
         "remainingCount": task.remaining_count,
@@ -409,6 +410,7 @@ pub fn merge_repeat_options(
         RepeatOptions::ADVANCE_DAYS,
         RepeatOptions::SINCE_YEAR,
         RepeatOptions::WORKDAY_ONLY,
+        RepeatOptions::TODO_ON_TRIGGER,
     ] {
         match args.get(key) {
             Some(Value::Null) => {

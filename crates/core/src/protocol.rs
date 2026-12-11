@@ -97,6 +97,9 @@ pub struct HealthResponse {
     /// v3.2.7：服务端支持的认证能力（[`crate::qr_login::AUTH_FEATURES`]）；旧服务端不返回该字段，视为空。
     #[serde(default)]
     pub auth_features: Vec<String>,
+    /// v3.2.8：服务端支持的工作台能力（[`crate::workbench::WORKBENCH_FEATURES`]）；旧服务端不返回该字段，视为空。
+    #[serde(default)]
+    pub workbench_features: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

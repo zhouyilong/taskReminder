@@ -11,13 +11,16 @@ use crate::cloud::CloudSyncService;
 use crate::db::DbManager;
 use crate::errors::AppError;
 use crate::kinds::{ReminderAction, ReminderKind, TaskStatus};
-use crate::models::{AppSettings, NotificationPayload, NotificationPrefs, RecurringTask, Task};
+use crate::models::{
+    AppSettings, GeneratedTodo, NotificationPayload, NotificationPrefs, RecurringTask, Task,
+};
 use crate::notification_queue::NotificationQueue;
 use crate::quiet_hours;
 use crate::recurrence::{
     advance_after_trigger, advance_alert_time, anniversary, apply_end_condition,
-    compute_next_trigger, consume_replaced_occurrence, has_ended, next_is_replaced,
-    refreshed_workday_trigger, sanitize_recurring_task, should_trigger_now,
+    compute_next_trigger, consume_replaced_occurrence, has_ended, is_todo_on_trigger,
+    next_is_replaced, recurring_todo_due, recurring_todo_id, refreshed_workday_trigger,
+    sanitize_recurring_task, should_trigger_now,
 };
 use crate::reminder_points;
 use crate::state::AppState;
@@ -537,6 +540,7 @@ impl ReminderScheduler {
         let scheduled_time = task.next_trigger.clone();
         advance_after_trigger(&mut task, now)?;
         self.db.update_recurring_task(&task)?;
+        let generated_todo = self.generate_todo(&task, &scheduled_time)?;
 
         let record =
             self.db
@@ -556,6 +560,7 @@ impl ReminderScheduler {
             advance_of: None,
             point_index: None,
             point_count: None,
+            generated_todo,
         };
         self.present(payload, &settings)?;
 
@@ -609,6 +614,7 @@ impl ReminderScheduler {
             anniversary: anniversary(&task, next),
             point_index: None,
             point_count: None,
+            generated_todo: None,
         };
         self.present(payload, &settings)
     }
@@ -646,6 +652,8 @@ impl ReminderScheduler {
             return Ok(());
         }
 
+        // 临时提醒替代的就是这一次，同样生成待办（v3.2.8）。
+        let generated_todo = self.generate_todo(&task, &temp_text)?;
         let record =
             self.db
                 .create_reminder_record(&task.id, &task.description, ReminderKind::Recurring)?;
@@ -663,10 +671,45 @@ impl ReminderScheduler {
             anniversary: None,
             point_index: None,
             point_count: None,
+            generated_todo,
         };
         self.present(payload, &settings)?;
         self.schedule_recurring(task)?;
         Ok(())
+    }
+
+    /// 到点生成便签待办（v3.2.8）：勾选了且这一天还没生成过时新建，返回弹窗中显示的待办；
+    /// 已有同 ID 的行（其他设备已生成并同步过来）且仍待办时也返回，已完成或删除的不显示。
+    fn generate_todo(
+        &self,
+        task: &RecurringTask,
+        occurrence: &str,
+    ) -> Result<Option<GeneratedTodo>, AppError> {
+        if !is_todo_on_trigger(task) {
+            return Ok(None);
+        }
+        let Some(at) = parse_datetime_any(occurrence) else {
+            return Ok(None);
+        };
+        let id = recurring_todo_id(&task.id, at.date());
+        let due_at = time::format_datetime(&recurring_todo_due(at));
+        let created = self
+            .db
+            .create_recurring_todo(&id, &task.description, &task.tags, &due_at)?;
+        if created.is_some() {
+            self.sync.notify_local_change()?;
+            let _ = self.app.emit("data-updated", ());
+        }
+        let Some(todo) = self.db.get_task(&id)? else {
+            return Ok(None);
+        };
+        if todo.deleted_at.is_some() || todo.status == TaskStatus::Completed {
+            return Ok(None);
+        }
+        Ok(Some(GeneratedTodo {
+            task_id: id,
+            due_at: todo.due_at.unwrap_or(due_at),
+        }))
     }
 
     fn handle_task(&self, task_id: String) -> Result<(), AppError> {
@@ -717,6 +760,7 @@ impl ReminderScheduler {
             anniversary: None,
             point_index,
             point_count: point_index.map(|_| points.len() as u32),
+            generated_todo: None,
         };
         self.present(payload, &settings)?;
         self.advance_task_cursor(&task)?;
@@ -984,6 +1028,7 @@ mod tests {
             anniversary: None,
             point_index: None,
             point_count: None,
+            generated_todo: None,
         }
     }
 

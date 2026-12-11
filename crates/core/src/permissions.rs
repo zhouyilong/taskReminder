@@ -21,6 +21,8 @@ pub const RELEASES_MANAGE: &str = "releases.manage";
 pub const AUDIT_VIEW: &str = "audit.view";
 /// v3.2.6：查看与清理聊天图片 / 文件。
 pub const CHAT_FILES_MANAGE: &str = "chat_files.manage";
+/// v3.2.8：工作台子应用的上架、下架与展示信息。
+pub const WORKBENCH_MANAGE: &str = "workbench.manage";
 
 /// 系统角色 key：超级管理员。
 pub const ADMIN_ROLE: &str = "admin";
@@ -115,6 +117,13 @@ pub const ALL_PERMISSIONS: &[PermissionDef] = &[
         name: "管理聊天文件",
         group: "系统",
         description: "查看、下载、删除与清理聊天中的图片和文件",
+        implies: &[CONSOLE_ACCESS],
+    },
+    PermissionDef {
+        key: WORKBENCH_MANAGE,
+        name: "管理工作台应用",
+        group: "系统",
+        description: "上架、下架工作台子应用，修改名称、分类、图标与排序",
         implies: &[CONSOLE_ACCESS],
     },
     PermissionDef {

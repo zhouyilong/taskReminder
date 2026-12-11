@@ -1,5 +1,9 @@
 import { API_BASE, ApiError, authorizedFetch, request, type QueryValue } from "./client";
 import type {
+  AdminWorkbenchApp,
+  AdminWorkbenchAppPatch,
+  AdminWorkbenchCategory,
+  AdminWorkbenchStatusResponse,
   AdminChatFile,
   AdminChatFileStats,
   ChatFileDeleteResponse,
@@ -202,6 +206,24 @@ export const chatFilesApi = {
   cleanup: () => request<ChatFileDeleteResponse>("POST", "/admin/chat-files/cleanup"),
   /** 原始字节流（预览与下载）。 */
   download: (id: string) => request<Response>("GET", `${chatFilePath(id)}/download`, { raw: true })
+};
+
+// ---------- 工作台应用（v3.2.8） ----------
+const workbenchAppPath = (key: string) => `/admin/workbench/apps/${encodeURIComponent(key)}`;
+const workbenchCategoryPath = (key: string) => `/admin/workbench/categories/${encodeURIComponent(key)}`;
+
+export const workbenchApi = {
+  apps: (query: Query = {}) => request<AdminWorkbenchApp[]>("GET", "/admin/workbench/apps", { query }),
+  updateApp: (key: string, patch: AdminWorkbenchAppPatch) =>
+    request<AdminWorkbenchApp>("PATCH", workbenchAppPath(key), { body: patch }),
+  setStatus: (keys: string[], published: boolean) =>
+    request<AdminWorkbenchStatusResponse>("POST", "/admin/workbench/apps/status", { body: { keys, published } }),
+  categories: () => request<AdminWorkbenchCategory[]>("GET", "/admin/workbench/categories"),
+  createCategory: (key: string, name: string, sortOrder: number) =>
+    request<AdminWorkbenchCategory>("POST", "/admin/workbench/categories", { body: { key, name, sortOrder } }),
+  updateCategory: (key: string, name: string, sortOrder: number) =>
+    request<AdminWorkbenchCategory>("PATCH", workbenchCategoryPath(key), { body: { name, sortOrder } }),
+  removeCategory: (key: string) => request<void>("DELETE", workbenchCategoryPath(key))
 };
 
 // ---------- 在线聊天（v3.2.5：以当前登录账号收发，便于联调测试） ----------

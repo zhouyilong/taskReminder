@@ -1487,3 +1487,33 @@ fn reminder_offsets_round_trip_and_batch_reminder_clears_them() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn recurring_todo_created_once_and_not_revived() {
+    let (db, _dir) = temp_db();
+    let id = crate::recurrence::recurring_todo_id(
+        "rt-1",
+        chrono::NaiveDate::from_ymd_opt(2026, 12, 11).unwrap(),
+    );
+    let tags = vec!["工作".to_string()];
+    let created = db
+        .create_recurring_todo(&id, "提交日报", &tags, "2026-12-11 17:30:00")
+        .unwrap()
+        .expect("first time creates");
+    assert_eq!(created.description, "提交日报");
+    assert_eq!(created.due_at.as_deref(), Some("2026-12-11 17:30:00"));
+    let stored = db.get_task(&id).unwrap().unwrap();
+    assert_eq!(stored.tags, tags);
+    assert!(stored.reminder_time.is_none());
+    assert!(!stored.is_note);
+    assert!(db
+        .create_recurring_todo(&id, "提交日报", &tags, "2026-12-11 17:30:00")
+        .unwrap()
+        .is_none());
+    db.delete_task(&id).unwrap();
+    assert!(db
+        .create_recurring_todo(&id, "提交日报", &tags, "2026-12-11 17:30:00")
+        .unwrap()
+        .is_none());
+    assert!(db.get_task(&id).unwrap().unwrap().deleted_at.is_some());
+}

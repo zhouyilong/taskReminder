@@ -73,6 +73,12 @@ fn store_options(
     if task.repeat_mode.supports_workday_only() {
         keep.push(RepeatOptions::WORKDAY_ONLY);
     }
+    // 到点生成便签待办（v3.2.8）：同样只认 true；区间间隔模式不保留。
+    let todo_on_trigger = options.get_bool(RepeatOptions::TODO_ON_TRIGGER);
+    options.set_bool(RepeatOptions::TODO_ON_TRIGGER, todo_on_trigger);
+    if task.repeat_mode.supports_todo_on_trigger() {
+        keep.push(RepeatOptions::TODO_ON_TRIGGER);
+    }
     options.retain_rule_keys(&keep);
     task.repeat_options = (!options.is_empty()).then_some(options);
     Ok(())

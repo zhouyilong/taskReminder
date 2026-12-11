@@ -53,7 +53,17 @@ export const MAX_WEEK_INTERVAL = 52;
 export const MAX_MONTH_INTERVAL = 12;
 
 /** 本版本按模式管理的附加参数键；其他键（更新版本加入的参数）原样带回。 */
-const RULE_OPTION_KEYS = ["month", "leap", "includeLeap", "interval", "anchor", "advanceDays", "sinceYear", "workdayOnly"];
+const RULE_OPTION_KEYS = [
+  "month",
+  "leap",
+  "includeLeap",
+  "interval",
+  "anchor",
+  "advanceDays",
+  "sinceYear",
+  "workdayOnly",
+  "todoOnTrigger",
+];
 
 /**
  * 可以勾选“仅法定工作日生效”（v3.2.3）的模式：除法定工作日、每月最后一个工作日（本身已按工作日计算）
@@ -70,6 +80,19 @@ export const isWorkdayOnly = (task: Pick<RecurringTask, "repeatMode" | "repeatOp
   supportsWorkdayOnly(task.repeatMode) && task.repeatOptions?.workdayOnly === true;
 
 export const WORKDAY_ONLY_HINT = "遇法定节假日和周末跳过，调休上班日照常提醒";
+
+/**
+ * 可以勾选“到点生成便签待办”（v3.2.8）的模式：区间间隔一天触发多次，不提供；
+ * 与后端 `RepeatMode::supports_todo_on_trigger` 一致。
+ */
+export const supportsTodoOnTrigger = (mode?: string | null) =>
+  Boolean(mode) && mode !== "INTERVAL_RANGE" && recurringModeOptions.some(option => option.value === mode);
+
+/** 循环提醒是否勾选了“到点生成便签待办”且本模式支持（v3.2.8）。 */
+export const isTodoOnTrigger = (task: Pick<RecurringTask, "repeatMode" | "repeatOptions">) =>
+  supportsTodoOnTrigger(task.repeatMode) && task.repeatOptions?.todoOnTrigger === true;
+
+export const TODO_ON_TRIGGER_HINT = "到点时新建一条待办：标题为提醒描述，当天 17:30 截止（晚于 17:30 则次日），出现在便签集合；一天最多一条，删掉的不会再生成";
 
 /** 提前提醒（v3.2.0）可选的天数。 */
 export const ADVANCE_DAY_OPTIONS = [1, 2, 3, 7, 14, 30];
@@ -256,13 +279,14 @@ const dash = (value: unknown) => (value === undefined || value === null || value
 
 /**
  * 规则说明；设置了提前提醒（v3.2.0）时附注“（提前 N 天）”，仅法定工作日（v3.2.3）时追加“ · 仅工作日”，
- * 与后端 describe_rule 一致。
+ * 到点生成便签待办（v3.2.8）时追加“ · 生成待办”，与后端 describe_rule 一致。
  */
 export const formatRecurringRule = (task: RecurringTask) => {
   const base = formatBaseRule(task);
   const advance = task.repeatOptions?.advanceDays;
   const rule = typeof advance === "number" && advance > 0 ? `${base}（提前 ${advance} 天）` : base;
-  return isWorkdayOnly(task) ? `${rule} · 仅工作日` : rule;
+  const workday = isWorkdayOnly(task) ? `${rule} · 仅工作日` : rule;
+  return isTodoOnTrigger(task) ? `${workday} · 生成待办` : workday;
 };
 
 const formatBaseRule = (task: RecurringTask) => {
@@ -420,6 +444,8 @@ export interface RecurringDraft {
   sinceYear: number | null;
   /** 仅法定工作日生效（v3.2.3）；切到不支持的模式时保留勾选，提交时不写入。 */
   workdayOnly: boolean;
+  /** 到点生成便签待办（v3.2.8）；切到不支持的模式时保留勾选，提交时不写入。 */
+  todoOnTrigger: boolean;
   /** 编辑时原有的附加参数：提交时保留其中本版本不管理的键。 */
   baseOptions: RepeatOptions | null;
 }
@@ -502,6 +528,7 @@ export const createRecurringDraft = (now = new Date()): RecurringDraft => ({
   advanceDays: 0,
   sinceYear: null,
   workdayOnly: false,
+  todoOnTrigger: false,
   baseOptions: null,
 });
 
@@ -539,6 +566,7 @@ export const draftFromRecurringTask = (task: RecurringTask, now = new Date()): R
   advanceDays: optionNumber(options, "advanceDays") ?? 0,
   sinceYear: optionNumber(options, "sinceYear"),
   workdayOnly: options.workdayOnly === true,
+  todoOnTrigger: options.todoOnTrigger === true,
   baseOptions: task.repeatOptions ? { ...task.repeatOptions } : null,
   };
 };
@@ -580,9 +608,12 @@ const validateAdvance = (draft: RecurringDraft): string | null => {
 /** 草稿是否勾选了“仅法定工作日生效”且本模式支持（v3.2.3）。 */
 export const draftWorkdayOnly = (draft: RecurringDraft) => draft.workdayOnly && supportsWorkdayOnly(draft.mode);
 
-/** 草稿是否用到附加参数（新模式、设置了提前提醒或仅法定工作日）。 */
+/** 草稿是否勾选了“到点生成便签待办”且本模式支持（v3.2.8）。 */
+export const draftTodoOnTrigger = (draft: RecurringDraft) => draft.todoOnTrigger && supportsTodoOnTrigger(draft.mode);
+
+/** 草稿是否用到附加参数（新模式、设置了提前提醒、仅法定工作日或生成待办）。 */
 const needsRepeatOptions = (draft: RecurringDraft) =>
-  usesRepeatOptions(draft.mode) || effectiveAdvanceDays(draft) > 0 || draftWorkdayOnly(draft);
+  usesRepeatOptions(draft.mode) || effectiveAdvanceDays(draft) > 0 || draftWorkdayOnly(draft) || draftTodoOnTrigger(draft);
 
 /** 保存前的校验：在草稿校验之外，云端服务端不支持附加参数时不能保存新模式。 */
 export const validateRecurringForSave = (draft: RecurringDraft, repeatOptionsSupported: boolean): string | null =>
@@ -689,6 +720,7 @@ const buildRepeatOptions = (draft: RecurringDraft): RepeatOptions | null => {
   const advance = effectiveAdvanceDays(draft);
   if (advance) options.advanceDays = advance;
   if (draftWorkdayOnly(draft)) options.workdayOnly = true;
+  if (draftTodoOnTrigger(draft)) options.todoOnTrigger = true;
   return Object.keys(options).length ? options : null;
 };
 

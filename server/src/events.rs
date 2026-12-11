@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use task_reminder_core::chat::ChatEventPayload;
 use task_reminder_core::protocol::SyncEventPayload;
+use task_reminder_core::workbench::WorkbenchEventPayload;
 use tokio::sync::broadcast;
 
 const CHANNEL_CAPACITY: usize = 256;
@@ -18,6 +19,8 @@ pub enum ServerEvent {
     Sync(SyncEventPayload),
     /// 在线聊天实时事件（SSE event 名 `chat`）。
     Chat(ChatEventPayload),
+    /// 工作台目录有改动（SSE event 名 `workbench`，v3.2.8），发给全部在线账号。
+    Workbench(WorkbenchEventPayload),
 }
 
 type Channels = HashMap<String, broadcast::Sender<ServerEvent>>;
@@ -150,6 +153,13 @@ impl EventHub {
             if let Some(sender) = map.get(user_id) {
                 let _ = sender.send(ServerEvent::Chat(payload.clone()));
             }
+        }
+    }
+
+    /// 发给全部在线账号（工作台目录改动）。
+    pub fn publish_all(&self, event: ServerEvent) {
+        for sender in self.read().values() {
+            let _ = sender.send(event.clone());
         }
     }
 

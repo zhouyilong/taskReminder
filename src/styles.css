@@ -13,6 +13,16 @@
   /* 二维码（v3.2.7）：任何主题都用深色模块 + 浅色底，保证手机能识别 */
   --qr-bg: #ffffff;
   --qr-fg: #0b1220;
+  /* 工作台子应用图标色板（v3.2.8）：底色 + 图形色。 */
+  --app-blue-bg: #3366e0;
+  --app-violet-bg: #6e4fe0;
+  --app-green-bg: #1a8a59;
+  --app-amber-bg: #b8760c;
+  --app-rose-bg: #c43e6e;
+  --app-cyan-bg: #12809a;
+  --app-orange-bg: #c25a1f;
+  --app-slate-bg: #4f5d78;
+  --app-icon-fg: #ffffff;
   --text-muted: #97a8c4;
   --text-faint: #7b8ba8;
   --text-placeholder: rgba(151, 168, 196, 0.68);
@@ -2811,6 +2821,11 @@ label:has(> input[type="checkbox"]) {
   color: var(--primary-text);
 }
 
+.notification-todo-chip {
+  border-color: var(--success-border);
+  color: var(--success-text);
+}
+
 .chat-alert-list {
   flex: 1;
   min-height: 0;
@@ -4390,6 +4405,15 @@ html.sticky-note-mode.is-linux .paper-note {
   --text-title: #0f172a;
   --qr-bg: #ffffff;
   --qr-fg: #0b1220;
+  --app-blue-bg: #2f5fd6;
+  --app-violet-bg: #6243d6;
+  --app-green-bg: #16804f;
+  --app-amber-bg: #a8690a;
+  --app-rose-bg: #b8336a;
+  --app-cyan-bg: #0e7590;
+  --app-orange-bg: #b8521b;
+  --app-slate-bg: #4a5873;
+  --app-icon-fg: #ffffff;
   --text-muted: #4d5b73;
   --text-faint: #67758d;
   --text-placeholder: rgba(77, 91, 115, 0.72);

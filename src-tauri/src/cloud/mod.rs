@@ -5,9 +5,11 @@ mod chat_files;
 mod qr_login;
 mod sse;
 mod token;
+mod workbench;
 
 pub use chat::{open_chat_from_alert, ChatPreferences, ChatServerInfo, MessageCursor};
 pub use qr_login::{QrLoginProgress, QrLoginTicket};
+pub use workbench::WorkbenchCatalogResult;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{
@@ -1250,11 +1252,17 @@ impl CloudSyncService {
                     self.dispatch_chat_event(&data);
                     continue;
                 }
+                if event == "workbench" {
+                    self.dispatch_workbench_event(&data);
+                    continue;
+                }
                 if !matches!(event.as_str(), "sync" | "connected" | "resync" | "") {
                     continue;
                 }
                 if matches!(event.as_str(), "connected" | "resync") {
                     self.emit_chat_resync();
+                    // 断线期间后台可能改过工作台目录（v3.2.8）。
+                    self.dispatch_workbench_event("");
                 }
                 let should_pull = if event == "resync" {
                     true

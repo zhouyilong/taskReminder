@@ -9,6 +9,7 @@ mod qr_login;
 mod refresh_grace;
 mod sync_compat;
 mod updates;
+mod workbench;
 
 use axum::{
     body::Body,
@@ -27,7 +28,9 @@ use task_reminder_core::protocol::{
 };
 use tower::ServiceExt;
 
-use task_reminder_server::bootstrap::{ensure_initial_admin, ensure_public_lobby, run_migrations};
+use task_reminder_server::bootstrap::{
+    ensure_initial_admin, ensure_public_lobby, ensure_workbench_catalog, run_migrations,
+};
 use task_reminder_server::config::ServerConfig;
 use task_reminder_server::routes::build_router;
 use task_reminder_server::state::AppState;
@@ -68,6 +71,15 @@ async fn setup_test_app() -> Option<TestApp> {
         .execute(&pool)
         .await
         .unwrap();
+    // 工作台（v3.2.8）：清空后重新登记内置应用与分类。
+    for sql in [
+        "DELETE FROM workbench_apps",
+        "DELETE FROM workbench_categories",
+        "DELETE FROM workbench_seeds",
+        "UPDATE workbench_meta SET catalog_version = 1",
+    ] {
+        sqlx::query(sql).execute(&pool).await.unwrap();
+    }
     // 级联清理成员与消息
     sqlx::query("DELETE FROM chat_conversations")
         .execute(&pool)
@@ -119,6 +131,9 @@ async fn setup_test_app() -> Option<TestApp> {
     ensure_public_lobby(&pool)
         .await
         .expect("初始化公共大厅失败");
+    ensure_workbench_catalog(&pool)
+        .await
+        .expect("登记工作台应用失败");
 
     let app = test_router(pool.clone(), config.clone());
     Some(TestApp {

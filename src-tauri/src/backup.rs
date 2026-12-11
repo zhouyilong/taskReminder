@@ -219,9 +219,14 @@ pub fn describe_rule(task: &RecurringTask) -> String {
         Some(days) if days > 0 => format!("{}（提前 {} 天）", base, days),
         _ => base,
     };
-    // 仅法定工作日（v3.2.3），与前端 formatRecurringRule 一致。
-    if crate::recurrence::is_workday_only(task) {
+    // 仅法定工作日（v3.2.3）、到点生成待办（v3.2.8），与前端 formatRecurringRule 一致。
+    let rule = if crate::recurrence::is_workday_only(task) {
         format!("{} · 仅工作日", rule)
+    } else {
+        rule
+    };
+    if crate::recurrence::is_todo_on_trigger(task) {
+        format!("{} · 生成待办", rule)
     } else {
         rule
     }

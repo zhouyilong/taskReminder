@@ -1,0 +1,257 @@
+// 工作台状态（v3.2.8，模块级单例）：目录、常用、最近使用与已打开的子应用标签。
+//
+// - 目录：后端在本地模式与旧服务端返回内置清单，云端模式从服务端取；取不到时用本机缓存。
+// - 常用：云端模式且服务端支持时跟账号保存在服务端；离线时先存本机并标记待推送，下次加载时补推。
+//   本地模式只存本机。从未设置过时用推荐应用。
+// - 缓存、常用与最近使用按“账号”分开存（`local` 或 `cloud:<用户 ID>`），切换账号时互不串用。
+import { computed, ref, shallowRef, watch } from "vue";
+import { listen } from "@tauri-apps/api/event";
+import { api } from "../api";
+import { errorMessage } from "../format";
+import { safeStorage } from "../safeStorage";
+import type { WorkbenchCatalog } from "../types";
+import {
+  ALL_CATEGORY,
+  appsInCategory,
+  categoryTabs,
+  nextActiveAfterClose,
+  normalizeFavorites,
+  openAppTab,
+  pushRecent,
+  resolveFavorites,
+  searchApps,
+  toggleFavorite,
+  visibleApps,
+} from "../workbench/catalog";
+import { REGISTERED_APP_KEYS } from "../workbench/registry";
+import { useCloud } from "./useCloud";
+
+type CatalogSource = "server" | "builtin" | "cache";
+
+interface StoredFavorites {
+  favorites: string[];
+  /** 改过但还没推送到服务端。 */
+  dirty?: boolean;
+}
+
+const catalog = shallowRef<WorkbenchCatalog | null>(null);
+const source = ref<CatalogSource>("builtin");
+const prefsSupported = ref(false);
+const favorites = ref<string[]>([]);
+/** 是否设置过常用（没有时用推荐应用，且不会写回本机）。 */
+const favoritesSet = ref(false);
+const recent = ref<string[]>([]);
+const openTabs = ref<string[]>([]);
+const activeApp = ref<string | null>(null);
+const category = ref(ALL_CATEGORY);
+const query = ref("");
+const loading = ref(false);
+const loadError = ref("");
+const prefsError = ref("");
+const clientVersion = ref("");
+let loadedScope: string | null = null;
+let listenerInstalled = false;
+let loadSeq = 0;
+
+const { cloudStatus } = useCloud();
+
+const scope = computed(() => {
+  const status = cloudStatus.value;
+  return status?.mode === "cloud" && status.userId ? `cloud:${status.userId}` : "local";
+});
+
+const storageKey = (name: string) => `workbench.${name}.${scope.value}`;
+
+const readJson = <T>(key: string): T | null => {
+  const raw = safeStorage.getItem(key);
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return null;
+  }
+};
+
+const writeJson = (key: string, value: unknown) => safeStorage.setItem(key, JSON.stringify(value));
+
+const apps = computed(() =>
+  catalog.value ? visibleApps(catalog.value.apps, REGISTERED_APP_KEYS, clientVersion.value) : []
+);
+const appMap = computed(() => new Map(apps.value.map(app => [app.key, app])));
+const categories = computed(() => catalog.value?.categories ?? []);
+const tabs = computed(() => categoryTabs(categories.value, apps.value));
+const searching = computed(() => query.value.trim().length > 0);
+const shownApps = computed(() =>
+  searching.value ? searchApps(apps.value, query.value) : appsInCategory(apps.value, categories.value, category.value)
+);
+const featuredKeys = computed(() => apps.value.filter(app => app.featured).map(app => app.key));
+const effectiveFavorites = computed(() => (favoritesSet.value ? favorites.value : featuredKeys.value));
+const favoriteApps = computed(() => resolveFavorites(effectiveFavorites.value, apps.value));
+const recentApps = computed(() => resolveFavorites(recent.value, apps.value));
+const categoryName = (key: string) => categories.value.find(item => item.key === key)?.name ?? "其他";
+
+const ensureClientVersion = async () => {
+  if (clientVersion.value) return;
+  try {
+    const { getVersion } = await import("@tauri-apps/api/app");
+    clientVersion.value = await getVersion();
+  } catch {
+    clientVersion.value = "0.0.0";
+  }
+};
+
+const restoreLocalState = () => {
+  const stored = readJson<StoredFavorites>(storageKey("favorites"));
+  favoritesSet.value = Boolean(stored);
+  favorites.value = normalizeFavorites(stored?.favorites);
+  recent.value = normalizeFavorites(readJson<string[]>(storageKey("recent")));
+};
+
+const saveLocalFavorites = (dirty: boolean) => {
+  writeJson(storageKey("favorites"), { favorites: favorites.value, dirty } satisfies StoredFavorites);
+};
+
+/** 云端：本机有待推送的改动时推送，否则以服务端为准。 */
+const syncFavoritesWithServer = async () => {
+  if (!prefsSupported.value) return;
+  const stored = readJson<StoredFavorites>(storageKey("favorites"));
+  try {
+    if (stored?.dirty) {
+      const saved = await api.workbenchSavePrefs(normalizeFavorites(stored.favorites));
+      favorites.value = normalizeFavorites(saved.favorites);
+      favoritesSet.value = true;
+      saveLocalFavorites(false);
+    } else {
+      const prefs = await api.workbenchGetPrefs();
+      favoritesSet.value = Boolean(prefs.updatedAt);
+      favorites.value = normalizeFavorites(prefs.favorites);
+      if (prefs.updatedAt) saveLocalFavorites(false);
+    }
+    prefsError.value = "";
+  } catch (error) {
+    prefsError.value = `常用应用同步失败：${errorMessage(error)}`;
+  }
+};
+
+/** 加载目录与常用；`force` 为假时同一账号只加载一次。 */
+const load = async (force = false) => {
+  if (!force && loadedScope === scope.value && catalog.value) return;
+  const seq = (loadSeq += 1);
+  const currentScope = scope.value;
+  if (loadedScope !== currentScope) {
+    openTabs.value = [];
+    activeApp.value = null;
+    category.value = ALL_CATEGORY;
+    restoreLocalState();
+  }
+  loadedScope = currentScope;
+  loading.value = true;
+  await ensureClientVersion();
+  try {
+    const result = await api.workbenchCatalog();
+    if (seq !== loadSeq) return;
+    catalog.value = result.catalog;
+    source.value = result.source;
+    prefsSupported.value = result.prefsSupported;
+    loadError.value = "";
+    writeJson(storageKey("catalog"), result);
+  } catch (error) {
+    if (seq !== loadSeq) return;
+    const cached = readJson<{ catalog: WorkbenchCatalog; prefsSupported?: boolean }>(storageKey("catalog"));
+    if (cached?.catalog) {
+      catalog.value = cached.catalog;
+      source.value = "cache";
+      prefsSupported.value = Boolean(cached.prefsSupported);
+      loadError.value = "暂时连不上云端服务，显示的是上次的应用目录";
+    } else {
+      loadError.value = `加载应用目录失败：${errorMessage(error)}`;
+    }
+  } finally {
+    if (seq === loadSeq) loading.value = false;
+  }
+  if (seq === loadSeq && source.value !== "cache") await syncFavoritesWithServer();
+};
+
+const setFavorites = async (next: string[]) => {
+  favorites.value = normalizeFavorites(next);
+  favoritesSet.value = true;
+  saveLocalFavorites(prefsSupported.value);
+  if (!prefsSupported.value || source.value === "cache") return;
+  try {
+    const saved = await api.workbenchSavePrefs(favorites.value);
+    favorites.value = normalizeFavorites(saved.favorites);
+    saveLocalFavorites(false);
+    prefsError.value = "";
+  } catch (error) {
+    prefsError.value = `常用应用已保存在本机，连上云端后再同步：${errorMessage(error)}`;
+  }
+};
+
+const isFavorite = (key: string) => effectiveFavorites.value.includes(key);
+const toggleFavoriteApp = (key: string) => setFavorites(toggleFavorite(effectiveFavorites.value, key));
+
+const openApp = (key: string) => {
+  if (!appMap.value.has(key)) return;
+  openTabs.value = openAppTab(openTabs.value, key);
+  activeApp.value = key;
+  recent.value = pushRecent(recent.value, key);
+  writeJson(storageKey("recent"), recent.value);
+};
+
+const closeApp = (key: string) => {
+  activeApp.value = nextActiveAfterClose(openTabs.value, key, activeApp.value);
+  openTabs.value = openTabs.value.filter(item => item !== key);
+};
+
+const goHome = () => {
+  activeApp.value = null;
+};
+
+/** 后台改了目录（SSE `workbench`）或重新连上时刷新；还没打开过工作台时不加载。 */
+const installListener = async () => {
+  if (listenerInstalled) return;
+  listenerInstalled = true;
+  try {
+    await listen("workbench-changed", () => {
+      if (loadedScope) void load(true);
+    });
+  } catch (error) {
+    listenerInstalled = false;
+    console.warn("[workbench] 监听目录变化失败", error);
+  }
+};
+
+// 切换账号或模式：重新加载（只在打开过工作台之后）。
+watch(scope, () => {
+  if (loadedScope) void load(true);
+});
+
+export const useWorkbench = () => ({
+  catalog,
+  source,
+  prefsSupported,
+  apps,
+  appMap,
+  tabs,
+  category,
+  query,
+  searching,
+  shownApps,
+  favoriteApps,
+  effectiveFavorites,
+  recentApps,
+  openTabs,
+  activeApp,
+  loading,
+  loadError,
+  prefsError,
+  categoryName,
+  load,
+  installListener,
+  setFavorites,
+  isFavorite,
+  toggleFavoriteApp,
+  openApp,
+  closeApp,
+  goHome,
+});

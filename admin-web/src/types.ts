@@ -402,3 +402,50 @@ export type ChatEvent =
   | { type: "presence_changed"; userId: string; online: boolean }
   | { type: "messages_hidden"; conversationId: string; messageIds: number[] }
   | { type: "conversation_cleared"; conversationId: string; clearedBeforeId: number };
+
+// ---------- 工作台应用（v3.2.8） ----------
+export interface AdminWorkbenchApp {
+  key: string;
+  kind: string;
+  name: string;
+  description: string;
+  keywords: string[];
+  category: string;
+  icon: string;
+  color: string;
+  sortOrder: number;
+  featured: boolean;
+  minClientVersion: string | null;
+  published: boolean;
+  /** 是否在当前服务端版本的内置清单中。 */
+  builtin: boolean;
+  updatedAt: string;
+  updatedBy: string | null;
+}
+
+export interface AdminWorkbenchAppPatch {
+  name?: string;
+  description?: string;
+  keywords?: string[];
+  category?: string;
+  icon?: string;
+  color?: string;
+  sortOrder?: number;
+  featured?: boolean;
+  published?: boolean;
+  /** 空字符串表示清除。 */
+  minClientVersion?: string;
+  expectedUpdatedAt?: string;
+}
+
+export interface AdminWorkbenchCategory {
+  key: string;
+  name: string;
+  sortOrder: number;
+  appCount: number;
+}
+
+export interface AdminWorkbenchStatusResponse {
+  changed: number;
+  catalogVersion: number;
+}

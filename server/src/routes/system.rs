@@ -7,6 +7,7 @@ use task_reminder_core::protocol::{
     HealthResponse, ServerTimeResponse, SCHEMA_VERSION, SYNC_FEATURES,
 };
 use task_reminder_core::qr_login::AUTH_FEATURES;
+use task_reminder_core::workbench::WORKBENCH_FEATURES;
 
 use crate::state::AppState;
 
@@ -20,6 +21,7 @@ pub async fn health(State(state): State<AppState>) -> Json<HealthResponse> {
         chat_features: CHAT_FEATURES.iter().map(|f| f.to_string()).collect(),
         chat_file_limits: Some(super::chat::files::file_limits(&state.config)),
         auth_features: AUTH_FEATURES.iter().map(|f| f.to_string()).collect(),
+        workbench_features: WORKBENCH_FEATURES.iter().map(|f| f.to_string()).collect(),
     })
 }
 

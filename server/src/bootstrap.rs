@@ -3,6 +3,9 @@
 use chrono::Utc;
 use sqlx::{MySqlPool, Row};
 use task_reminder_core::chat::{PUBLIC_LOBBY_ID, PUBLIC_LOBBY_NAME};
+use task_reminder_core::workbench::{
+    BuiltinApp, BuiltinCategory, BUILTIN_APPS, BUILTIN_CATEGORIES,
+};
 use uuid::Uuid;
 
 use crate::auth::{generate_random_password, hash_password, validate_username};
@@ -24,6 +27,86 @@ pub async fn ensure_public_lobby(pool: &MySqlPool) -> ServerResult<()> {
     .bind(PUBLIC_LOBBY_NAME)
     .bind(now)
     .bind(now)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// 登记工作台内置分类与应用（v3.2.8）：只插入从未登记过的项，后台改过或删过的不再写回。
+/// 新登记的应用所在分类不存在时（后台删过）一并补回。
+pub async fn ensure_workbench_catalog(pool: &MySqlPool) -> ServerResult<()> {
+    let mut changed = false;
+    for category in BUILTIN_CATEGORIES {
+        if claim_seed(pool, &format!("category:{}", category.key)).await? {
+            insert_category(pool, category).await?;
+            changed = true;
+        }
+    }
+    for app in BUILTIN_APPS {
+        if !claim_seed(pool, &format!("app:{}", app.key)).await? {
+            continue;
+        }
+        if let Some(category) = BUILTIN_CATEGORIES.iter().find(|c| c.key == app.category) {
+            insert_category(pool, category).await?;
+        }
+        insert_app(pool, app).await?;
+        changed = true;
+    }
+    if changed {
+        sqlx::query("UPDATE workbench_meta SET catalog_version = catalog_version + 1 WHERE id = 1")
+            .execute(pool)
+            .await?;
+    }
+    Ok(())
+}
+
+/// 记下登记过的项；之前没有登记过时返回 true。
+async fn claim_seed(pool: &MySqlPool, key: &str) -> ServerResult<bool> {
+    let result =
+        sqlx::query("INSERT IGNORE INTO workbench_seeds (seed_key, created_at) VALUES (?, ?)")
+            .bind(key)
+            .bind(Utc::now().naive_utc())
+            .execute(pool)
+            .await?;
+    Ok(result.rows_affected() > 0)
+}
+
+async fn insert_category(pool: &MySqlPool, category: &BuiltinCategory) -> ServerResult<()> {
+    let now = Utc::now().naive_utc();
+    sqlx::query(
+        "INSERT IGNORE INTO workbench_categories (category_key, name, sort_order, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?)",
+    )
+    .bind(category.key)
+    .bind(category.name)
+    .bind(category.sort_order)
+    .bind(now)
+    .bind(now)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+async fn insert_app(pool: &MySqlPool, app: &BuiltinApp) -> ServerResult<()> {
+    let keywords = serde_json::to_string(app.keywords).unwrap_or_else(|_| "[]".to_string());
+    sqlx::query(
+        "INSERT IGNORE INTO workbench_apps
+           (app_key, kind, name, description, keywords, category_key, icon, color, sort_order,
+            featured, published, min_client_version, updated_at, updated_by)
+         VALUES (?, 'builtin', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)",
+    )
+    .bind(app.key)
+    .bind(app.name)
+    .bind(app.description)
+    .bind(keywords)
+    .bind(app.category)
+    .bind(app.icon)
+    .bind(app.color)
+    .bind(app.sort_order)
+    .bind(app.featured)
+    .bind(app.default_published)
+    .bind(app.since_version)
+    .bind(Utc::now().naive_utc())
     .execute(pool)
     .await?;
     Ok(())

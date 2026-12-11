@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  isTodoOnTrigger,
+  supportsTodoOnTrigger,
   isWorkdayOnly,
   supportsWorkdayOnly,
   formatWorkdayHint,
@@ -481,5 +483,35 @@ describe("v3.2.0 新重复规则", () => {
     // 云端服务端不支持附加参数时不能保存。
     expect(validateRecurringForSave(draft, false)).not.toBeNull();
     expect(validateRecurringForSave(draft, true)).toBeNull();
+  });
+
+  it("到点生成便签待办（v3.2.8）", () => {
+    expect(supportsTodoOnTrigger("DAILY")).toBe(true);
+    expect(supportsTodoOnTrigger("CRON")).toBe(true);
+    expect(supportsTodoOnTrigger("INTERVAL_RANGE")).toBe(false);
+    expect(supportsTodoOnTrigger("SOMETHING_NEW")).toBe(false);
+
+    const draft = { ...createRecurringDraft(), mode: "WEEKLY" as const, workdayOnly: true, todoOnTrigger: true };
+    expect(buildRecurringPayload(draft).repeatOptions).toEqual({ workdayOnly: true, todoOnTrigger: true });
+    // 区间间隔不写入；云端不支持附加参数时不能保存。
+    expect(buildRecurringPayload({ ...draft, mode: "INTERVAL_RANGE", workdayOnly: false }).repeatOptions).toBeNull();
+    expect(validateRecurringForSave({ ...draft, workdayOnly: false }, false)).not.toBeNull();
+
+    const task = {
+      id: "r1",
+      description: "提交日报",
+      repeatMode: "WEEKLY",
+      scheduleTime: "09:00",
+      scheduleWeekdays: 0b0011111,
+      intervalMinutes: 60,
+      isPaused: false,
+      nextTrigger: "2026-12-11T09:00:00",
+      repeatOptions: { workdayOnly: true, todoOnTrigger: true },
+    } as never;
+    expect(isTodoOnTrigger(task)).toBe(true);
+    expect(formatRecurringRule(task)).toBe("周一至周五 09:00 · 仅工作日 · 生成待办");
+    expect(draftFromRecurringTask(task).todoOnTrigger).toBe(true);
+    // 取消勾选后去掉该键。
+    expect(buildRecurringPayload({ ...draftFromRecurringTask(task), todoOnTrigger: false }).repeatOptions).toEqual({ workdayOnly: true });
   });
 });

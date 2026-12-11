@@ -22,6 +22,9 @@
       <span class="form-row-label">结束条件</span>
       <RecurringEndFields :draft="draft" editing />
     </div>
+    <div class="form-row compact">
+      <RecurringTodoField :draft="draft" :repeat-options-supported="repeatOptionsSupported" />
+    </div>
   </Modal>
 </template>
 
@@ -30,6 +33,7 @@ import { computed, reactive, watch } from "vue";
 import Modal from "./Modal.vue";
 import RecurringEndFields from "./RecurringEndFields.vue";
 import RecurringFields from "./RecurringFields.vue";
+import RecurringTodoField from "./RecurringTodoField.vue";
 import TagInput from "./TagInput.vue";
 import { collectTags } from "../tasks";
 import { api } from "../api";

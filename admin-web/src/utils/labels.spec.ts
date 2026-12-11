@@ -21,6 +21,9 @@ describe("labels", () => {
     expect(describeRepeatRule({ ...base, repeatMode: "MONTHLY", scheduleDay: 15 })).toBe("每月 15 日 09:30");
     // v3.2.3：仅法定工作日。
     expect(describeRepeatRule({ ...base, repeatOptions: '{"workdayOnly":true}' })).toBe("每天 09:30 · 仅工作日");
+    expect(describeRepeatRule({ ...base, repeatOptions: '{"workdayOnly":true,"todoOnTrigger":true}' })).toBe(
+      "每天 09:30 · 仅工作日 · 生成待办"
+    );
     expect(
       describeRepeatRule({ ...base, repeatMode: "MONTHLY", scheduleDay: 15, repeatOptions: '{"advanceDays":3,"workdayOnly":true}' })
     ).toBe("每月 15 日 09:30（提前 3 天） · 仅工作日");

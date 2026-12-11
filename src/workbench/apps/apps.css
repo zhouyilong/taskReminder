@@ -1,0 +1,142 @@
+/* 工作台子应用共用样式（v3.2.8），由 WorkbenchView 引入；类名统一以 wba- 开头。 */
+.wba {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.wba-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.wba-spacer {
+  flex: 1;
+}
+
+.wba-card {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px 18px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-surface);
+  box-shadow: var(--surface-highlight);
+}
+
+.wba-card-title {
+  color: var(--text-title);
+  font-size: 14px;
+  font-weight: var(--weight-bold);
+}
+
+.wba-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.wba-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.wba-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.wba-label {
+  color: var(--text-muted);
+  font-size: var(--font-meta);
+}
+
+.wba-kv {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: var(--font-body);
+}
+
+.wba-kv > span:last-child {
+  color: var(--text-title);
+  text-align: right;
+  word-break: break-all;
+}
+
+.wba-big {
+  color: var(--text-title);
+  font-size: 28px;
+  font-weight: var(--weight-bold);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+
+.wba-big.is-primary {
+  color: var(--primary-text);
+}
+
+.wba-mono {
+  font-family: ui-monospace, "Cascadia Mono", Consolas, "SF Mono", monospace;
+}
+
+.wba-status {
+  color: var(--text-muted);
+  font-size: var(--font-meta);
+}
+
+.wba-status.is-ok {
+  color: var(--success-text);
+}
+
+.wba-status.is-error {
+  color: var(--danger-text);
+}
+
+.wba-textarea {
+  width: 100%;
+  min-height: 120px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-input);
+  color: var(--text-base);
+  font-size: 13px;
+  line-height: 1.6;
+  resize: vertical;
+  box-sizing: border-box;
+}
+
+.wba-textarea:focus {
+  border-color: var(--primary-border);
+  outline: none;
+  box-shadow: 0 0 0 3px var(--focus-ring);
+}
+
+.wba-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-base);
+  font-size: var(--font-body);
+  cursor: pointer;
+}
+
+.wba-chip-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+@media (max-width: 980px) {
+  .wba-grid-2,
+  .wba-grid-3 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

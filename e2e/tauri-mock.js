@@ -125,7 +125,7 @@
     // 网络代理（v3.2.5）。
     network: { proxyMode: "none", effectiveProxy: null, serverUrl: "https://cloud.example.test", ...(seed.network ?? {}) },
     updater: {
-      revision: 0, phase: "idle", release: null, currentVersion: "3.2.7",
+      revision: 0, phase: "idle", release: null, currentVersion: "3.2.8",
       serverUrl: "https://updates.example.test", secureTransport: true, platformSupported: true,
       lastCheckAt: null, downloadedBytes: 0, error: null, ...(seed.updater ?? {})
     },
@@ -404,6 +404,31 @@
     urgent: !!item.urgent,
     visible: !!item.stickyIsOpen
   });
+  // 工作台（v3.2.8）：内置目录与服务端常用；测试可改 `workbench.catalog` 后 emit("workbench-changed")。
+  const builtinApp = (key, name, description, category, icon, color, sortOrder, featured, keywords = []) => ({
+    key, kind: "builtin", name, description, keywords, category, icon, color, sortOrder, featured, minClientVersion: "3.2.8"
+  });
+  const workbench = {
+    catalog: {
+      catalogVersion: 1,
+      categories: [
+        { key: "time", name: "时间日期", sortOrder: 10 },
+        { key: "dev", name: "开发工具", sortOrder: 20 },
+        { key: "efficiency", name: "效率", sortOrder: 30 },
+        { key: "life", name: "生活", sortOrder: 40 }
+      ],
+      apps: [
+        builtinApp("workday-calc", "工作日计算", "两个日期间的工作日数，加减 N 个工作日", "time", "calendar-check", "blue", 10, true, ["gzr"]),
+        builtinApp("timestamp", "时间戳转换", "秒 / 毫秒时间戳与本地时间互转", "dev", "clock", "cyan", 20, true, ["unix"]),
+        builtinApp("json-format", "JSON 格式化", "格式化、压缩、校验并定位错误行列", "dev", "braces", "violet", 30, true, ["gsh"]),
+        builtinApp("qr-generate", "二维码生成", "文本或链接生成二维码，一键复制为图片", "efficiency", "qr", "green", 40, true),
+        builtinApp("random-pick", "随机抽签", "从名单抽取若干人，或随机分组", "life", "shuffle", "rose", 50, false),
+        builtinApp("password-gen", "密码生成", "按长度和字符集生成强密码，不保存", "dev", "key", "orange", 60, false)
+      ]
+    },
+    favorites: null,
+    updatedAt: null
+  };
   // 扫码登录（v3.2.7）：测试往 `qr.queue` 里放状态，轮询依次取出；队列为空时等一会儿再原样返回。
   const qr = { queue: [], started: 0, cancelled: [] };
   const emit = (event, payload) => {
@@ -789,7 +814,7 @@
     }),
     cloud_test_connection: () => ({
       status: "ok",
-      version: "3.2.7",
+      version: "3.2.8",
       schemaVersion: "3.0.0",
       syncFeatures: ["task.reminderOffsets", "recurring.repeatOptions", "time.sessions", "task.note"],
       authFeatures: ["auth.qr"]
@@ -1005,6 +1030,28 @@
       return null;
     },
     get_holiday_years: () => [2025, 2026, 2027],
+    get_workday_flags: ({ start, days }) => {
+      const [y, m, d] = start.split("-").map(Number);
+      let out = "";
+      for (let i = 0; i < days; i += 1) {
+        const day = new Date(Date.UTC(y, m - 1, d + i)).getUTCDay();
+        out += day === 0 || day === 6 ? "0" : "1";
+      }
+      return out;
+    },
+    workbench_catalog: () => {
+      const cloud = state.cloud.mode === "cloud";
+      return { source: cloud ? "server" : "builtin", prefsSupported: cloud, catalog: structuredClone(workbench.catalog) };
+    },
+    workbench_get_prefs: () => ({
+      favorites: workbench.favorites ?? workbench.catalog.apps.filter(app => app.featured).map(app => app.key),
+      updatedAt: workbench.updatedAt
+    }),
+    workbench_save_prefs: ({ favorites }) => {
+      workbench.favorites = [...favorites];
+      workbench.updatedAt = new Date().toISOString();
+      return { favorites: workbench.favorites, updatedAt: workbench.updatedAt };
+    },
     check_holiday_updates: () => ({ changed: false, years: [2025, 2026, 2027] }),
     get_notification_queue: () => state.notificationQueue,
     ack_notification: ({ payload }) => {
@@ -1019,7 +1066,7 @@
     list_backups: () => ({ backups: [], dir: "" }),
     create_backup_now: () => null,
     open_backup_dir: () => null,
-    "plugin:app|version": () => "3.2.7",
+    "plugin:app|version": () => "3.2.8",
     "plugin:app|name": () => "任务提醒",
     "plugin:event|listen": ({ event, handler }) => {
       const list = listeners.get(event) ?? [];
@@ -1048,7 +1095,7 @@
     admin_list_releases: () => state.releases,
     admin_pick_release_file: () => ({
       path: "/mock/任务提醒_3.2.5_x64_zh-CN.msi",
-      fileName: "任务提醒_3.2.7_x64_zh-CN.msi", fileSize: 2048, guessedVersion: "3.2.7"
+      fileName: "任务提醒_3.2.8_x64_zh-CN.msi", fileSize: 2048, guessedVersion: "3.2.8"
     }),
     admin_upload_release: ({ upload }) => {
       const release = {
@@ -1232,7 +1279,7 @@
     "save_settings"
   ]);
 
-  window.__TAURI_MOCK__ = { state, calls, emit, setUpdaterStatus, chat, qr };
+  window.__TAURI_MOCK__ = { state, calls, emit, setUpdaterStatus, chat, qr, workbench };
   window.__TAURI_INTERNALS__ = {
     metadata: {
       currentWindow: { label: "main" },

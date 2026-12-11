@@ -59,6 +59,7 @@ import type {
   QrLoginTicket,
 } from "./types";
 import type { QrLoginStatus } from "./qrLogin";
+import type { WorkbenchCatalogResult, WorkbenchPrefs } from "./types";
 
 /** 新建循环提醒、按草稿预览时提交的字段（见 `recurring.ts` 的 `buildRecurringPayload`）。 */
 export interface RecurringPayload {
@@ -718,5 +719,20 @@ export const api = {
   },
   async listLocalApiCalls(): Promise<LocalApiCall[]> {
     return invoke("list_local_api_calls");
+  },
+  // ---- 工作台（v3.2.8） ----
+  /** 子应用目录：本地模式与旧服务端为内置清单；云端连不上时抛错（前端改用缓存）。 */
+  async workbenchCatalog(): Promise<WorkbenchCatalogResult> {
+    return invoke("workbench_catalog");
+  },
+  async workbenchGetPrefs(): Promise<WorkbenchPrefs> {
+    return invoke("workbench_get_prefs");
+  },
+  async workbenchSavePrefs(favorites: string[]): Promise<WorkbenchPrefs> {
+    return invoke("workbench_save_prefs", { favorites });
+  },
+  /** 从 start（YYYY-MM-DD）起连续 days 天是否为法定工作日：每天一个字符，1 工作日、0 休息日。 */
+  async getWorkdayFlags(start: string, days: number): Promise<string> {
+    return invoke("get_workday_flags", { start, days });
   }
 };

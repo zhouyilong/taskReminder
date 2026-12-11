@@ -12,7 +12,10 @@
 
       <section class="content">
         <Transition name="fade" mode="out-in">
-          <component :is="activeView" :key="activeTab" @navigate="activeTab = $event" />
+          <!-- 工作台（v3.2.8）切走再回来保留已打开的子应用及其状态。 -->
+          <KeepAlive include="WorkbenchView">
+            <component :is="activeView" :key="activeTab" @navigate="activeTab = $event" />
+          </KeepAlive>
         </Transition>
       </section>
     </div>
@@ -71,6 +74,7 @@ import StatsView from "./views/StatsView.vue";
 import TrashView from "./views/TrashView.vue";
 import QuadrantView from "./views/QuadrantView.vue";
 import FocusView from "./views/FocusView.vue";
+import WorkbenchView from "./views/WorkbenchView.vue";
 import ReviewModal from "./components/ReviewModal.vue";
 import { useFocus } from "./composables/useFocus";
 import { useNavigation } from "./composables/useNavigation";
@@ -103,6 +107,7 @@ const VIEWS: Record<TabKey, Component> = {
   chat: ChatView,
   quadrant: QuadrantView,
   focus: FocusView,
+  workbench: WorkbenchView,
 };
 
 const storedTab = safeStorage.getItem("activeTab");

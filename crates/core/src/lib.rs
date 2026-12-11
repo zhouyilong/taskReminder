@@ -11,3 +11,4 @@ pub mod presence;
 pub mod protocol;
 pub mod qr_login;
 pub mod version;
+pub mod workbench;

@@ -126,6 +126,56 @@ impl DbManager {
         })
     }
 
+    /// 循环提醒到点生成的便签待办（v3.2.8）：`id` 由循环提醒与日期确定。这个 ID 已有行时
+    /// （含已完成、已删除的墓碑）不再生成，返回 None。标题为循环提醒描述、正文空、沿用标签，
+    /// 只有截止时间、不设提醒时间，不自动打开便签窗口。
+    pub fn create_recurring_todo(
+        &self,
+        id: &str,
+        description: &str,
+        tags: &[String],
+        due_at: &str,
+    ) -> Result<Option<Task>, AppError> {
+        let mut conn = self.get_conn()?;
+        let tx = conn.transaction()?;
+        let exists: Option<i64> = tx
+            .query_row("SELECT 1 FROM tasks WHERE id = ?", [id], |row| row.get(0))
+            .optional()?;
+        if exists.is_some() {
+            return Ok(None);
+        }
+        let now = now_string();
+        let tags = tags_to_db(tags);
+        tx.execute(
+            "INSERT INTO tasks (id, description, type, status, created_at, completed_at, reminder_time, sticky_content, updated_at, deleted_at, tags, priority, project, due_at)
+             VALUES (?, ?, 'ONE_TIME', 'PENDING', ?, NULL, NULL, '', ?, NULL, ?, 0, '', ?)",
+            params![id, description, now, now, tags, due_at],
+        )?;
+        self.mark_pending(&tx, "tasks", id)?;
+        tx.commit()?;
+        Ok(Some(Task {
+            id: id.to_string(),
+            description: description.to_string(),
+            sticky_content: None,
+            task_type: TaskType::OneTime,
+            status: TaskStatus::Pending,
+            created_at: now.clone(),
+            completed_at: None,
+            reminder_time: None,
+            updated_at: Some(now),
+            deleted_at: None,
+            tags: tags_from_db(Some(tags)),
+            priority: 0,
+            due_at: Some(due_at.to_string()),
+            sticky_color: String::new(),
+            sort_order: None,
+            project: String::new(),
+            urgent: false,
+            reminder_offsets: None,
+            is_note: false,
+        }))
+    }
+
     /// 更新待办。`meta` 为 `None` 时保留原有标签与优先级（如稍后提醒只改时间）；
     /// 项目不经过这里，用 `set_task_project` 单独设置。
     pub fn update_task(
