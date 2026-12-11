@@ -30,6 +30,8 @@ export const WORKBENCH_ICON_PATHS: Record<string, string> = {
   terminal: "M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM7 9l3 3-3 3M13 15h4",
   gift: "M4 8h16v4H4zM5 12h14v9H5zM12 8v13M12 8S10.5 3 8 4.5 9.5 8 12 8zM12 8s1.5-5 4-3.5S14.5 8 12 8z",
   star: "M12 3l2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3l-5.6 2.9 1.1-6.2L3 9.6l6.2-.9z",
+  // v3.2.9
+  box: "M21 8l-9-5-9 5v8l9 5 9-5V8zM3 8l9 5 9-5M12 13v8",
 };
 
 /** 应用色板（深浅主题各有一套令牌 `--app-<色>-bg` / `--app-<色>-fg`）。 */

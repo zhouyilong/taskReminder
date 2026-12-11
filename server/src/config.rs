@@ -5,6 +5,9 @@ use std::path::PathBuf;
 
 use chrono_tz::Tz;
 use task_reminder_core::chat::{DEFAULT_CHAT_FILE_MAX_MB, DEFAULT_CHAT_IMAGE_MAX_MB};
+use task_reminder_core::inventory::{
+    DEFAULT_ACTIVITY_RETENTION_DAYS, DEFAULT_PHOTO_MAX_MB, DEFAULT_TRASH_DAYS,
+};
 
 const MIB: usize = 1024 * 1024;
 // 单文件限额之外，给有界的表单字段与 multipart 编码留出空间。
@@ -75,6 +78,16 @@ pub struct ServerConfig {
     pub chat_image_max_bytes: u64,
     /// 单个文件上限（`CHAT_FILE_MAX_MB`，默认 50）。
     pub chat_file_max_bytes: u64,
+    /// 物品收纳总开关（`INVENTORY_ENABLED`，默认开启，v3.2.9）。
+    pub inventory_enabled: bool,
+    /// 收纳照片存放目录（`INVENTORY_FILES_STORAGE_DIR`），同一内容按 SHA-256 只存一份。
+    pub inventory_files_storage_dir: PathBuf,
+    /// 收纳照片单张上限（`INVENTORY_PHOTO_MAX_MB`，默认 2；前端已压缩到约 200 KB）。
+    pub inventory_photo_max_bytes: u64,
+    /// 回收站保留天数（`INVENTORY_TRASH_DAYS`，默认 30），解散的家庭同样保留这么久。
+    pub inventory_trash_days: i64,
+    /// 空间动态保留天数（`INVENTORY_ACTIVITY_RETENTION_DAYS`，默认 365）。
+    pub inventory_activity_retention_days: i64,
 }
 
 impl ServerConfig {
@@ -157,6 +170,23 @@ impl ServerConfig {
             .unwrap_or_else(|| PathBuf::from("/var/lib/task-reminder/chat-files"));
         let chat_image_max_bytes = env_megabytes("CHAT_IMAGE_MAX_MB", DEFAULT_CHAT_IMAGE_MAX_MB)?;
         let chat_file_max_bytes = env_megabytes("CHAT_FILE_MAX_MB", DEFAULT_CHAT_FILE_MAX_MB)?;
+        let inventory_enabled = env_bool("INVENTORY_ENABLED", true)?;
+        let inventory_files_storage_dir = env::var_os("INVENTORY_FILES_STORAGE_DIR")
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("/var/lib/task-reminder/inventory-files"));
+        let inventory_photo_max_bytes =
+            env_megabytes("INVENTORY_PHOTO_MAX_MB", DEFAULT_PHOTO_MAX_MB)?;
+        let inventory_trash_days = env::var("INVENTORY_TRASH_DAYS")
+            .ok()
+            .and_then(|v| v.trim().parse::<i64>().ok())
+            .unwrap_or(DEFAULT_TRASH_DAYS)
+            .clamp(1, 365);
+        let inventory_activity_retention_days = env::var("INVENTORY_ACTIVITY_RETENTION_DAYS")
+            .ok()
+            .and_then(|v| v.trim().parse::<i64>().ok())
+            .unwrap_or(DEFAULT_ACTIVITY_RETENTION_DAYS)
+            .clamp(1, 3650);
 
         Ok(Self {
             server_addr,
@@ -180,6 +210,11 @@ impl ServerConfig {
             chat_files_storage_dir,
             chat_image_max_bytes,
             chat_file_max_bytes,
+            inventory_enabled,
+            inventory_files_storage_dir,
+            inventory_photo_max_bytes,
+            inventory_trash_days,
+            inventory_activity_retention_days,
         })
     }
 
@@ -191,6 +226,13 @@ impl ServerConfig {
     pub fn chat_upload_body_limit(&self) -> usize {
         let max = self.chat_image_max_bytes.max(self.chat_file_max_bytes);
         usize::try_from(max)
+            .unwrap_or(usize::MAX - UPLOAD_FORM_OVERHEAD)
+            .saturating_add(UPLOAD_FORM_OVERHEAD)
+    }
+
+    /// 收纳照片上传的请求体上限。
+    pub fn inventory_upload_body_limit(&self) -> usize {
+        usize::try_from(self.inventory_photo_max_bytes)
             .unwrap_or(usize::MAX - UPLOAD_FORM_OVERHEAD)
             .saturating_add(UPLOAD_FORM_OVERHEAD)
     }

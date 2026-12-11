@@ -5,6 +5,7 @@
 
 mod chat;
 mod console;
+mod inventory;
 mod qr_login;
 mod refresh_grace;
 mod sync_compat;
@@ -67,6 +68,13 @@ async fn setup_test_app() -> Option<TestApp> {
         .execute(&pool)
         .await
         .unwrap();
+    // 物品收纳（v3.2.9）：空间与成员、物品等级联删除；照片记录单独清空。
+    for sql in [
+        "DELETE FROM inventory_spaces",
+        "DELETE FROM inventory_files",
+    ] {
+        sqlx::query(sql).execute(&pool).await.unwrap();
+    }
     sqlx::query("DELETE FROM audit_logs")
         .execute(&pool)
         .await
@@ -124,6 +132,11 @@ async fn setup_test_app() -> Option<TestApp> {
         chat_files_storage_dir: storage.path().join("chat-files"),
         chat_image_max_bytes: 1024 * 1024,
         chat_file_max_bytes: 2 * 1024 * 1024,
+        inventory_enabled: true,
+        inventory_files_storage_dir: storage.path().join("inventory-files"),
+        inventory_photo_max_bytes: 256 * 1024,
+        inventory_trash_days: 30,
+        inventory_activity_retention_days: 365,
     };
     ensure_initial_admin(&pool, &config)
         .await

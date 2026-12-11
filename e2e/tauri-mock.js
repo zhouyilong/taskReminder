@@ -125,7 +125,7 @@
     // 网络代理（v3.2.5）。
     network: { proxyMode: "none", effectiveProxy: null, serverUrl: "https://cloud.example.test", ...(seed.network ?? {}) },
     updater: {
-      revision: 0, phase: "idle", release: null, currentVersion: "3.2.8",
+      revision: 0, phase: "idle", release: null, currentVersion: "3.2.9",
       serverUrl: "https://updates.example.test", secureTransport: true, platformSupported: true,
       lastCheckAt: null, downloadedBytes: 0, error: null, ...(seed.updater ?? {})
     },
@@ -418,6 +418,7 @@
         { key: "life", name: "生活", sortOrder: 40 }
       ],
       apps: [
+        { ...builtinApp("inventory", "物品收纳", "记录东西放在哪，家人一起查找", "life", "box", "amber", 5, true, ["wpsn"]), minClientVersion: "3.2.9" },
         builtinApp("workday-calc", "工作日计算", "两个日期间的工作日数，加减 N 个工作日", "time", "calendar-check", "blue", 10, true, ["gzr"]),
         builtinApp("timestamp", "时间戳转换", "秒 / 毫秒时间戳与本地时间互转", "dev", "clock", "cyan", 20, true, ["unix"]),
         builtinApp("json-format", "JSON 格式化", "格式化、压缩、校验并定位错误行列", "dev", "braces", "violet", 30, true, ["gsh"]),
@@ -429,6 +430,384 @@
     favorites: null,
     updatedAt: null
   };
+  // 物品收纳（v3.2.9）：内存版收纳服务端，`inventory_api` 按方法与路径分发。
+  // 种子 `inventory: { supported: false }` 模拟旧服务端；`inventory.offline = true` 模拟连不上。
+  const inventory = (() => {
+    const me = () => state.cloud.userId || "u-me";
+    const iso = (offsetDays = 0) => new Date(Date.now() + offsetDays * 86400000).toISOString();
+    const day = offsetDays => iso(offsetDays).slice(0, 10);
+    let seq = 1;
+    let uid = 1;
+    const id = prefix => `${prefix}-0000-4000-8000-${String(uid++).padStart(12, "0")}`;
+    const users = [
+      { id: "u-me", username: "zhou", nickname: "周" },
+      { id: "u-mom", username: "mom", nickname: "妈妈" },
+      { id: "u-dad", username: "dad", nickname: "爸爸" },
+      { id: "u-zhang", username: "zhang", nickname: "小张" },
+      { id: "u-zheng", username: "zheng_ay", nickname: "郑阿姨" }
+    ];
+    const presets = [
+      ["衣物鞋包", "shirt"], ["食品饮料", "cup"], ["药品保健", "pill"], ["证件文件", "file"], ["数码电器", "device"],
+      ["工具五金", "tool"], ["日用品", "home"], ["美妆个护", "sparkle"], ["书籍文具", "book"], ["玩具母婴", "toy"],
+      ["收藏纪念", "gift"], ["其他", "box"]
+    ];
+    const db = {
+      supported: true,
+      offline: false,
+      spaces: [],
+      members: [],
+      invites: [],
+      locations: [],
+      categories: [],
+      items: [],
+      activities: [],
+      files: new Map(),
+      todos: []
+    };
+    const nextSeq = space => {
+      space.seq += 1;
+      return space.seq;
+    };
+    const addSpace = (spaceId, kind, name, ownerId) => {
+      const space = { id: spaceId, kind, name, ownerId, seq: 1, createdAt: iso(-20), deletedAt: null };
+      db.spaces.push(space);
+      db.members.push({ spaceId, userId: ownerId, role: "owner", joinedAt: iso(-20) });
+      presets.forEach(([cname, icon], index) =>
+        db.categories.push({ id: id("cat"), spaceId, name: cname, icon, sortOrder: (index + 1) * 10, seq: 1, deletedAt: null })
+      );
+      return space;
+    };
+    const addLocation = (spaceId, name, kind, parentId = null, sortOrder = 10) => {
+      const row = {
+        id: id("loc"), spaceId, parentId, name, kind, note: "", sortOrder, seq: 1,
+        createdBy: "u-me", updatedBy: "u-me", createdAt: iso(-10), updatedAt: iso(-10), deletedAt: null, purgedAt: null
+      };
+      db.locations.push(row);
+      return row;
+    };
+    const category = (spaceId, name) => db.categories.find(c => c.spaceId === spaceId && c.name === name)?.id ?? null;
+    const addItem = (spaceId, name, patch = {}) => {
+      const row = {
+        id: id("item"), spaceId, locationId: null, categoryId: null, name, quantity: 1, unit: "", minQuantity: null,
+        ownerUserId: null, status: "stored", tags: [], purchaseDate: null, price: null, expireDate: null, warrantyUntil: null,
+        lentTo: null, lentDue: null, note: "", photos: [], seq: 1, createdBy: "u-me", updatedBy: "u-me",
+        createdAt: iso(-5), updatedAt: iso(-1), deletedAt: null, purgedAt: null, ...patch
+      };
+      db.items.push(row);
+      return row;
+    };
+    const userName = userId => {
+      const user = users.find(u => u.id === userId);
+      return user ? user.nickname || user.username : "已删除账号";
+    };
+    const log = (spaceId, action, targetType, targetId, targetName, summary) =>
+      db.activities.unshift({
+        id: db.activities.length + 1, spaceId, actorId: me(), actorName: userName(me()), action, targetType,
+        targetId, targetName, summary, createdAt: iso(0)
+      });
+
+    // ---- 示例数据：我家（家庭，3 人）+ 我的物品（个人） ----
+    const seedData = seed.inventory?.empty
+      ? null
+      : (() => {
+          const family = addSpace("space-family", "family", "我家", "u-me");
+          db.members.push({ spaceId: family.id, userId: "u-mom", role: "member", joinedAt: iso(-19) });
+          db.members.push({ spaceId: family.id, userId: "u-dad", role: "member", joinedAt: iso(-19) });
+          const f = family.id;
+          const living = addLocation(f, "客厅", "room", null, 10);
+          const bed = addLocation(f, "主卧", "room", null, 20);
+          addLocation(f, "厨房", "room", null, 30);
+          const store = addLocation(f, "储藏室", "room", null, 40);
+          const wardrobe = addLocation(f, "衣柜", "furniture", bed.id, 10);
+          addLocation(f, "第二层", "area", wardrobe.id, 10);
+          const medbox = addLocation(f, "药箱", "container", living.id, 10);
+          const shelf = addLocation(f, "货架", "furniture", store.id, 10);
+          addItem(f, "冬季被芯 220×240", { locationId: wardrobe.id, categoryId: category(f, "日用品"), quantity: 2, unit: "条", tags: ["冬季"], price: 699 });
+          addItem(f, "羽绒服（黑）", { locationId: wardrobe.id, categoryId: category(f, "衣物鞋包"), ownerUserId: "u-mom" });
+          addItem(f, "布洛芬缓释胶囊", { locationId: medbox.id, categoryId: category(f, "药品保健"), expireDate: day(-3) });
+          addItem(f, "纯牛奶 250ml", { locationId: shelf.id, categoryId: category(f, "食品饮料"), quantity: 6, unit: "盒", expireDate: day(3) });
+          addItem(f, "抽纸", { locationId: shelf.id, categoryId: category(f, "日用品"), quantity: 2, unit: "包", minQuantity: 3 });
+          addItem(f, "投影仪", { locationId: living.id, categoryId: category(f, "数码电器"), status: "lent", lentTo: "小王", lentDue: day(-5), ownerUserId: "u-me" });
+          addItem(f, "笔记本充电器", { locationId: shelf.id, categoryId: category(f, "数码电器"), ownerUserId: "u-me" });
+          db.invites.push({ id: "inv-sent", spaceId: f, inviterId: "u-me", inviteeId: "u-zheng", status: "pending", createdAt: iso(-2), expiresAt: iso(5) });
+          const personal = addSpace("space-personal", "personal", "我的物品", "u-me");
+          addItem(personal.id, "护照", { categoryId: category(personal.id, "证件文件"), expireDate: day(29) });
+          // 收到的邀请
+          const other = addSpace("space-zhang", "family", "张家老宅", "u-zhang");
+          db.invites.push({ id: "inv-recv", spaceId: other.id, inviterId: "u-zhang", inviteeId: "u-me", status: "pending", createdAt: iso(-1), expiresAt: iso(6) });
+          log(f, "item.move", "item", null, "冬季被芯 220×240", "阳台 › 晾晒区 → 主卧 › 衣柜");
+          return true;
+        })();
+    void seedData;
+    Object.assign(db, seed.inventory ?? {});
+
+    const isMember = (spaceId, userId = me()) => db.members.some(m => m.spaceId === spaceId && m.userId === userId);
+    const liveSpace = spaceId => db.spaces.find(s => s.id === spaceId && !s.deletedAt);
+    const spaceDto = space => ({
+      id: space.id, kind: space.kind, name: space.name, ownerId: space.ownerId, seq: space.seq, createdAt: space.createdAt,
+      myRole: db.members.find(m => m.spaceId === space.id && m.userId === me())?.role ?? "member",
+      memberCount: db.members.filter(m => m.spaceId === space.id).length,
+      itemCount: db.items.filter(i => i.spaceId === space.id && !i.deletedAt).length
+    });
+    const members = spaceId =>
+      db.members
+        .filter(m => m.spaceId === spaceId)
+        .map(m => {
+          const user = users.find(u => u.id === m.userId) ?? { username: m.userId, nickname: "" };
+          return { userId: m.userId, username: user.username, nickname: user.nickname, role: m.role, joinedAt: m.joinedAt };
+        });
+    const strip = row => {
+      const { spaceId: _space, purgedAt: _purged, ...rest } = row;
+      return rest;
+    };
+    const inviteDto = invite => {
+      const space = db.spaces.find(s => s.id === invite.spaceId);
+      const invitee = users.find(u => u.id === invite.inviteeId);
+      return {
+        ...invite, spaceName: space?.name ?? "", memberCount: db.members.filter(m => m.spaceId === invite.spaceId).length,
+        inviterName: userName(invite.inviterId), inviteeName: userName(invite.inviteeId), inviteeUsername: invitee?.username ?? ""
+      };
+    };
+    const fail = (status, message) => ({ status, ok: false, body: { code: "ERR", message } });
+    const ok = (body, status = 200) => ({ status, ok: true, body: body === undefined ? null : structuredClone(body) });
+    const snapshot = space => ({
+      space: spaceDto(space), members: members(space.id), seq: space.seq,
+      locations: db.locations.filter(l => l.spaceId === space.id && !l.deletedAt).map(strip),
+      categories: db.categories.filter(c => c.spaceId === space.id && !c.deletedAt).map(strip),
+      items: db.items.filter(i => i.spaceId === space.id && !i.deletedAt).map(strip)
+    });
+    const mutation = (seqValue, { locations = [], categories = [], items = [] } = {}) =>
+      ok({ seq: seqValue, locations: locations.map(strip), categories: categories.map(strip), items: items.map(strip) });
+    const applyItem = (row, body) => {
+      for (const [key, value] of Object.entries(body)) {
+        if (key === "id") continue;
+        row[key] = value;
+      }
+      if (row.status !== "lent") {
+        row.lentTo = null;
+        row.lentDue = null;
+      }
+    };
+
+    const handle = (method, path, body) => {
+      const [route, queryText = ""] = path.replace(/^inventory\//, "").split("?");
+      const query = new URLSearchParams(queryText);
+      const parts = route.split("/");
+      if (route === "spaces" && method === "GET") {
+        return ok({
+          spaces: db.spaces.filter(s => !s.deletedAt && isMember(s.id)).sort((a, b) => (a.kind === "personal" ? -1 : b.kind === "personal" ? 1 : 0)).map(spaceDto),
+          invites: db.invites.filter(i => i.inviteeId === me() && i.status === "pending").map(inviteDto)
+        });
+      }
+      if (route === "spaces" && method === "POST") {
+        const space = addSpace(body.id, "family", body.name, me());
+        (body.rooms ?? []).forEach((room, index) => addLocation(space.id, room, "room", null, (index + 1) * 10));
+        log(space.id, "space.create", "space", space.id, space.name, "创建了家庭");
+        return ok(spaceDto(space), 201);
+      }
+      if (route === "users" && method === "GET") {
+        const q = (query.get("q") ?? "").toLowerCase();
+        const spaceId = query.get("spaceId");
+        return ok(
+          users
+            .filter(u => u.id !== me() && q.length >= 2 && (u.username.includes(q) || u.nickname.includes(q)))
+            .map(u => ({ ...u, member: isMember(spaceId, u.id), invited: db.invites.some(i => i.spaceId === spaceId && i.inviteeId === u.id && i.status === "pending") }))
+        );
+      }
+      if (parts[0] === "invites") {
+        const invite = db.invites.find(i => i.id === parts[1] && i.status === "pending");
+        if (!invite) return fail(404, "邀请不存在或已失效");
+        if (method === "DELETE") invite.status = "cancelled";
+        else if (parts[2] === "accept") {
+          invite.status = "accepted";
+          db.members.push({ spaceId: invite.spaceId, userId: me(), role: "member", joinedAt: iso(0) });
+          return ok(spaceDto(liveSpace(invite.spaceId)));
+        } else invite.status = "declined";
+        return ok(null, 204);
+      }
+      if (parts[0] !== "spaces") return fail(404, "未知接口");
+      const space = liveSpace(parts[1]);
+      if (!space || !isMember(space.id)) return fail(404, "空间不存在或你已不是成员");
+      const sub = parts.slice(2).join("/");
+      const s = space.id;
+      if (sub === "" && method === "PATCH") {
+        space.name = body.name;
+        nextSeq(space);
+        return ok(spaceDto(space));
+      }
+      if (sub === "" && method === "DELETE") {
+        if (body?.confirmName !== space.name) return fail(400, "家庭名称不一致");
+        space.deletedAt = iso(0);
+        return ok(null, 204);
+      }
+      if (sub === "snapshot") return ok(snapshot(space));
+      if (sub === "changes") {
+        const after = Number(query.get("after") ?? 0);
+        if (after > space.seq) return fail(410, "本机数据已过期，请重新加载");
+        return ok({
+          space: spaceDto(space), members: members(s), seq: space.seq,
+          locations: db.locations.filter(l => l.spaceId === s && l.seq > after).map(strip),
+          categories: db.categories.filter(c => c.spaceId === s && c.seq > after).map(strip),
+          items: db.items.filter(i => i.spaceId === s && i.seq > after).map(strip)
+        });
+      }
+      if (sub === "members" && method === "GET") return ok(members(s));
+      if (parts[2] === "members" && method === "DELETE") {
+        db.members = db.members.filter(m => !(m.spaceId === s && m.userId === parts[3]));
+        nextSeq(space);
+        return ok(null, 204);
+      }
+      if (sub === "owner") {
+        db.members.forEach(m => {
+          if (m.spaceId === s) m.role = m.userId === body.userId ? "owner" : "member";
+        });
+        space.ownerId = body.userId;
+        nextSeq(space);
+        return ok(members(s));
+      }
+      if (sub === "invites" && method === "GET") return ok(db.invites.filter(i => i.spaceId === s && i.status === "pending").map(inviteDto));
+      if (sub === "invites" && method === "POST") {
+        const created = body.userIds.map(userId => {
+          const invite = { id: id("inv"), spaceId: s, inviterId: me(), inviteeId: userId, status: "pending", createdAt: iso(0), expiresAt: iso(7) };
+          db.invites.push(invite);
+          return inviteDto(invite);
+        });
+        return ok(created, 201);
+      }
+      if (sub === "trash") {
+        return ok({
+          locations: db.locations.filter(l => l.spaceId === s && l.deletedAt && !l.purgedAt).map(strip),
+          items: db.items.filter(i => i.spaceId === s && i.deletedAt && !i.purgedAt).map(strip)
+        });
+      }
+      if (sub === "trash/purge") {
+        for (const row of [...db.items, ...db.locations]) {
+          if (row.spaceId === s && row.deletedAt && (body.all || body.itemIds?.includes(row.id) || body.locationIds?.includes(row.id))) row.purgedAt = iso(0);
+        }
+        return ok(null, 204);
+      }
+      if (sub.startsWith("activities")) {
+        const target = query.get("targetId");
+        return ok({ items: db.activities.filter(a => a.spaceId === s && (!target || a.targetId === target)).slice(0, 50), hasMore: false });
+      }
+      if (sub.startsWith("files/")) return fail(404, "照片不存在");
+      // ---- 位置 ----
+      if (sub === "locations" && method === "POST") {
+        const v = nextSeq(space);
+        const row = { ...addLocation(s, body.name, body.kind, body.parentId ?? null, 100), id: body.id, note: body.note ?? "", seq: v };
+        db.locations[db.locations.length - 1] = row;
+        log(s, "location.create", "location", row.id, row.name, "新建位置");
+        return mutation(v, { locations: [row] });
+      }
+      if (sub === "locations/restore") {
+        const v = nextSeq(space);
+        const rows = db.locations.filter(l => body.ids.includes(l.id));
+        rows.forEach(row => Object.assign(row, { deletedAt: null, seq: v }));
+        return mutation(v, { locations: rows });
+      }
+      if (parts[2] === "locations") {
+        const row = db.locations.find(l => l.id === parts[3] && l.spaceId === s && !l.deletedAt);
+        if (!row) return fail(404, "位置不存在或已删除");
+        const v = nextSeq(space);
+        if (method === "PATCH") {
+          Object.assign(row, body, { seq: v });
+          return mutation(v, { locations: [row] });
+        }
+        const changedItems = db.items.filter(i => i.locationId === row.id && !i.deletedAt);
+        const changedLocations = db.locations.filter(l => l.parentId === row.id && !l.deletedAt);
+        changedItems.forEach(i => Object.assign(i, { locationId: row.parentId, seq: v }));
+        changedLocations.forEach(l => Object.assign(l, { parentId: row.parentId, seq: v }));
+        Object.assign(row, { deletedAt: iso(0), seq: v });
+        return mutation(v, { locations: [row, ...changedLocations], items: changedItems });
+      }
+      // ---- 分类 ----
+      if (sub === "categories" && method === "POST") {
+        const v = nextSeq(space);
+        const row = { id: body.id, spaceId: s, name: body.name, icon: body.icon, sortOrder: 200, seq: v, deletedAt: null };
+        db.categories.push(row);
+        return mutation(v, { categories: [row] });
+      }
+      if (parts[2] === "categories") {
+        const row = db.categories.find(c => c.id === parts[3]);
+        if (!row) return fail(404, "分类不存在");
+        const v = nextSeq(space);
+        if (method === "PATCH") Object.assign(row, body, { seq: v });
+        else Object.assign(row, { deletedAt: iso(0), seq: v });
+        return mutation(v, { categories: [row] });
+      }
+      // ---- 物品 ----
+      if (sub === "items" && method === "POST") {
+        if (body.status === "lent" && !body.lentTo) return fail(400, "借出时请填写借给谁");
+        const v = nextSeq(space);
+        const row = addItem(s, body.name, { ...body, seq: v, createdAt: iso(0), updatedAt: iso(0) });
+        log(s, "item.create", "item", row.id, row.name, "新增");
+        return mutation(v, { items: [row] });
+      }
+      if (sub === "items/batch") {
+        const v = nextSeq(space);
+        const rows = db.items.filter(i => body.ids.includes(i.id) && !i.deletedAt);
+        const { ids: _ids, addTags = [], removeTags = [], ...patch } = body;
+        rows.forEach(row => {
+          applyItem(row, patch);
+          row.tags = [...row.tags.filter(t => !removeTags.includes(t)), ...addTags.filter(t => !row.tags.includes(t))];
+          row.seq = v;
+          row.updatedAt = iso(0);
+          log(s, "item.update", "item", row.id, row.name, "批量修改");
+        });
+        return mutation(v, { items: rows });
+      }
+      if (sub === "items/delete" || sub === "items/restore") {
+        const v = nextSeq(space);
+        const rows = db.items.filter(i => body.ids.includes(i.id));
+        rows.forEach(row => Object.assign(row, { deletedAt: sub === "items/delete" ? iso(0) : null, seq: v }));
+        return mutation(v, { items: rows });
+      }
+      if (sub === "items/transfer") {
+        const target = liveSpace(body.targetSpaceId);
+        const v = nextSeq(space);
+        const tv = nextSeq(target);
+        const rows = db.items.filter(i => body.ids.includes(i.id) && !i.deletedAt);
+        rows.forEach(row => {
+          addItem(target.id, row.name, { ...row, id: id("item"), spaceId: target.id, locationId: body.targetLocationId ?? null, categoryId: null, ownerUserId: null, seq: tv });
+          Object.assign(row, { deletedAt: iso(0), purgedAt: iso(0), seq: v });
+        });
+        return mutation(v, { items: rows });
+      }
+      if (parts[2] === "items" && method === "PATCH") {
+        const row = db.items.find(i => i.id === parts[3] && !i.deletedAt);
+        if (!row) return fail(404, "物品不存在或已删除");
+        const next = { ...row };
+        applyItem(next, body);
+        if (next.status === "lent" && !next.lentTo) return fail(400, "借出时请填写借给谁");
+        const v = nextSeq(space);
+        Object.assign(row, next, { seq: v, updatedAt: iso(0) });
+        log(s, body.locationId !== undefined && Object.keys(body).length === 1 ? "item.move" : "item.update", "item", row.id, row.name, Object.keys(body).join("、"));
+        return mutation(v, { items: [row] });
+      }
+      return fail(404, `未模拟的收纳接口：${method} ${path}`);
+    };
+
+    return {
+      db,
+      status: () => {
+        const cloud = state.cloud.mode === "cloud" && !!state.cloud.loggedIn;
+        return {
+          cloud,
+          userId: cloud ? me() : "",
+          userName: cloud ? state.cloud.nickname || state.cloud.username : "",
+          online: cloud && !db.offline,
+          supported: cloud && !db.offline && db.supported,
+          photoMaxBytes: 2 * 1024 * 1024
+        };
+      },
+      api: ({ method, path, body }) => {
+        if (db.offline) throw new Error("网络请求失败");
+        // 与真实 invoke 一样按 JSON 传参（请求体里可能是 Vue 的响应式对象）。
+        return handle(method, path, JSON.parse(JSON.stringify(body ?? {})));
+      },
+      emitChange: (spaceId, kind = "data") => emit("inventory-changed", { spaceId, seq: (liveSpace(spaceId)?.seq ?? 0) + 1, kind })
+    };
+  })();
   // 扫码登录（v3.2.7）：测试往 `qr.queue` 里放状态，轮询依次取出；队列为空时等一会儿再原样返回。
   const qr = { queue: [], started: 0, cancelled: [] };
   const emit = (event, payload) => {
@@ -814,7 +1193,7 @@
     }),
     cloud_test_connection: () => ({
       status: "ok",
-      version: "3.2.8",
+      version: "3.2.9",
       schemaVersion: "3.0.0",
       syncFeatures: ["task.reminderOffsets", "recurring.repeatOptions", "time.sessions", "task.note"],
       authFeatures: ["auth.qr"]
@@ -1052,6 +1431,23 @@
       workbench.updatedAt = new Date().toISOString();
       return { favorites: workbench.favorites, updatedAt: workbench.updatedAt };
     },
+    inventory_status: () => inventory.status(),
+    inventory_api: args => inventory.api(args),
+    inventory_upload_photo: () => ({ sha256: "a".repeat(64), size: 1024, mime: "image/webp", deduplicated: false }),
+    inventory_photo: () => new ArrayBuffer(0),
+    inventory_read_image: () => new ArrayBuffer(0),
+    inventory_cache_load: ({ key }) => inventory.db.cache?.[key] ?? null,
+    inventory_cache_save: ({ key, json }) => {
+      inventory.db.cache = { ...(inventory.db.cache ?? {}), [key]: json };
+    },
+    inventory_cache_remove: () => null,
+    inventory_create_todo: ({ itemId, kind, date, title }) => {
+      const taskId = `todo-${itemId}-${kind}-${date}`;
+      const created = !inventory.db.todos.includes(taskId);
+      if (created) inventory.db.todos.push(taskId);
+      return { taskId, created, dueAt: `${date} 17:30:00`, title };
+    },
+    inventory_save_text: () => "C:/Users/test/我家-物品清单.csv",
     check_holiday_updates: () => ({ changed: false, years: [2025, 2026, 2027] }),
     get_notification_queue: () => state.notificationQueue,
     ack_notification: ({ payload }) => {
@@ -1066,7 +1462,7 @@
     list_backups: () => ({ backups: [], dir: "" }),
     create_backup_now: () => null,
     open_backup_dir: () => null,
-    "plugin:app|version": () => "3.2.8",
+    "plugin:app|version": () => "3.2.9",
     "plugin:app|name": () => "任务提醒",
     "plugin:event|listen": ({ event, handler }) => {
       const list = listeners.get(event) ?? [];
@@ -1095,7 +1491,7 @@
     admin_list_releases: () => state.releases,
     admin_pick_release_file: () => ({
       path: "/mock/任务提醒_3.2.5_x64_zh-CN.msi",
-      fileName: "任务提醒_3.2.8_x64_zh-CN.msi", fileSize: 2048, guessedVersion: "3.2.8"
+      fileName: "任务提醒_3.2.9_x64_zh-CN.msi", fileSize: 2048, guessedVersion: "3.2.9"
     }),
     admin_upload_release: ({ upload }) => {
       const release = {
@@ -1279,7 +1675,7 @@
     "save_settings"
   ]);
 
-  window.__TAURI_MOCK__ = { state, calls, emit, setUpdaterStatus, chat, qr, workbench };
+  window.__TAURI_MOCK__ = { state, calls, emit, setUpdaterStatus, chat, qr, workbench, inventory };
   window.__TAURI_INTERNALS__ = {
     metadata: {
       currentWindow: { label: "main" },

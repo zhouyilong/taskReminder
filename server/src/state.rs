@@ -26,6 +26,10 @@ pub struct AppState {
     pub qr_create_limiter: SendLimiter,
     /// 手机端扫码 / 确认 / 取消按账号限流。
     pub qr_mobile_limiter: SendLimiter,
+    /// 收纳邀请按账号每小时限流（v3.2.9）。
+    pub inventory_invite_limiter: SendLimiter,
+    /// 收纳照片上传按账号限流。
+    pub inventory_upload_limiter: SendLimiter,
     pub started_at: DateTime<Utc>,
 }
 
@@ -42,6 +46,10 @@ impl AppState {
             qr_logins: QrLoginHub::default(),
             qr_create_limiter: SendLimiter::default(),
             qr_mobile_limiter: SendLimiter::default(),
+            inventory_invite_limiter: SendLimiter::with_window(std::time::Duration::from_secs(
+                3600,
+            )),
+            inventory_upload_limiter: SendLimiter::default(),
             started_at: Utc::now(),
         }
     }

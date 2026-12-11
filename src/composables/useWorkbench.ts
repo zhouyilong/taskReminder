@@ -4,7 +4,7 @@
 // - 常用：云端模式且服务端支持时跟账号保存在服务端；离线时先存本机并标记待推送，下次加载时补推。
 //   本地模式只存本机。从未设置过时用推荐应用。
 // - 缓存、常用与最近使用按“账号”分开存（`local` 或 `cloud:<用户 ID>`），切换账号时互不串用。
-import { computed, ref, shallowRef, watch } from "vue";
+import { computed, reactive, ref, shallowRef, watch } from "vue";
 import { listen } from "@tauri-apps/api/event";
 import { api } from "../api";
 import { errorMessage } from "../format";
@@ -226,7 +226,21 @@ watch(scope, () => {
   if (loadedScope) void load(true);
 });
 
+/** 子应用自己报告的角标数字（v3.2.9，如物品收纳的“需关注”数量），只在本次运行中有效。 */
+const badges = reactive<Record<string, number>>({});
+const setBadge = (appKey: string, count: number) => {
+  if (count > 0) badges[appKey] = count;
+  else delete badges[appKey];
+};
+const badgeText = (appKey: string) => {
+  const count = badges[appKey] ?? 0;
+  return count > 99 ? "99+" : count ? String(count) : "";
+};
+
 export const useWorkbench = () => ({
+  badges,
+  setBadge,
+  badgeText,
   catalog,
   source,
   prefsSupported,

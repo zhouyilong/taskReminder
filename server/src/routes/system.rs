@@ -3,6 +3,7 @@
 use axum::{extract::State, Json};
 use chrono::Utc;
 use task_reminder_core::chat::CHAT_FEATURES;
+use task_reminder_core::inventory::INVENTORY_FEATURES;
 use task_reminder_core::protocol::{
     HealthResponse, ServerTimeResponse, SCHEMA_VERSION, SYNC_FEATURES,
 };
@@ -22,6 +23,15 @@ pub async fn health(State(state): State<AppState>) -> Json<HealthResponse> {
         chat_file_limits: Some(super::chat::files::file_limits(&state.config)),
         auth_features: AUTH_FEATURES.iter().map(|f| f.to_string()).collect(),
         workbench_features: WORKBENCH_FEATURES.iter().map(|f| f.to_string()).collect(),
+        inventory_features: if state.config.inventory_enabled {
+            INVENTORY_FEATURES.iter().map(|f| f.to_string()).collect()
+        } else {
+            Vec::new()
+        },
+        inventory_photo_max_bytes: state
+            .config
+            .inventory_enabled
+            .then_some(state.config.inventory_photo_max_bytes),
     })
 }
 

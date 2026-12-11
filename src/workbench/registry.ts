@@ -12,6 +12,7 @@ export const WORKBENCH_APP_LOADERS: Record<string, AppLoader> = {
   "qr-generate": () => import("./apps/qr-generate/QrGenerateApp.vue"),
   "random-pick": () => import("./apps/random-pick/RandomPickApp.vue"),
   "password-gen": () => import("./apps/password-gen/PasswordGenApp.vue"),
+  inventory: () => import("./apps/inventory/InventoryApp.vue"),
 };
 
 export const REGISTERED_APP_KEYS = Object.keys(WORKBENCH_APP_LOADERS);

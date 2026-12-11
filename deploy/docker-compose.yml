@@ -19,7 +19,7 @@ services:
       retries: 10
 
   server:
-    image: ${SERVER_IMAGE:-ghcr.io/zhouyilong/task-reminder-server:3.2.8}
+    image: ${SERVER_IMAGE:-ghcr.io/zhouyilong/task-reminder-server:3.2.9}
     container_name: task-reminder-server
     restart: unless-stopped
     depends_on:
@@ -49,12 +49,20 @@ services:
       CHAT_FILES_STORAGE_DIR: /var/lib/task-reminder/chat-files
       CHAT_IMAGE_MAX_MB: ${CHAT_IMAGE_MAX_MB:-10}
       CHAT_FILE_MAX_MB: ${CHAT_FILE_MAX_MB:-50}
+      # 物品收纳（v3.2.9）：照片存储目录与单张上限（前端已压缩到约 200 KB）。
+      INVENTORY_ENABLED: ${INVENTORY_ENABLED:-true}
+      INVENTORY_FILES_STORAGE_DIR: /var/lib/task-reminder/inventory-files
+      INVENTORY_PHOTO_MAX_MB: ${INVENTORY_PHOTO_MAX_MB:-2}
+      INVENTORY_TRASH_DAYS: ${INVENTORY_TRASH_DAYS:-30}
+      INVENTORY_ACTIVITY_RETENTION_DAYS: ${INVENTORY_ACTIVITY_RETENTION_DAYS:-365}
       RUST_LOG: ${RUST_LOG:-info,task_reminder_server=info}
     volumes:
       - updates_data:/var/lib/task-reminder/updates
       - chat_files:/var/lib/task-reminder/chat-files
+      - inventory_files:/var/lib/task-reminder/inventory-files
 
 volumes:
   mysql_data:
   updates_data:
   chat_files:
+  inventory_files:

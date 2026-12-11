@@ -4,6 +4,7 @@ pub mod chat;
 pub mod chat_files;
 pub mod console;
 pub mod data;
+pub mod inventory;
 pub mod qr_login;
 pub mod roles;
 pub mod sessions;
@@ -42,6 +43,7 @@ pub fn clamp_page(page: Option<i64>, page_size: Option<i64>) -> Option<(i64, i64
 pub fn build_router(state: AppState) -> Router {
     let upload_limit = DefaultBodyLimit::max(state.config.release_upload_body_limit());
     let chat_upload_limit = DefaultBodyLimit::max(state.config.chat_upload_body_limit());
+    let inventory_upload_limit = DefaultBodyLimit::max(state.config.inventory_upload_body_limit());
     let api = Router::new()
         // 系统
         .route("/health", get(system::health))
@@ -162,6 +164,98 @@ pub fn build_router(state: AppState) -> Router {
             "/admin/workbench/categories/{key}",
             patch(workbench::admin_update_category).delete(workbench::admin_delete_category),
         )
+        // 物品收纳（v3.2.9）
+        .route(
+            "/inventory/spaces",
+            get(inventory::list_spaces).post(inventory::create_family),
+        )
+        .route(
+            "/inventory/spaces/{id}",
+            patch(inventory::rename_space).delete(inventory::dissolve_space),
+        )
+        .route(
+            "/inventory/spaces/{id}/owner",
+            post(inventory::transfer_owner),
+        )
+        .route(
+            "/inventory/spaces/{id}/members",
+            get(inventory::list_members),
+        )
+        .route(
+            "/inventory/spaces/{id}/members/{uid}",
+            delete(inventory::remove_member),
+        )
+        .route(
+            "/inventory/spaces/{id}/invites",
+            get(inventory::list_space_invites).post(inventory::create_invites),
+        )
+        .route("/inventory/users", get(inventory::search_users))
+        .route("/inventory/invites/{id}", delete(inventory::cancel_invite))
+        .route(
+            "/inventory/invites/{id}/accept",
+            post(inventory::accept_invite),
+        )
+        .route(
+            "/inventory/invites/{id}/decline",
+            post(inventory::decline_invite),
+        )
+        .route("/inventory/spaces/{id}/snapshot", get(inventory::snapshot))
+        .route("/inventory/spaces/{id}/changes", get(inventory::changes))
+        .route(
+            "/inventory/spaces/{id}/locations",
+            post(inventory::create_location),
+        )
+        .route(
+            "/inventory/spaces/{id}/locations/restore",
+            post(inventory::restore_locations),
+        )
+        .route(
+            "/inventory/spaces/{id}/locations/{loc}",
+            patch(inventory::update_location).delete(inventory::delete_location),
+        )
+        .route(
+            "/inventory/spaces/{id}/categories",
+            post(inventory::create_category),
+        )
+        .route(
+            "/inventory/spaces/{id}/categories/{cat}",
+            patch(inventory::update_category).delete(inventory::delete_category),
+        )
+        .route("/inventory/spaces/{id}/items", post(inventory::create_item))
+        .route(
+            "/inventory/spaces/{id}/items/batch",
+            post(inventory::batch_items),
+        )
+        .route(
+            "/inventory/spaces/{id}/items/delete",
+            post(inventory::delete_items),
+        )
+        .route(
+            "/inventory/spaces/{id}/items/restore",
+            post(inventory::restore_items),
+        )
+        .route(
+            "/inventory/spaces/{id}/items/transfer",
+            post(inventory::transfer_items),
+        )
+        .route(
+            "/inventory/spaces/{id}/items/{item}",
+            patch(inventory::update_item),
+        )
+        .route("/inventory/spaces/{id}/trash", get(inventory::trash))
+        .route(
+            "/inventory/spaces/{id}/trash/purge",
+            post(inventory::purge_trash),
+        )
+        .route(
+            "/inventory/spaces/{id}/activities",
+            get(inventory::activities),
+        )
+        .route("/inventory/files/lookup", post(inventory::lookup_file))
+        .route(
+            "/inventory/files",
+            post(inventory::upload_file).layer(inventory_upload_limit),
+        )
         .route("/admin/chat-files", get(chat_files::list))
         .route("/admin/chat-files/stats", get(chat_files::stats))
         .route(
@@ -220,7 +314,11 @@ pub fn build_router(state: AppState) -> Router {
             "/chat/conversations/{id}/messages/{msg_id}/file",
             get(chat::download_file),
         )
-        .route("/admin/chat-files/{id}/download", get(chat_files::download));
+        .route("/admin/chat-files/{id}/download", get(chat_files::download))
+        .route(
+            "/inventory/spaces/{id}/files/{sha}",
+            get(inventory::download_file),
+        );
 
     Router::new()
         .nest("/api/v1", api)

@@ -104,11 +104,10 @@ async fn workbench_catalog_prefs_and_admin() {
     assert_eq!(st, StatusCode::OK);
     let prefs: WorkbenchPrefs = parse_json(&bytes);
     assert!(prefs.updated_at.is_none());
-    let featured: Vec<String> = BUILTIN_APPS
-        .iter()
-        .filter(|a| a.featured)
-        .map(|a| a.key.to_string())
-        .collect();
+    // 服务端按排序值返回推荐应用。
+    let mut featured_apps: Vec<_> = BUILTIN_APPS.iter().filter(|a| a.featured).collect();
+    featured_apps.sort_by_key(|a| (a.sort_order, a.key));
+    let featured: Vec<String> = featured_apps.iter().map(|a| a.key.to_string()).collect();
     assert_eq!(prefs.favorites, featured);
 
     // 保存：去重、丢弃非法 key。

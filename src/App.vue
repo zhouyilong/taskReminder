@@ -185,13 +185,18 @@ const listenSafely = async <T>(event: string, handler: (payload: T) => void | Pr
 // 主窗口快捷键（见 keyboard.ts）：Esc 先关闭最上层弹窗；其余在有弹窗时不生效。
 const focusShortcutTarget = async (kind: "new" | "search") => {
   const selector = `.content [data-shortcut="${kind}"]`;
-  let target = document.querySelector<HTMLInputElement>(selector);
+  // 优先可见的那个（工作台打开子应用时首页的搜索框被隐藏，v3.2.9）。
+  const find = () => {
+    const all = [...document.querySelectorAll<HTMLInputElement>(selector)];
+    return all.find(element => element.offsetParent !== null) ?? all[0] ?? null;
+  };
+  let target = find();
   if (!target && activeTab.value !== "tasks") {
     activeTab.value = "tasks";
     for (let attempt = 0; attempt < 20 && !target; attempt += 1) {
       await nextTick();
       await new Promise(resolve => setTimeout(resolve, 25));
-      target = document.querySelector<HTMLInputElement>(selector);
+      target = find();
     }
   }
   target?.focus();

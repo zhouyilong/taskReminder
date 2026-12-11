@@ -81,12 +81,27 @@ impl LoginLimiter {
 pub const SEND_WINDOW: Duration = Duration::from_secs(10);
 
 /// 按账号限制窗口期内的发消息条数（进程内内存实现）。
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct SendLimiter {
     inner: Arc<Mutex<HashMap<String, VecDeque<Instant>>>>,
+    window: Duration,
+}
+
+impl Default for SendLimiter {
+    fn default() -> Self {
+        Self::with_window(SEND_WINDOW)
+    }
 }
 
 impl SendLimiter {
+    /// 指定窗口长度（如收纳邀请按小时计数，v3.2.9）。
+    pub fn with_window(window: Duration) -> Self {
+        Self {
+            inner: Arc::default(),
+            window,
+        }
+    }
+
     /// 窗口内未达上限时记一次并放行。
     pub fn try_acquire(&self, key: &str, limit: usize) -> bool {
         self.try_acquire_at(key, limit, Instant::now())
@@ -97,13 +112,13 @@ impl SendLimiter {
         if map.len() > PRUNE_THRESHOLD {
             map.retain(|_, sent| {
                 sent.back()
-                    .is_some_and(|last| now.duration_since(*last) < SEND_WINDOW)
+                    .is_some_and(|last| now.duration_since(*last) < self.window)
             });
         }
         let sent = map.entry(key.to_string()).or_default();
         while sent
             .front()
-            .is_some_and(|first| now.duration_since(*first) >= SEND_WINDOW)
+            .is_some_and(|first| now.duration_since(*first) >= self.window)
         {
             sent.pop_front();
         }

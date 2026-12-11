@@ -1,0 +1,177 @@
+// 物品收纳的界面状态（v3.2.9）：当前视图、选中、筛选、弹窗与提示，以及由数据派生的查找表。
+import { computed, reactive } from "vue";
+import { appStorage, inventory, openStickyNote } from "../../sdk";
+import {
+  childrenMap,
+  locationCounts,
+  memberName,
+  pathText,
+  reminderCount,
+  reminderGroups,
+  todayString,
+  todoTitle,
+  type ItemFilter,
+  type ReminderEntry,
+  type SortKey
+} from "./logic";
+import { errorText, useInventoryStore } from "./store";
+import type { InventoryItem, InventoryLocation } from "./types";
+
+export type View = "overview" | "browse" | "reminders" | "activity" | "trash" | "family";
+
+const storage = appStorage("inventory");
+const store = useInventoryStore();
+
+export const ui = reactive({
+  view: "browse" as View,
+  /** 浏览的位置：`null` 为全部物品，`UNPLACED` 为未放置。 */
+  locationId: null as string | null,
+  query: "",
+  detailId: "",
+  selection: [] as string[],
+  expanded: storage.get<string[]>("expanded", []),
+  viewMode: storage.get<"grid" | "list">("viewMode", "grid"),
+  sort: storage.get<SortKey>("sort", "updated"),
+  filter: { categoryId: null, owner: "all", showInactive: false, includeChildren: false } as ItemFilter,
+  toast: null as null | { text: string; tone: "ok" | "error"; actionLabel?: string; action?: () => void },
+  editor: { open: false, item: null as InventoryItem | null, locationId: null as string | null },
+  mover: { open: false, ids: [] as string[] },
+  locationEditor: {
+    open: false,
+    location: null as InventoryLocation | null,
+    parentId: null as string | null
+  },
+  createFamily: false,
+  categories: false,
+  /** 本次运行里已加入待办的提醒（键：物品 + 类型 + 日期）。 */
+  todoDone: [] as string[]
+});
+
+export const persistUi = () => {
+  storage.set("expanded", ui.expanded.slice(-300));
+  storage.set("viewMode", ui.viewMode);
+  storage.set("sort", ui.sort);
+};
+
+// ---------- 派生 ----------
+
+const reminders = computed(() => reminderGroups(store.items.value, todayString()));
+
+export const derived = {
+  byId: computed(() => new Map(store.locations.value.map(l => [l.id, l]))),
+  children: computed(() => childrenMap(store.locations.value)),
+  categoriesById: computed(() => new Map(store.categories.value.map(c => [c.id, c]))),
+  members: computed(() => new Map(store.members.value.map(m => [m.userId, memberName(m)]))),
+  counts: computed(() => locationCounts(store.locations.value, store.items.value)),
+  reminders: reminders,
+  reminderCount: computed(() => reminderCount(reminders.value)),
+  userId: computed(() => store.state.status?.userId ?? ""),
+  isFamily: computed(() => store.space.value?.kind === "family"),
+  isOwner: computed(() => store.space.value?.myRole === "owner")
+};
+
+export const ownerName = (id: string | null | undefined) => {
+  if (!id) return "公共";
+  if (id === derived.userId.value) return "我";
+  return derived.members.value.get(id) ?? "已退出成员";
+};
+
+export const locationPath = (id: string | null | undefined) => pathText(derived.byId.value, id);
+
+export const categoryName = (id: string | null | undefined) =>
+  (id && derived.categoriesById.value.get(id)?.name) || "未分类";
+
+export const searchContext = () => ({
+  byId: derived.byId.value,
+  categories: derived.categoriesById.value,
+  children: derived.children.value,
+  userId: derived.userId.value
+});
+
+// ---------- 提示与动作 ----------
+
+let toastTimer: ReturnType<typeof setTimeout> | null = null;
+
+export const toast = (text: string, tone: "ok" | "error" = "ok", action?: { label: string; run: () => void }) => {
+  if (toastTimer) clearTimeout(toastTimer);
+  ui.toast = { text, tone, actionLabel: action?.label, action: action?.run };
+  toastTimer = setTimeout(() => (ui.toast = null), tone === "error" ? 6000 : 4000);
+};
+
+/** 执行写操作：成功时提示，失败时显示服务端原因；返回是否成功。 */
+export const run = async (task: () => Promise<unknown>, success?: string) => {
+  if (store.readonly.value) {
+    toast("离线中，只能查看", "error");
+    return false;
+  }
+  try {
+    await task();
+    if (success) toast(success);
+    return true;
+  } catch (error) {
+    toast(errorText(error), "error");
+    return false;
+  }
+};
+
+export const todoKey = (entry: ReminderEntry) => `${entry.item.id}:${entry.kind}:${entry.date ?? ""}`;
+
+/** “加入待办”：生成到本人的待办（同一物品同一日期只生成一次）。 */
+export const addTodo = async (entry: ReminderEntry) => {
+  try {
+    const result = await inventory.createTodo({
+      itemId: entry.item.id,
+      kind: entry.kind,
+      date: entry.date ?? todayString(),
+      title: todoTitle(entry),
+      content: `位置：${locationPath(entry.item.locationId)}`
+    });
+    ui.todoDone.push(todoKey(entry));
+    toast(result.created ? `已加入待办 · 截止 ${result.dueAt.slice(5, 16)}` : "这条之前已经加入过待办", "ok", {
+      label: "打开便签",
+      run: () => void openStickyNote(result.taskId)
+    });
+  } catch (error) {
+    toast(errorText(error), "error");
+  }
+};
+
+// ---------- 导航 ----------
+
+export const goto = (view: View) => {
+  ui.view = view;
+  ui.query = "";
+  ui.selection = [];
+  // 概览、提醒等页面需要整块宽度：关闭详情（从这些页面点物品时再打开）。
+  ui.detailId = "";
+};
+
+export const browse = (locationId: string | null) => {
+  ui.view = "browse";
+  ui.query = "";
+  ui.locationId = locationId;
+  ui.selection = [];
+  // 展开到这个位置。
+  let current = locationId ? derived.byId.value.get(locationId) : undefined;
+  while (current?.parentId) {
+    if (!ui.expanded.includes(current.parentId)) ui.expanded.push(current.parentId);
+    current = derived.byId.value.get(current.parentId);
+  }
+  persistUi();
+};
+
+export const openDetail = (id: string) => {
+  ui.detailId = id;
+};
+
+export const openEditor = (item: InventoryItem | null, locationId: string | null = null) => {
+  ui.editor = { open: true, item, locationId };
+};
+
+export const openMover = (ids: string[]) => {
+  if (ids.length) ui.mover = { open: true, ids: [...ids] };
+};
+
+export const openLocationEditor = (location: InventoryLocation | null, parentId: string | null = null) => {
+  ui.locationEditor = { open: true, location, parentId };
+};

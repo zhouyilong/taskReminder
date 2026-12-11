@@ -2,12 +2,14 @@
 
 mod chat;
 mod chat_files;
+mod inventory;
 mod qr_login;
 mod sse;
 mod token;
 mod workbench;
 
 pub use chat::{open_chat_from_alert, ChatPreferences, ChatServerInfo, MessageCursor};
+pub use inventory::{inventory_todo_id, InventoryApiResponse, InventoryStatus};
 pub use qr_login::{QrLoginProgress, QrLoginTicket};
 pub use workbench::WorkbenchCatalogResult;
 
@@ -1256,6 +1258,10 @@ impl CloudSyncService {
                     self.dispatch_workbench_event(&data);
                     continue;
                 }
+                if event == "inventory" {
+                    self.dispatch_inventory_event(&data);
+                    continue;
+                }
                 if !matches!(event.as_str(), "sync" | "connected" | "resync" | "") {
                     continue;
                 }
@@ -1263,6 +1269,8 @@ impl CloudSyncService {
                     self.emit_chat_resync();
                     // 断线期间后台可能改过工作台目录（v3.2.8）。
                     self.dispatch_workbench_event("");
+                    // 物品收纳（v3.2.9）：断线期间可能有家人改动，补拉已加载的空间。
+                    self.dispatch_inventory_event("");
                 }
                 let should_pull = if event == "resync" {
                     true

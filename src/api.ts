@@ -60,6 +60,13 @@ import type {
 } from "./types";
 import type { QrLoginStatus } from "./qrLogin";
 import type { WorkbenchCatalogResult, WorkbenchPrefs } from "./types";
+import type {
+  InventoryApiResponse,
+  InventoryStatus,
+  InventoryTodoResult,
+  InventoryUploadedFile,
+  TodoKind
+} from "./workbench/apps/inventory/types";
 
 /** 新建循环提醒、按草稿预览时提交的字段（见 `recurring.ts` 的 `buildRecurringPayload`）。 */
 export interface RecurringPayload {
@@ -734,5 +741,43 @@ export const api = {
   /** 从 start（YYYY-MM-DD）起连续 days 天是否为法定工作日：每天一个字符，1 工作日、0 休息日。 */
   async getWorkdayFlags(start: string, days: number): Promise<string> {
     return invoke("get_workday_flags", { start, days });
+  },
+  // ---- 物品收纳（v3.2.9，只给工作台子应用经 sdk.ts 使用） ----
+  async inventoryStatus(): Promise<InventoryStatus> {
+    return invoke("inventory_status");
+  },
+  /** 转发 `/api/v1/<path>`（只允许 `inventory/` 开头）；服务端的业务错误放在结果里。 */
+  async inventoryApi(method: string, path: string, body?: unknown): Promise<InventoryApiResponse> {
+    return invoke("inventory_api", { method, path, body: body ?? null });
+  },
+  async inventoryUploadPhoto(bytes: Uint8Array): Promise<InventoryUploadedFile> {
+    return invoke("inventory_upload_photo", bytes);
+  },
+  async inventoryPhoto(spaceId: string, sha256: string): Promise<ArrayBuffer> {
+    return invoke("inventory_photo", { spaceId, sha256 });
+  },
+  async inventoryReadImage(path: string): Promise<ArrayBuffer> {
+    return invoke("inventory_read_image", { path });
+  },
+  async inventoryCacheLoad(key: string): Promise<string | null> {
+    return invoke("inventory_cache_load", { key });
+  },
+  async inventoryCacheSave(key: string, json: string): Promise<void> {
+    return invoke("inventory_cache_save", { key, json });
+  },
+  async inventoryCacheRemove(key: string): Promise<void> {
+    return invoke("inventory_cache_remove", { key });
+  },
+  async inventoryCreateTodo(payload: {
+    itemId: string;
+    kind: TodoKind;
+    date: string | null;
+    title: string;
+    content?: string | null;
+  }): Promise<InventoryTodoResult> {
+    return invoke("inventory_create_todo", payload);
+  },
+  async inventorySaveText(defaultName: string, content: string): Promise<string | null> {
+    return invoke("inventory_save_text", { defaultName, content });
   }
 };

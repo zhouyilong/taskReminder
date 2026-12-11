@@ -195,7 +195,13 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   "workbench.app_status": "上架 / 下架工作台应用",
   "workbench.category_create": "新建工作台分类",
   "workbench.category_update": "修改工作台分类",
-  "workbench.category_delete": "删除工作台分类"
+  "workbench.category_delete": "删除工作台分类",
+  "inventory.space_create": "创建收纳家庭",
+  "inventory.space_dissolve": "解散收纳家庭",
+  "inventory.member_join": "加入收纳家庭",
+  "inventory.member_leave": "退出收纳家庭",
+  "inventory.member_remove": "移出收纳家庭成员",
+  "inventory.owner_transfer": "转让收纳家庭管理员"
 };
 
 export const AUDIT_ACTION_FILTERS = [
@@ -207,7 +213,8 @@ export const AUDIT_ACTION_FILTERS = [
   { value: "data.", label: "业务数据" },
   { value: "release.", label: "更新包" },
   { value: "chat_file.", label: "聊天文件" },
-  { value: "workbench.", label: "工作台应用" }
+  { value: "workbench.", label: "工作台应用" },
+  { value: "inventory.", label: "物品收纳" }
 ];
 
 export const BATCH_ACTION_LABELS: Record<string, string> = {
