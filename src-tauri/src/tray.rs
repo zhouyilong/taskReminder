@@ -154,6 +154,7 @@ fn build_menu(
     now: NaiveDateTime,
     pending: usize,
     update_version: Option<&str>,
+    cloud_mode: bool,
 ) -> tauri::Result<Menu<Wry>> {
     let mut builder = MenuBuilder::new(app);
     if pending > 0 {
@@ -174,9 +175,13 @@ fn build_menu(
                 format!("推迟 {} 分钟", TRAY_SNOOZE_MINUTES),
             );
     }
-    builder
+    builder = builder
         .separator()
-        .text("open", format!("打开{}", dev_tag()))
+        .text("open", format!("打开{}", dev_tag()));
+    if cloud_mode {
+        builder = builder.text("open_chat", "打开独立聊天");
+    }
+    builder
         .text("quick_add", "快速添加待办")
         .text("new_note", "新建便签")
         .text("sticky_show", "显示全部便签")
@@ -311,11 +316,16 @@ fn refresh(app: &AppHandle) {
     let tasks = state.db.list_active_tasks().unwrap_or_default();
     let recurring = state.db.list_recurring_tasks().unwrap_or_default();
     let next = find_next_reminder(&tasks, &recurring, now);
-    let quiet = state
+    let (quiet, cloud_mode) = state
         .db
         .load_settings()
-        .map(|settings| quiet_hours::is_quiet_now(&settings))
-        .unwrap_or(false);
+        .map(|settings| {
+            (
+                quiet_hours::is_quiet_now(&settings),
+                settings.app_mode == crate::kinds::AppMode::Cloud,
+            )
+        })
+        .unwrap_or_default();
     let pending = state.scheduler.queue().snapshot().len();
     let update_version = state.updater.ready_version();
     let mut tooltip = tooltip_text(&app_title(), next.as_ref(), now, quiet, pending);
@@ -327,7 +337,8 @@ fn refresh(app: &AppHandle) {
         tooltip.push_str(&format!("\n{} 条聊天新消息", chat_unseen));
     }
     let menu_key = format!(
-        "{}|{}|{}|{}",
+        "{}|{}|{}|{}|{}",
+        cloud_mode,
         pending,
         next_line(next.as_ref(), now),
         next.as_ref()
@@ -342,8 +353,15 @@ fn refresh(app: &AppHandle) {
         cache.tooltip = tooltip;
     }
     if cache.menu_key != menu_key {
-        match build_menu(app, next.as_ref(), now, pending, update_version.as_deref())
-            .and_then(|menu| tray.set_menu(Some(menu)))
+        match build_menu(
+            app,
+            next.as_ref(),
+            now,
+            pending,
+            update_version.as_deref(),
+            cloud_mode,
+        )
+        .and_then(|menu| tray.set_menu(Some(menu)))
         {
             Ok(()) => cache.menu_key = menu_key,
             Err(err) => eprintln!("[tray] 更新托盘菜单失败: {}", err),
@@ -444,7 +462,7 @@ fn snooze_next(app: &AppHandle, task_id: &str) {
 }
 
 pub fn setup_tray(app: &AppHandle) -> Result<(), tauri::Error> {
-    let menu = build_menu(app, None, time::now(), 0, None)?;
+    let menu = build_menu(app, None, time::now(), 0, None, false)?;
 
     let mut tray_builder = TrayIconBuilder::with_id(TRAY_ID)
         .menu(&menu)
@@ -453,6 +471,16 @@ pub fn setup_tray(app: &AppHandle) -> Result<(), tauri::Error> {
         .on_menu_event(|app, event| match event.id().as_ref() {
             "open" => {
                 show_main(app);
+            }
+            "open_chat" => {
+                let handle = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Err(error) =
+                        crate::windows::standalone::open_standalone(handle, None, None).await
+                    {
+                        eprintln!("[tray] 打开聊天失败: {error}");
+                    }
+                });
             }
             "show_pending" => {
                 if let Some(state) = app.try_state::<AppState>() {

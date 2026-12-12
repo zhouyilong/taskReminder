@@ -5,11 +5,13 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
+use axum::body::Bytes;
 use reqwest::{multipart, Method, StatusCode};
 use sha2::{Digest, Sha256};
 use task_reminder_core::chat::{
     is_sha256_hex, normalize_file_name, ChatFileLookupRequest, ChatUploadedFile,
 };
+use tauri::Emitter;
 
 use super::{format_network_error, parse_response, status_to_error, CloudSyncService};
 use crate::errors::AppError;
@@ -94,6 +96,21 @@ pub(super) fn write_cache(
     Ok(())
 }
 
+/// 以网络层拉取请求体的速度报告进度。重建请求（401）时从头计数，最多约 100 次事件。
+fn upload_body(bytes: Bytes, progress: impl Fn(usize) + Send + Sync + 'static) -> reqwest::Body {
+    let total = bytes.len();
+    let mut last = 0;
+    let chunks = (0..total).step_by(64 * 1024).map(move |start| {
+        let end = (start + 64 * 1024).min(total);
+        if end == total || end - last >= total.div_ceil(100) {
+            progress(end);
+            last = end;
+        }
+        Ok::<_, std::io::Error>(bytes.slice(start..end))
+    });
+    reqwest::Body::wrap_stream(futures_util::stream::iter(chunks))
+}
+
 impl CloudSyncService {
     fn chat_cache_dir(&self) -> Result<PathBuf, AppError> {
         Ok(paths::resolve_data_dir(&self.app)?
@@ -128,6 +145,7 @@ impl CloudSyncService {
         &self,
         name: &str,
         bytes: Vec<u8>,
+        upload_id: &str,
     ) -> Result<ChatUploadedFile, AppError> {
         self.ensure_chat_session()?;
         if bytes.is_empty() {
@@ -162,9 +180,16 @@ impl CloudSyncService {
         if let Ok(dir) = self.chat_cache_dir() {
             let _ = write_cache(&dir, &sha256, &bytes, CACHE_LIMIT_BYTES);
         }
+        let bytes = Bytes::from(bytes);
+        let total = bytes.len();
         let resp = self
             .authed_send(|client, base, token| {
-                let part = multipart::Part::bytes(bytes.clone())
+                let app = self.app.clone();
+                let id = upload_id.to_owned();
+                let body = upload_body(bytes.clone(), move |sent| {
+                    let _ = app.emit("chat-upload-progress", (&id, sent, total));
+                });
+                let part = multipart::Part::stream_with_length(body, total as u64)
                     .file_name(name.clone())
                     .mime_str("application/octet-stream")
                     .expect("固定的 MIME 类型有效");
@@ -182,7 +207,11 @@ impl CloudSyncService {
     }
 
     /// 读取本机文件并上传。
-    pub async fn chat_upload_path(&self, path: PathBuf) -> Result<ChatUploadedFile, AppError> {
+    pub async fn chat_upload_path(
+        &self,
+        path: PathBuf,
+        upload_id: &str,
+    ) -> Result<ChatUploadedFile, AppError> {
         let name = path
             .file_name()
             .map(|name| name.to_string_lossy().to_string())
@@ -197,7 +226,7 @@ impl CloudSyncService {
         let bytes = tokio::fs::read(&path)
             .await
             .map_err(|e| AppError::Invalid(format!("读取文件失败：{}", e)))?;
-        self.chat_upload(&name, bytes).await
+        self.chat_upload(&name, bytes, upload_id).await
     }
 
     /// 取得消息里的文件内容：先查本机缓存，没有再下载并校验哈希。
@@ -280,6 +309,22 @@ impl CloudSyncService {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[tokio::test]
+    async fn upload_reports_actual_bytes_including_partial_final_chunk() {
+        use futures_util::StreamExt;
+        use http_body_util::BodyExt;
+        let data = Bytes::from(vec![42; 3 * 65536 + 1]);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let body = upload_body(data.clone(), move |sent| tx.send(sent).unwrap());
+        let mut stream = body.into_data_stream();
+        let mut received = Vec::new();
+        while let Some(part) = stream.next().await {
+            received.extend_from_slice(&part.unwrap());
+            assert_eq!(rx.try_recv().unwrap(), received.len());
+        }
+        assert_eq!(received, data);
+    }
 
     #[test]
     fn sha256_matches_known_vector() {

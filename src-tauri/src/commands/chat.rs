@@ -227,10 +227,13 @@ pub fn chat_set_preferences(state: State<AppState>, preferences: ChatPreferences
 /// 前端告知当前打开的会话（离开聊天页传空），用于决定新消息是否需要提醒。
 #[tauri::command]
 pub fn chat_set_active_conversation(
+    window: tauri::WebviewWindow,
     state: State<AppState>,
     conversation_id: Option<String>,
 ) -> ApiResult<()> {
-    state.sync.set_active_chat_conversation(conversation_id);
+    state
+        .sync
+        .set_active_chat_conversation(window.label(), conversation_id);
     Ok(())
 }
 
@@ -245,14 +248,11 @@ pub struct PickedChatFile {
 
 const IMAGE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "bmp"];
 
-pub(crate) fn main_dialog(app: &AppHandle) -> tauri_plugin_dialog::FileDialogBuilder<tauri::Wry> {
-    use tauri::Manager;
+pub(crate) fn window_dialog(
+    window: &tauri::WebviewWindow,
+) -> tauri_plugin_dialog::FileDialogBuilder<tauri::Wry> {
     use tauri_plugin_dialog::DialogExt;
-    let dialog = app.dialog().file();
-    match app.get_webview_window("main") {
-        Some(window) => dialog.set_parent(&window),
-        None => dialog,
-    }
+    window.dialog().file().set_parent(window)
 }
 
 /// 文件路径与大小（拖入或选择的文件），目录与读不到的跳过。
@@ -277,10 +277,19 @@ async fn picked(paths: Vec<std::path::PathBuf>) -> Vec<PickedChatFile> {
     files
 }
 
+/// 仅为本地缩略图读取图片，超出预览限制时仍可按文件名发送。
+#[tauri::command]
+pub async fn chat_preview_image(path: String) -> ApiResult<tauri::ipc::Response> {
+    super::read_local_image(path, IMAGE_EXTENSIONS, 40 * 1024 * 1024).await
+}
+
 /// 选择要发送的图片或文件（可多选），取消时返回空列表。
 #[tauri::command]
-pub async fn chat_pick_files(app: AppHandle, images_only: bool) -> ApiResult<Vec<PickedChatFile>> {
-    let mut dialog = main_dialog(&app).set_title(if images_only {
+pub async fn chat_pick_files(
+    window: tauri::WebviewWindow,
+    images_only: bool,
+) -> ApiResult<Vec<PickedChatFile>> {
+    let mut dialog = window_dialog(&window).set_title(if images_only {
         "选择图片"
     } else {
         "选择文件"
@@ -308,8 +317,9 @@ pub async fn chat_inspect_files(paths: Vec<String>) -> ApiResult<Vec<PickedChatF
 pub async fn chat_upload_path(
     state: State<'_, AppState>,
     path: String,
+    upload_id: String,
 ) -> ApiResult<ChatUploadedFile> {
-    into_api(state.sync.chat_upload_path(path.into()).await)
+    into_api(state.sync.chat_upload_path(path.into(), &upload_id).await)
 }
 
 /// 解码十六进制（文件名经请求头传入时使用，避免非 ASCII 字符）。
@@ -339,7 +349,17 @@ pub async fn chat_upload_bytes(
         .and_then(decode_hex)
         .and_then(|value| String::from_utf8(value).ok())
         .unwrap_or_else(|| "图片.png".to_string());
-    into_api(state.sync.chat_upload(&name, bytes.clone()).await)
+    let upload_id = request
+        .headers()
+        .get("x-upload-id")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default();
+    into_api(
+        state
+            .sync
+            .chat_upload(&name, bytes.clone(), upload_id)
+            .await,
+    )
 }
 
 /// 消息里图片或文件的原始字节（先查本机缓存）。
@@ -362,7 +382,7 @@ pub async fn chat_file_bytes(
 /// 把消息里的文件另存到用户选择的位置，取消时返回 None。
 #[tauri::command]
 pub async fn chat_save_file(
-    app: AppHandle,
+    window: tauri::WebviewWindow,
     state: State<'_, AppState>,
     conversation_id: String,
     message_id: i64,
@@ -370,7 +390,7 @@ pub async fn chat_save_file(
     name: String,
 ) -> ApiResult<Option<String>> {
     let name = task_reminder_core::chat::normalize_file_name(&name);
-    let Some(target) = main_dialog(&app)
+    let Some(target) = window_dialog(&window)
         .set_title("保存文件")
         .set_file_name(&name)
         .blocking_save_file()

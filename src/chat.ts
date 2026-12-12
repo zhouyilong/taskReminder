@@ -36,10 +36,11 @@ export interface PendingAttachment {
   kind: "image" | "file";
   name: string;
   size: number;
-  /** 本机路径（选择或拖入的文件）或内存中的字节（粘贴的截图）。 */
+  /** 本机路径（选择或拖入的文件）或剪贴板里的文件（包括截图）。 */
   path?: string;
-  bytes?: Uint8Array;
-  /** 粘贴的截图在上传前就能预览。 */
+  clipboardFile?: File;
+  progress?: number;
+  /** 仅在当前窗口中有效的预览地址。 */
   previewUrl?: string;
   uploaded?: ChatUploadedFile;
 }
@@ -51,9 +52,29 @@ export interface PendingMessage {
   replyTo: ChatReplyPreview | null;
   createdAt: string;
   attachment?: PendingAttachment;
-  status: "sending" | "failed";
+  status: "queued" | "sending" | "failed";
   error?: string;
 }
+
+/** 兼容单附件协议，文件按选择顺序发送，再发送文字。引用只出现一次。 */
+export const composeMessages = (
+  draft: string,
+  files: PendingAttachment[],
+  reply: ChatReplyPreview | null
+): PendingMessage[] => {
+  const text = draft.trimEnd().replace(/^[\r\n]+/, "");
+  if (Array.from(text).length > MAX_MESSAGE_CHARS) return [];
+  const parts: Array<{ content: string; attachment?: PendingAttachment }> =
+    files.map(attachment => ({ content: attachment.name, attachment }));
+  if (text.trim()) parts.push({ content: text });
+  return parts.map((part, index) => ({
+    ...part,
+    clientMsgId: crypto.randomUUID(),
+    createdAt: new Date().toISOString(),
+    replyTo: index === 0 ? reply : null,
+    status: "queued"
+  }));
+};
 
 export const displayName = (person: { nickname?: string | null; username: string }) =>
   person.nickname?.trim() || person.username;

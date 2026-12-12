@@ -58,6 +58,7 @@ fn main() {
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .on_window_event(windows::handle_window_event)
         .invoke_handler(tauri::generate_handler![
+            windows::standalone::open_standalone,
             tasks::list_active_tasks,
             tasks::list_completed_tasks,
             recurring::list_recurring_tasks,
@@ -213,6 +214,7 @@ fn main() {
             chat::chat_set_active_conversation,
             chat::chat_open_link,
             chat::chat_pick_files,
+            chat::chat_preview_image,
             chat::chat_inspect_files,
             chat::chat_upload_path,
             chat::chat_upload_bytes,

@@ -112,7 +112,10 @@ test("聊天：插入表情、上报正在输入并显示对方正在输入", as
 test("聊天：发送文件与图片，图片可放大，Esc 先关预览再隐藏主窗口", async ({ page }) => {
   await openChat(page);
   await setPickFiles(page, [{ path: "C:/docs/报告.pdf", name: "报告.pdf", size: 2048 }]);
-  await page.getByRole("button", { name: "发送文件" }).click();
+  await page.getByRole("button", { name: "添加文件" }).click();
+  await expect(page.locator(".chat-staged")).toContainText("报告.pdf");
+  expect(await invokeCalls(page, "chat_upload_path")).toHaveLength(0);
+  await page.getByRole("button", { name: "发送", exact: true }).click();
   const fileBubble = page.locator(".chat-bubble", { hasText: "报告.pdf" });
   await expect(fileBubble).toContainText("2.0 KB");
   const sends = await invokeCalls(page, "chat_send_message");
@@ -131,11 +134,13 @@ test("聊天：发送文件与图片，图片可放大，Esc 先关预览再隐�
     messages.push(dialog.message());
     void dialog.dismiss();
   });
-  await page.getByRole("button", { name: "发送图片" }).click();
+  await page.getByRole("button", { name: "添加图片" }).click();
   await expect.poll(() => messages[0] ?? "").toContain("图片不能超过 10.0 MB");
 
   await setPickFiles(page, [{ path: "C:/pics/截图.png", name: "截图.png", size: 4096 }]);
-  await page.getByRole("button", { name: "发送图片" }).click();
+  await page.getByRole("button", { name: "添加图片" }).click();
+  await expect(page.locator(".chat-staged-preview")).toBeVisible();
+  await page.getByRole("button", { name: "发送", exact: true }).click();
   const image = page.locator(".chat-image-img").last();
   await expect(image).toBeVisible();
   expect((await invokeCalls(page, "chat_send_message")).at(-1)!.args.payload).toMatchObject({ msgType: "image" });

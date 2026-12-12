@@ -88,6 +88,9 @@ export interface RecurringPayload {
 }
 
 export const api = {
+  async openStandalone(appKey: string | null, conversationId: string | null = null): Promise<void> {
+    return invoke("open_standalone", { appKey, conversationId });
+  },
   async getUpdaterStatus(): Promise<UpdaterSnapshot> {
     return invoke("get_updater_status");
   },
@@ -627,13 +630,16 @@ export const api = {
   async chatInspectFiles(paths: string[]): Promise<PickedChatFile[]> {
     return invoke("chat_inspect_files", { paths });
   },
-  async chatUploadPath(path: string): Promise<ChatUploadedFile> {
-    return invoke("chat_upload_path", { path });
+  async chatPreviewImage(path: string): Promise<ArrayBuffer> {
+    return invoke("chat_preview_image", { path });
+  },
+  async chatUploadPath(path: string, uploadId: string): Promise<ChatUploadedFile> {
+    return invoke("chat_upload_path", { path, uploadId });
   },
   /** 上传粘贴的图片（原始字节），文件名以 UTF-8 十六进制放在请求头。 */
-  async chatUploadBytes(name: string, bytes: Uint8Array): Promise<ChatUploadedFile> {
+  async chatUploadBytes(name: string, bytes: Uint8Array, uploadId: string): Promise<ChatUploadedFile> {
     const hexName = Array.from(new TextEncoder().encode(name), byte => byte.toString(16).padStart(2, "0")).join("");
-    return invoke("chat_upload_bytes", bytes, { headers: { "x-file-name": hexName } });
+    return invoke("chat_upload_bytes", bytes, { headers: { "x-file-name": hexName, "x-upload-id": uploadId } });
   },
   /** 消息里图片或文件的原始字节（先查本机缓存）。 */
   async chatFileBytes(conversationId: string, messageId: number, sha256: string): Promise<ArrayBuffer> {

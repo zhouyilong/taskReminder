@@ -1,7 +1,8 @@
 // 在线聊天状态（模块级单例）：会话、联系人、按会话缓存的消息与待发消息。
 // 数据只在内存里，账号、服务地址或运行模式变化时整体丢弃并重新拉取。
-import { computed, markRaw, reactive, ref, watch } from "vue";
+import { computed, reactive, ref, watch } from "vue";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api } from "../api";
 import {
   applyRecall,
@@ -13,7 +14,7 @@ import {
   CHAT_FEATURE_SEARCH,
   CHAT_FEATURE_TYPING,
   DEFAULT_FILE_LIMITS,
-  MAX_MESSAGE_CHARS,
+  composeMessages,
   TYPING_DISPLAY_MS,
   TYPING_SEND_INTERVAL_MS,
   MAX_THREAD_MESSAGES,
@@ -72,6 +73,9 @@ const contacts = ref<ChatContact[]>([]);
 const activeId = ref<string | null>(null);
 const threads = reactive<Record<string, ChatThread>>({});
 const pending = reactive<Record<string, PendingMessage[]>>({});
+const staged = reactive<Record<string, PendingAttachment[]>>({});
+const deliveries = new Map<string, Promise<void>>();
+const autoRetried = new Set<string>();
 const drafts = reactive<Record<string, string>>({});
 const replies = reactive<Record<string, ChatReplyPreview | null>>({});
 const details = reactive<Record<string, ChatConversationDetail>>({});
@@ -118,9 +122,18 @@ let lastConversationsReload = 0;
 
 const clearRecord = (record: Record<string, unknown>) => Object.keys(record).forEach(key => delete record[key]);
 
-/** 释放粘贴截图的预览地址。 */
+const releaseFile = (file: PendingAttachment) => {
+  if (file.previewUrl) URL.revokeObjectURL(file.previewUrl);
+};
+
+const removeFile = (id: string, index: number) => {
+  const file = staged[id]?.splice(index, 1)[0];
+  if (file) releaseFile(file);
+};
+
 const releasePreview = (item: PendingMessage) => {
-  if (item.attachment?.previewUrl) URL.revokeObjectURL(item.attachment.previewUrl);
+  if (item.attachment) releaseFile(item.attachment);
+  autoRetried.delete(item.clientMsgId);
 };
 
 const reportActive = () => {
@@ -142,7 +155,10 @@ const reset = () => {
   createGroupOpen.value = false;
   groupInfoId.value = null;
   Object.values(pending).forEach(items => items?.forEach(releasePreview));
-  [threads, pending, drafts, replies, details, typing].forEach(clearRecord);
+  Object.values(staged).forEach(items => items.forEach(releaseFile));
+  deliveries.clear();
+  autoRetried.clear();
+  [threads, pending, staged, drafts, replies, details, typing].forEach(clearRecord);
   Object.keys(typingSentAt).forEach(key => delete typingSentAt[key]);
   fileLimits.value = DEFAULT_FILE_LIMITS;
   clearChatFileUrls();
@@ -160,7 +176,9 @@ const upsertConversation = (summary: ChatConversation) => {
 const dropConversation = (id: string, reason = "") => {
   conversations.value = conversations.value.filter(item => item.id !== id);
   pending[id]?.forEach(releasePreview);
-  [threads, pending, drafts, replies, details, typing].forEach(record => delete (record as Record<string, unknown>)[id]);
+  staged[id]?.forEach(releaseFile);
+  deliveries.delete(id);
+  [threads, pending, staged, drafts, replies, details, typing].forEach(record => delete (record as Record<string, unknown>)[id]);
   if (groupInfoId.value === id) groupInfoId.value = null;
   if (activeId.value === id) {
     activeId.value = null;
@@ -651,10 +669,13 @@ const deliver = async (id: string, clientMsgId: string) => {
   try {
     const attachment = item.attachment;
     if (attachment && !attachment.uploaded) {
-      attachment.uploaded = attachment.bytes
-        ? await api.chatUploadBytes(attachment.name, attachment.bytes)
-        : await api.chatUploadPath(attachment.path ?? "");
-      if (gen !== generation) return;
+      attachment.progress = undefined;
+      const bytes = attachment.clipboardFile ? new Uint8Array(await attachment.clipboardFile.arrayBuffer()) : null;
+      if (gen !== generation || !pending[id]?.includes(item)) return;
+      attachment.uploaded = bytes
+        ? await api.chatUploadBytes(attachment.name, bytes, clientMsgId)
+        : await api.chatUploadPath(attachment.path ?? "", clientMsgId);
+      if (gen !== generation || !pending[id]?.includes(item)) return;
     }
     const uploaded = attachment?.uploaded;
     const message = await api.chatSendMessage(
@@ -675,7 +696,11 @@ const deliver = async (id: string, clientMsgId: string) => {
     if (sent) releasePreview(sent);
     pending[id] = (pending[id] ?? []).filter(entry => entry.clientMsgId !== clientMsgId);
     const thread = threads[id];
-    if (thread) thread.messages = mergeMessages(thread.messages, [message]);
+    if (thread && !thread.hasNewer) {
+      const capped = capMessages(mergeMessages(thread.messages, [message]), "newest");
+      thread.messages = capped.messages;
+      if (capped.trimmed) thread.hasMore = true;
+    }
     const conversation = findConversation(id);
     if (conversation) upsertConversation(withNewMessage(conversation, message, currentUserId.value));
   } catch (error) {
@@ -688,51 +713,74 @@ const deliver = async (id: string, clientMsgId: string) => {
   }
 };
 
-/** 发送输入框内容；返回 `false` 表示内容不合要求、没有发送。 */
+/** 同一会话串行投递，避免大文件被随后的文字抢先，切换账号后旧队列失效。 */
+const enqueue = (id: string, item: PendingMessage) => {
+  const gen = generation;
+  item.status = "queued";
+  const next = (deliveries.get(id) ?? Promise.resolve()).then(async () => {
+    if (gen === generation) await deliver(id, item.clientMsgId);
+  }).finally(() => {
+    if (deliveries.get(id) === next) deliveries.delete(id);
+  });
+  deliveries.set(id, next);
+};
+
+const retry = (id: string, clientMsgId: string) => {
+  const item = pending[id]?.find(entry => entry.clientMsgId === clientMsgId);
+  if (item?.status === "failed") enqueue(id, item);
+};
+
 const send = (id: string): boolean => {
-  const content = (drafts[id] ?? "").trimEnd().replace(/^[\r\n]+/, "");
-  // 离线时也允许发送（v3.2.5）：SSE 断开不代表请求发不出去；失败的消息在连接恢复后自动重发一次。
-  if (!content.trim() || Array.from(content).length > MAX_MESSAGE_CHARS || !sessionKey.value) return false;
-  const clientMsgId = crypto.randomUUID();
-  pending[id] = [
-    ...(pending[id] ?? []),
-    { clientMsgId, content, replyTo: replies[id] ?? null, createdAt: new Date().toISOString(), status: "sending" }
-  ];
+  const files = staged[id] ?? [];
+  if (!sessionKey.value || (files.length && !canSendFiles.value)) return false;
+  const items = composeMessages(drafts[id] ?? "", files, replies[id] ?? null);
+  if (!items.length) return false;
+  pending[id] = [...(pending[id] ?? []), ...items];
+  delete staged[id];
   drafts[id] = "";
   replies[id] = null;
-  void deliver(id, clientMsgId);
+  items.forEach(item => enqueue(id, item));
   return true;
 };
 
-/** 待发送的图片或文件（选择、拖入或粘贴）。 */
-export type OutgoingFile = Pick<PendingAttachment, "kind" | "name" | "size" | "path" | "bytes" | "previewUrl">;
+/** 转发只复用仍可用的附件引用，不覆盖目标会话的草稿和引用。 */
+const forward = (id: string, message: ChatMessage) => {
+  if (!sessionKey.value || message.recalledAt || !findConversation(id)) return;
+  const files: PendingAttachment[] = [];
+  if (message.msgType !== "text") {
+    const file = message.attachment;
+    if (!canSendFiles.value || !file?.available || (message.msgType !== "image" && message.msgType !== "file")) return;
+    files.push({
+      kind: message.msgType, name: message.content, size: file.size,
+      uploaded: { ...file, kind: message.msgType, deduplicated: true }
+    });
+  }
+  const [item] = composeMessages(files.length ? "" : message.content, files, null);
+  if (!item) return;
+  pending[id] = [...(pending[id] ?? []), item];
+  void openConversation(id);
+  if (threads[id]?.hasNewer) void backToLatest(id);
+  enqueue(id, item);
+};
 
-/** 发送图片或文件：每个文件一条消息，引用只挂在第一条上。 */
-const sendFiles = (id: string, files: OutgoingFile[]) => {
-  if (!sessionKey.value || !canSendFiles.value || !files.length) return;
-  const replyTo = replies[id] ?? null;
-  const items: PendingMessage[] = files.map((file, index) => ({
-    clientMsgId: crypto.randomUUID(),
-    content: file.name,
-    replyTo: index === 0 ? replyTo : null,
-    createdAt: new Date().toISOString(),
-    status: "sending",
-    attachment: { ...file, bytes: file.bytes ? markRaw(file.bytes) : undefined }
-  }));
-  pending[id] = [...(pending[id] ?? []), ...items];
-  replies[id] = null;
-  for (const item of items) void deliver(id, item.clientMsgId);
+const updateProgress = ([uploadId, sent, total]: [string, number, number]) => {
+  for (const items of Object.values(pending)) {
+    const item = items.find(entry => entry.clientMsgId === uploadId);
+    if (item?.attachment && total > 0) {
+      item.attachment.progress = Math.floor(sent * 100 / total);
+      return;
+    }
+  }
 };
 
 /** 连接恢复后自动重发失败的消息（每条只自动重试一次，之后仍可手动重试）。 */
-const autoRetried = new Set<string>();
 const retryFailed = () => {
   if (!online.value) return;
   for (const [id, items] of Object.entries(pending)) {
     for (const item of items ?? []) {
       if (item.status !== "failed" || autoRetried.has(item.clientMsgId)) continue;
       autoRetried.add(item.clientMsgId);
-      void deliver(id, item.clientMsgId);
+      enqueue(id, item);
     }
   }
 };
@@ -825,15 +873,19 @@ const initializeChat = async () => {
   });
   window.addEventListener("focus", refreshIfStale);
   const { navigateTo } = useNavigation();
+  const currentWindow = "__TAURI_INTERNALS__" in window ? getCurrentWindow() : null;
+  const standalone = currentWindow?.label === "chat";
   const subscriptions: Array<[string, (payload: unknown) => void]> = [
     ["chat-event", payload => handleEvent(payload as ChatEvent)],
     ["chat-resync", () => void resync()],
-    ["chat-chime", () => void playChatChime()],
+    ["chat-chime", () => { if (!standalone) void playChatChime(); }],
+    ["chat-preferences", payload => { preferences.value = payload as ChatPreferences; }],
+    ["chat-upload-progress", payload => updateProgress(payload as [string, number, number])],
     // 从“新消息”卡片或闪动的托盘图标打开会话（v3.2.4）。
     [
       "chat-open-conversation",
       payload => {
-        navigateTo("chat");
+        if (!standalone) navigateTo("chat");
         const id = typeof payload === "string" ? payload : null;
         if (id && sessionKey.value) void openConversation(id);
       }
@@ -841,7 +893,8 @@ const initializeChat = async () => {
   ];
   for (const [name, handler] of subscriptions) {
     try {
-      await listen(name, event => handler(event.payload));
+      if (name === "chat-open-conversation" && currentWindow) await currentWindow.listen(name, event => handler(event.payload));
+      else await listen(name, event => handler(event.payload));
     } catch (error) {
       console.error(`[chat] 监听 ${name} 失败`, error);
     }
@@ -890,9 +943,11 @@ export const useChat = () => ({
   loadDetail,
   markRead,
   send,
-  sendFiles,
+  forward,
+  staged,
+  removeFile,
   notifyTyping,
-  retry: deliver,
+  retry,
   discardPending,
   recall,
   openDirect,

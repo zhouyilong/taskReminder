@@ -4,6 +4,8 @@
   "description": "Default capability for main, notification, attention, quick-add, sticky-note and todo-list sticky windows",
   "windows": [
     "main",
+    "chat",
+    "workbench-*",
     "notification",
     "attention-*",
     "quick-add",

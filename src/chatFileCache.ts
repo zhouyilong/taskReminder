@@ -28,14 +28,17 @@ export const chatFileUrl = (conversationId: string, messageId: number, attachmen
   }
   const running = inflight.get(key);
   if (running) return running;
-  const task = api
+  const task: Promise<string> = api
     .chatFileBytes(conversationId, messageId, attachment.sha256)
     .then(buffer => {
+      if (inflight.get(key) !== task) throw new Error("会话已切换");
       const url = URL.createObjectURL(new Blob([buffer], { type: attachment.mime || "application/octet-stream" }));
       remember(key, url);
       return url;
     })
-    .finally(() => inflight.delete(key));
+    .finally(() => {
+      if (inflight.get(key) === task) inflight.delete(key);
+    });
   inflight.set(key, task);
   return task;
 };
@@ -44,4 +47,5 @@ export const chatFileUrl = (conversationId: string, messageId: number, attachmen
 export const clearChatFileUrls = () => {
   urls.forEach(url => URL.revokeObjectURL(url));
   urls.clear();
+  inflight.clear();
 };

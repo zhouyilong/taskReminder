@@ -28,7 +28,7 @@
         class="button secondary"
         :class="{ 'is-active': searchOpen }"
         type="button"
-        title="搜索本会话的历史消息"
+        title="搜索本会话的历史消息（Ctrl+F）"
         @click="searchOpen = !searchOpen"
       >
         搜索
@@ -111,6 +111,7 @@
                     :name="row.message.content"
                     :attachment="row.message.attachment"
                     @preview="preview = $event"
+                    @resize="follow"
                   />
                   <span v-else class="cell-muted">当前版本暂不支持这类消息，请升级应用</span>
                 </div>
@@ -119,6 +120,7 @@
                     v-for="action in actionsFor(row.message)"
                     :key="action.label"
                     class="chat-action"
+                    :class="{ 'is-danger': action.danger }"
                     type="button"
                     @click="action.action()"
                   >
@@ -150,6 +152,7 @@
                   class="chat-image-img is-pending"
                   :src="item.attachment.previewUrl"
                   :alt="item.attachment.name"
+                  @load="follow"
                 />
                 <div v-else-if="item.attachment" class="chat-file is-pending">
                   <span class="chat-file-icon" aria-hidden="true">{{ fileBadge(item.attachment.name) }}</span>
@@ -161,7 +164,8 @@
                 <ChatMessageContent v-else :content="item.content" />
               </div>
             </div>
-            <div v-if="item.status === 'sending'" class="chat-send-state">
+            <div v-if="item.status === 'queued'" class="chat-send-state">等待发送</div>
+            <div v-else-if="item.status === 'sending'" class="chat-send-state">
               {{ item.attachment && !item.attachment.uploaded ? "上传中…" : "发送中…" }}
             </div>
             <div v-else class="chat-send-state is-failed" role="alert">
@@ -173,16 +177,41 @@
         </div>
       </div>
 
+      <button v-if="!atBottom && !thread?.hasNewer && !searchOpen" class="button secondary chat-jump" type="button"
+        @click="scrollToBottom">↓ {{ conversation.unreadCount ? conversation.unreadCount + ' 条新消息' : '回到底部' }}</button>
       <div v-if="dragging" class="chat-drop-overlay" aria-hidden="true">
-        <span>松开鼠标发送文件</span>
+        <span>松开鼠标添加到草稿</span>
       </div>
     </div>
 
-    <div v-if="preview" class="chat-image-preview" role="dialog" aria-label="查看图片" @click="preview = null">
-      <img :src="preview.url" :alt="preview.name" @click.stop />
-      <span class="chat-image-preview-name">{{ preview.name }} · 点击空白处或按 Esc 关闭</span>
-    </div>
+    <Modal :open="Boolean(forwardSource)" title="转发消息" hide-footer @close="forwardId = null">
+      <p class="chat-forward-summary">{{ forwardSource?.content }}</p>
+      <input v-model="recipientQuery" class="input" placeholder="搜索会话" aria-label="搜索转发会话" />
+      <div class="chat-forward-list">
+        <button v-for="target in recipients" :key="target.id" class="chat-item" type="button"
+          :class="{ active: target.id === recipientId }" @click="recipientId = target.id">
+          <span class="chat-avatar is-small">{{ avatarText(target.name) }}</span>
+          <span class="chat-item-name">{{ target.name }}</span>
+        </button>
+        <div v-if="!recipients.length" class="chat-hint">没有可转发的会话</div>
+      </div>
+      <div class="chat-modal-footer">
+        <button type="button" class="button secondary" @click="forwardId = null">取消</button>
+        <button type="button" class="button" :disabled="!recipient" @click="submitForward">
+          {{ recipient ? '转发给 ' + recipient.name : '请选择会话' }}
+        </button>
+      </div>
+    </Modal>
+    <ChatImageViewer v-if="preview" :initial="preview" :images="images" @close="preview = null" />
 
+    <!-- 大批量发送时首条消息可能已经滚出视口，进度固定在输入框上方。 -->
+    <div v-if="upload" class="chat-transfer" role="status">
+      <span class="chat-file-name" :title="upload.name">{{ upload.name }}</span>
+      <progress :aria-label="upload.name + ' 上传进度'" :value="upload.progress" max="100" />
+      <span v-if="upload.progress == null">准备上传…</span>
+      <span v-else-if="upload.progress === 100">100% · 等待服务器确认</span>
+      <span v-else>上传中 {{ upload.progress }}%</span>
+    </div>
     <form class="chat-composer" @submit.prevent="submit">
       <div v-if="reply" class="chat-reply-bar">
         <span class="chat-reply-text">回复 <strong>{{ reply.senderName }}</strong>：{{ quoteText(reply) }}</span>
@@ -205,14 +234,28 @@
           <ChatEmojiPicker v-if="emojiOpen" @select="insertEmoji" />
         </div>
         <template v-if="canSendFiles">
-          <button class="chat-tool" type="button" title="发送图片" aria-label="发送图片" :disabled="Boolean(blockedReason)" @click="pickFiles(true)">
+          <button class="chat-tool" type="button" title="添加图片" aria-label="添加图片" :disabled="Boolean(blockedReason)" @click="pickFiles(true)">
             <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="14" rx="2.5" /><circle cx="9" cy="10" r="1.6" /><path d="M4 17l5-4.5 3.5 3 3-2.5L20 17" /></svg>
           </button>
-          <button class="chat-tool" type="button" title="发送文件" aria-label="发送文件" :disabled="Boolean(blockedReason)" @click="pickFiles(false)">
+          <button class="chat-tool" type="button" title="添加文件" aria-label="添加文件" :disabled="Boolean(blockedReason)" @click="pickFiles(false)">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3.5H7.5A2 2 0 0 0 5.5 5.5v13a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2V8z" /><path d="M14 3.5V8h4.5" /></svg>
           </button>
-          <span class="chat-toolbar-hint">可粘贴截图或把文件拖进来</span>
+          <span class="chat-toolbar-hint">支持粘贴截图、拖入文件</span>
         </template>
+      </div>
+      <div v-if="files.length" class="chat-staged" aria-label="待发送附件">
+        <div v-for="(file, index) in files" :key="index" class="chat-staged-item">
+          <button v-if="file.previewUrl" type="button" class="chat-staged-preview"
+            @click="preview = { url: file.previewUrl, name: file.name }">
+            <img :src="file.previewUrl" :alt="file.name" />
+          </button>
+          <span v-else class="chat-file-icon">{{ fileBadge(file.name) }}</span>
+          <span class="chat-file-body">
+            <span class="chat-file-name" :title="file.name">{{ file.name }}</span>
+            <span class="chat-file-meta">{{ formatFileSize(file.size) }}</span>
+          </span>
+          <button type="button" class="chat-action" :aria-label="'移除 ' + file.name" @click="removeFile(id, index)">✕</button>
+        </div>
       </div>
       <div class="chat-input-row">
         <textarea
@@ -221,7 +264,7 @@
           class="chat-input"
           rows="1"
           :disabled="Boolean(blockedReason)"
-          :placeholder="blockedReason || (online ? '输入消息，Enter 发送，Shift+Enter 换行' : '连接中断，仍可发送：发送失败的消息会在恢复连接后自动重发')"
+          :placeholder="blockedReason || (files.length ? '添加说明（可选），Enter 发送' : online ? '输入消息，Enter 发送，Shift+Enter 换行' : '连接中断，仍可发送：发送失败的消息会在恢复连接后自动重发')"
           aria-label="消息内容"
           @keydown.enter="onEnter"
           @input="onInput"
@@ -240,6 +283,8 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import type { UnlistenFn } from "@tauri-apps/api/event";
+import Modal from "./Modal.vue";
+import ChatImageViewer from "./ChatImageViewer.vue";
 import ChatAttachmentView from "./ChatAttachmentView.vue";
 import ChatEmojiPicker from "./ChatEmojiPicker.vue";
 import ChatMessageContent from "./ChatMessageContent.vue";
@@ -248,6 +293,7 @@ import { api } from "../api";
 import { insertAt } from "../emoji";
 import {
   activeTypers,
+  matchesKeyword,
   attachmentError,
   attachmentKindFor,
   fileExtension,
@@ -270,7 +316,7 @@ import { useContextMenu, type ContextMenuItem } from "../composables/useContextM
 import { useDialogs } from "../composables/useDialogs";
 import { useNow } from "../composables/useNow";
 import type { ChatConversation, ChatMessage } from "../types";
-import type { OutgoingFile } from "../composables/useChat";
+import type { PendingAttachment } from "../chat";
 
 // 由父组件按会话 ID 设置 key，切换会话即重新挂载。
 const props = defineProps<{ conversation: ChatConversation }>();
@@ -278,6 +324,8 @@ const props = defineProps<{ conversation: ChatConversation }>();
 const {
   online,
   currentUserId,
+  conversations,
+  forward,
   threads,
   pending,
   drafts,
@@ -298,7 +346,8 @@ const {
   clearConversation,
   markRead,
   send,
-  sendFiles,
+  staged,
+  removeFile,
   notifyTyping,
   retry,
   discardPending,
@@ -316,11 +365,17 @@ const input = ref<HTMLTextAreaElement | null>(null);
 const highlighted = ref<number | null>(null);
 const searchOpen = ref(false);
 /** 停在底部时新消息自动跟随，并上报已读。 */
-let atBottom = true;
+const atBottom = ref(true);
 let highlightTimer: number | undefined;
 
 const thread = computed(() => threads[id]);
 const outgoing = computed(() => pending[id] ?? []);
+const upload = computed(() => outgoing.value.find(item =>
+  item.status === "sending" && item.attachment && !item.attachment.uploaded
+)?.attachment);
+const files = computed(() => staged[id] ?? []);
+const images = computed(() => thread.value?.messages.filter(message =>
+  message.msgType === "image" && message.attachment?.available && !message.recalledAt) ?? []);
 const reply = computed(() => replies[id] ?? null);
 const rows = computed(() =>
   buildMessageRows(thread.value?.messages ?? [], {
@@ -341,7 +396,8 @@ const blockedReason = computed(() => {
   return "";
 });
 const canSend = computed(
-  () => !blockedReason.value && Boolean(draft.value.trim()) && length.value <= MAX_MESSAGE_CHARS
+  () => !blockedReason.value && (Boolean(draft.value.trim()) || Boolean(files.value.length)) &&
+    (!files.value.length || canSendFiles.value) && length.value <= MAX_MESSAGE_CHARS
 );
 const subtitle = computed(() => {
   const conversation = props.conversation;
@@ -360,7 +416,7 @@ const scrollToBottom = () => {
 
 const readIfSeen = () => {
   // 在历史上下文中（下面还有没加载的新消息）不算读到底。
-  if (atBottom && thread.value?.loaded && !thread.value.hasNewer && document.hasFocus() && !document.hidden) {
+  if (atBottom.value && thread.value?.loaded && !thread.value.hasNewer && document.hasFocus() && !document.hidden) {
     void markRead(id);
   }
 };
@@ -378,7 +434,7 @@ const keepAnchor = async (messageId: number | undefined, load: () => Promise<unk
 
 const follow = async () => {
   await nextTick();
-  if (atBottom) scrollToBottom();
+  if (atBottom.value) scrollToBottom();
   readIfSeen();
 };
 
@@ -391,7 +447,7 @@ watch(
 const older = async () => {
   const current = thread.value;
   if (!scroller.value || !current?.hasMore || current.loadingOlder || current.capped) return;
-  atBottom = false;
+  atBottom.value = false;
   await keepAnchor(current.messages[0]?.id, () => loadOlder(id));
 };
 
@@ -404,8 +460,8 @@ const newer = async () => {
 const onScroll = () => {
   const element = scroller.value;
   if (!element) return;
-  atBottom = element.scrollHeight - element.scrollTop - element.clientHeight < 40;
-  if (atBottom) {
+  atBottom.value = element.scrollHeight - element.scrollTop - element.clientHeight < 40;
+  if (atBottom.value) {
     if (thread.value?.hasNewer) void newer();
     else readIfSeen();
   } else if (element.scrollTop < 40) void older();
@@ -423,7 +479,7 @@ const scrollToMessage = (messageId: number) => {
   const element = scroller.value;
   const target = element?.querySelector<HTMLElement>(`[data-message-id="${messageId}"]`);
   if (!element || !target) return false;
-  atBottom = false;
+  atBottom.value = false;
   element.scrollTop = target.offsetTop - element.clientHeight / 3;
   highlight(messageId);
   return true;
@@ -432,7 +488,7 @@ const scrollToMessage = (messageId: number) => {
 /** 定位到某条消息：不在已加载范围时按它加载上下文（v3.2.4）。 */
 const jumpTo = async (messageId: number) => {
   if (scrollToMessage(messageId)) return;
-  atBottom = false;
+  atBottom.value = false;
   const found = await loadAround(id, messageId);
   await nextTick();
   if (!found || !scrollToMessage(messageId)) {
@@ -446,7 +502,7 @@ const jumpFromSearch = (messageId: number) => {
 };
 
 const returnToLatest = async () => {
-  atBottom = true;
+  atBottom.value = true;
   await backToLatest(id);
   await nextTick();
   scrollToBottom();
@@ -461,13 +517,21 @@ const resize = () => {
 };
 
 watch(draft, () => void nextTick(resize));
+watch(() => upload.value?.name, () => void follow());
 
 const submit = async () => {
   if (!canSend.value) return;
   // 在历史上下文中发送：先回到最新，新消息才能接在后面。
-  if (thread.value?.hasNewer) await returnToLatest();
-  atBottom = true;
+  if (thread.value?.hasNewer) {
+    if (thread.value.loading) return;
+    await returnToLatest();
+    if (thread.value?.hasNewer) return;
+  }
+  atBottom.value = true;
+  if (!input.value) return;
   send(id);
+  await nextTick();
+  scrollToBottom();
   input.value?.focus();
 };
 
@@ -480,7 +544,7 @@ const onEnter = (event: KeyboardEvent) => {
 
 // ---- v3.2.6：表情、图片与文件、正在输入 ----
 const emojiOpen = ref(false);
-const preview = ref<{ url: string; name: string } | null>(null);
+const preview = ref<{ url: string; name: string; messageId?: number } | null>(null);
 const dragging = ref(false);
 // “正在输入”6 秒过期，需要秒级刷新。
 const typingNow = useNow(1_000);
@@ -512,27 +576,36 @@ const closeEmoji = () => {
   emojiOpen.value = false;
 };
 
-/** 校验大小后发送；超限的列出来提示，其余照常发送。 */
-const sendOutgoing = (files: OutgoingFile[]) => {
-  if (blockedReason.value) return;
+// 文件只进入当前会话草稿。选取、拖入的图片在本机预览，点击发送前不上传。
+let disposed = false;
+const stageFiles = (attachments: PendingAttachment[]) => {
+  if (disposed || blockedReason.value || !canSendFiles.value) return;
   const errors: string[] = [];
-  const ok = files.filter(file => {
+  for (const file of attachments) {
     const error = attachmentError(file.kind, file.size, fileLimits.value);
-    if (error) errors.push(`${file.name}：${error}`);
-    return !error;
-  });
-  if (ok.length) {
-    sendFiles(id, ok);
-    atBottom = true;
-    void nextTick(scrollToBottom);
+    if (error) {
+      errors.push(`${file.name}：${error}`);
+      continue;
+    }
+    const list = (staged[id] ??= []);
+    if (file.kind === "image" && file.clipboardFile) file.previewUrl = URL.createObjectURL(file.clipboardFile);
+    list.push(file);
+    if (file.kind === "image" && file.path) {
+      const entry = staged[id][list.length - 1];
+      void api.chatPreviewImage(file.path).then(bytes => {
+        if (staged[id]?.includes(entry)) entry.previewUrl = URL.createObjectURL(new Blob([bytes]));
+      }).catch(error => console.warn("[chat] 无法预览本机图片", error));
+    }
   }
-  if (errors.length) alert(`以下文件没有发送：\n${errors.join("\n")}`);
+  if (errors.length) alert(`以下文件没有添加：\n${errors.join("\n")}`);
+  input.value?.focus();
+  void follow();
 };
 
 const pickFiles = async (imagesOnly: boolean) => {
   try {
     const files = await api.chatPickFiles(imagesOnly);
-    sendOutgoing(
+    stageFiles(
       files.map(file => ({
         kind: imagesOnly ? "image" : "file",
         name: file.name,
@@ -545,33 +618,24 @@ const pickFiles = async (imagesOnly: boolean) => {
   }
 };
 
-/** 粘贴截图：剪贴板里有图片时按图片发送（文字照常粘贴）。 */
-const onPaste = async (event: ClipboardEvent) => {
+/** 剪贴板文件延迟到发送时才读入字节，纯文字沿用系统粘贴。 */
+const onPaste = (event: ClipboardEvent) => {
   if (!canSendFiles.value || blockedReason.value) return;
-  const images = Array.from(event.clipboardData?.items ?? [])
-    .filter(item => item.kind === "file" && item.type.startsWith("image/"))
-    .map(item => item.getAsFile())
-    .filter((file): file is File => Boolean(file));
-  if (!images.length) return;
+  const pasted = Array.from(event.clipboardData?.files ?? []);
+  if (!pasted.length) return;
   event.preventDefault();
-  const files = await Promise.all(
-    images.map(async (file, index) => {
-      const extension = file.type.split("/")[1]?.replace("jpeg", "jpg") || "png";
-      const name = file.name && file.name !== "image.png" ? file.name : `截图-${Date.now()}${index ? `-${index}` : ""}.${extension}`;
-      const bytes = new Uint8Array(await file.arrayBuffer());
-      return {
-        kind: attachmentKindFor(name, bytes.length, fileLimits.value),
-        name,
-        size: bytes.length,
-        bytes,
-        previewUrl: URL.createObjectURL(file)
-      } satisfies OutgoingFile;
-    })
-  );
-  sendOutgoing(files);
+  stageFiles(pasted.map((file, index) => {
+    const extension = file.type.split("/")[1]?.replace("jpeg", "jpg") || "png";
+    const name = file.name && file.name !== "image.png" ? file.name : `截图-${Date.now()}-${index + 1}.${extension}`;
+    return {
+      kind: attachmentKindFor(name, file.size, fileLimits.value),
+      name,
+      size: file.size,
+      clipboardFile: file
+    };
+  }));
 };
 
-/** 把文件拖进主窗口（聊天会话打开时）：按图片或文件发送。 */
 let unlistenDrop: UnlistenFn | null = null;
 const listenDrop = async () => {
   try {
@@ -585,7 +649,7 @@ const listenDrop = async () => {
       if (event.payload.type !== "drop" || !usable || !event.payload.paths.length) return;
       try {
         const files = await api.chatInspectFiles(event.payload.paths);
-        sendOutgoing(
+        stageFiles(
           files.map(file => ({
             kind: attachmentKindFor(file.name, file.size, fileLimits.value),
             name: file.name,
@@ -594,9 +658,10 @@ const listenDrop = async () => {
           }))
         );
       } catch (error) {
-        alert(`发送文件失败：${errorMessage(error)}`);
+        alert(`添加文件失败：${errorMessage(error)}`);
       }
     });
+    if (disposed) unlistenDrop();
   } catch (error) {
     console.warn("[chat] 监听文件拖放失败", error);
   }
@@ -676,6 +741,20 @@ const clearHistory = () =>
 const openMoreMenu = (event: MouseEvent) =>
   showContextMenu(event, [{ label: "清空聊天记录", danger: true, action: () => clearHistory() }]);
 
+const forwardId = ref<number | null>(null);
+const forwardSource = computed(() => thread.value?.messages.find(item => item.id === forwardId.value && !item.recalledAt));
+const recipientQuery = ref("");
+const recipientId = ref("");
+const recipients = computed(() => conversations.value.filter(item =>
+  item.id !== id && (item.kind !== "direct" || item.peer) && matchesKeyword(recipientQuery.value, item.name, item.peer?.username)
+));
+const recipient = computed(() => recipients.value.find(item => item.id === recipientId.value));
+const submitForward = () => {
+  if (!forwardSource.value || !recipient.value) return;
+  forward(recipient.value.id, forwardSource.value);
+  forwardId.value = null;
+};
+
 const actionsFor = (message: ChatMessage): ContextMenuItem[] => {
   const items: ContextMenuItem[] = [];
   if (message.msgType === "text") {
@@ -694,6 +773,13 @@ const actionsFor = (message: ChatMessage): ContextMenuItem[] => {
             .catch(error => alert(`保存文件失败：${errorMessage(error)}`))
       });
     }
+  }
+  if (message.msgType === "text" || (canSendFiles.value && message.attachment?.available)) {
+    items.push({ label: "转发", action: () => {
+      recipientQuery.value = "";
+      recipientId.value = "";
+      forwardId.value = message.id;
+    } });
   }
   const groupOwner = props.conversation.kind === "group" && props.conversation.myRole === "owner";
   if (online.value && canRecall(message, { currentUserId: currentUserId.value, groupOwner, now: now.value.getTime() })) {
@@ -715,7 +801,17 @@ const toggleMuted = async () => {
   }
 };
 
+const searchHistory = (event: KeyboardEvent) => {
+  if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "f" || !canSearch.value ||
+      event.isComposing || document.querySelector(".modal-mask, .chat-image-preview")) return;
+  event.preventDefault();
+  event.stopPropagation();
+  searchOpen.value = true;
+  void nextTick(() => document.querySelector<HTMLInputElement>(".chat-search-field input")?.focus());
+};
+
 onMounted(() => {
+  window.addEventListener("keydown", searchHistory, true);
   window.addEventListener("focus", readIfSeen);
   document.addEventListener("mousedown", closeEmoji);
   void listenDrop();
@@ -724,8 +820,10 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  window.removeEventListener("keydown", searchHistory, true);
   window.removeEventListener("focus", readIfSeen);
   document.removeEventListener("mousedown", closeEmoji);
+  disposed = true;
   unlistenDrop?.();
   window.clearTimeout(highlightTimer);
 });

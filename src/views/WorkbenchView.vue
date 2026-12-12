@@ -25,6 +25,11 @@
           </button>
         </div>
       </div>
+      <button v-if="activeApp && appMap.has(activeApp)" type="button" class="button secondary wb-star-btn"
+        @click="openStandalone(activeApp)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="POPOUT" /></svg>
+        独立窗口
+      </button>
       <button
         v-if="activeApp && appMap.has(activeApp)"
         type="button"
@@ -129,6 +134,10 @@
                 <span class="wb-card-cat">{{ categoryName(app.category) }}</span>
               </span>
             </button>
+            <button type="button" class="wb-card-star wb-popout" title="在独立窗口打开"
+              :aria-label="`在独立窗口打开 ${app.name}`" @click="openStandalone(app.key)">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="POPOUT" /></svg>
+            </button>
             <button
               type="button"
               class="wb-card-star"
@@ -174,6 +183,7 @@ import "../workbench/apps/apps.css";
 
 defineOptions({ name: "WorkbenchView" });
 
+const POPOUT = "M14 4h6v6M20 4l-9 9M10 5H5v14h14v-5";
 const STAR = "M12 3l2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3l-5.6 2.9 1.1-6.2L3 9.6l6.2-.9z";
 
 const {
@@ -200,6 +210,7 @@ const {
   isFavorite,
   toggleFavoriteApp,
   openApp,
+  openStandalone,
   closeApp,
   goHome,
   badgeText,
@@ -484,6 +495,10 @@ onActivated(() => {
   background: transparent;
   color: var(--text-faint);
   cursor: pointer;
+}
+
+.wb-card-star.wb-popout {
+  top: 42px;
 }
 
 .wb-card-star:hover {
