@@ -56,24 +56,7 @@ pub async fn inventory_photo(
 /// 读取拖入窗口的图片文件（Windows WebView 会拦截 HTML 拖放，只能拿到路径）。
 #[tauri::command]
 pub async fn inventory_read_image(path: String) -> ApiResult<tauri::ipc::Response> {
-    let path = std::path::PathBuf::from(path);
-    let ext = path
-        .extension()
-        .map(|e| e.to_string_lossy().to_ascii_lowercase())
-        .unwrap_or_default();
-    if !IMAGE_EXTENSIONS.contains(&ext.as_str()) {
-        return Err("只能添加图片文件".to_string());
-    }
-    let meta = tokio::fs::metadata(&path)
-        .await
-        .map_err(|e| format!("读取图片失败：{e}"))?;
-    if !meta.is_file() || meta.len() > MAX_DROPPED_IMAGE_BYTES {
-        return Err("图片过大或不是文件".to_string());
-    }
-    let bytes = tokio::fs::read(&path)
-        .await
-        .map_err(|e| format!("读取图片失败：{e}"))?;
-    Ok(tauri::ipc::Response::new(bytes))
+    super::read_local_image(path, IMAGE_EXTENSIONS, MAX_DROPPED_IMAGE_BYTES).await
 }
 
 #[tauri::command]
@@ -167,12 +150,12 @@ pub fn inventory_create_todo(
 /// 导出 CSV：后端弹保存对话框（不接受前端路径），取消时返回 `None`。
 #[tauri::command]
 pub async fn inventory_save_text(
-    app: AppHandle,
+    window: tauri::WebviewWindow,
     default_name: String,
     content: String,
 ) -> ApiResult<Option<String>> {
     let name = task_reminder_core::chat::normalize_file_name(&default_name);
-    let Some(target) = super::chat::main_dialog(&app)
+    let Some(target) = super::chat::window_dialog(&window)
         .set_title("导出")
         .set_file_name(&name)
         .add_filter("CSV", &["csv"])

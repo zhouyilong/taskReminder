@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   activeTypers,
+  composeMessages,
   attachmentError,
   attachmentKindFor,
   formatFileSize,
@@ -305,5 +306,26 @@ describe("v3.2.6 图片、文件与正在输入", () => {
     };
     expect(canRecall(message, { currentUserId: "me", groupOwner: false, now: 20_000 })).toBe(true);
     expect(toReplyPreview(message).content).toBe("[文件] a.zip");
+  });
+});
+
+
+describe("图文草稿", () => {
+  it("附件按选择顺序排在正文之前，只引用一次，每条有独立重试键", () => {
+    const quote = { id: 3, content: "文档", senderName: "张三", recalled: false };
+    const batch = composeMessages("\n说明  ", [
+      { kind: "file", name: "a.pdf", size: 42 },
+      { kind: "image", name: "b.png", size: 64 }
+    ], quote);
+    expect(batch.map(item => item.content)).toEqual(["a.pdf", "b.png", "说明"]);
+    expect(batch.map(item => item.replyTo)).toEqual([quote, null, null]);
+    expect(new Set(batch.map(item => item.clientMsgId)).size).toBe(3);
+  });
+
+  it("允许单发附件，拒绝空消息和超长文字", () => {
+    const files = [{ kind: "file" as const, name: "a.pdf", size: 42 }];
+    expect(composeMessages("  ", [], null)).toEqual([]);
+    expect(composeMessages("  ", files, null)).toHaveLength(1);
+    expect(composeMessages("文".repeat(4001), files, null)).toEqual([]);
   });
 });

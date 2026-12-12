@@ -190,12 +190,26 @@ const setFavorites = async (next: string[]) => {
 const isFavorite = (key: string) => effectiveFavorites.value.includes(key);
 const toggleFavoriteApp = (key: string) => setFavorites(toggleFavorite(effectiveFavorites.value, key));
 
+const recordRecent = (key: string) => {
+  recent.value = pushRecent(recent.value, key);
+  writeJson(storageKey("recent"), recent.value);
+};
+
+const openStandalone = async (key: string) => {
+  if (!appMap.value.has(key)) return;
+  try {
+    await api.openStandalone(key);
+    recordRecent(key);
+  } catch (error) {
+    alert(`打开独立窗口失败：${errorMessage(error)}`);
+  }
+};
+
 const openApp = (key: string) => {
   if (!appMap.value.has(key)) return;
   openTabs.value = openAppTab(openTabs.value, key);
   activeApp.value = key;
-  recent.value = pushRecent(recent.value, key);
-  writeJson(storageKey("recent"), recent.value);
+  recordRecent(key);
 };
 
 const closeApp = (key: string) => {
@@ -266,6 +280,7 @@ export const useWorkbench = () => ({
   isFavorite,
   toggleFavoriteApp,
   openApp,
+  openStandalone,
   closeApp,
   goHome,
 });

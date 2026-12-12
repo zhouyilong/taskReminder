@@ -7,7 +7,12 @@
       :alt="name"
       class="chat-image-img"
       draggable="false"
-      @click="emit('preview', { url, name })"
+      tabindex="0"
+      role="button"
+      @click="emit('preview', { url, name, messageId })"
+      @keydown.enter="emit('preview', { url, name, messageId })"
+      @load="emit('resize')"
+      @error="url = ''; error = true"
     />
     <button v-else-if="error" class="chat-image-placeholder is-error" type="button" @click="load">
       图片加载失败，点击重试
@@ -45,7 +50,7 @@ const props = defineProps<{
   name: string;
   attachment?: ChatAttachment | null;
 }>();
-const emit = defineEmits<{ preview: [payload: { url: string; name: string }] }>();
+const emit = defineEmits<{ preview: [payload: { url: string; name: string; messageId: number }]; resize: [] }>();
 
 const root = ref<HTMLElement | null>(null);
 const url = ref("");

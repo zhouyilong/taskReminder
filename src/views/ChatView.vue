@@ -13,6 +13,10 @@
           新消息提示音
         </label>
       </div>
+      <button v-if="!standalone" type="button" class="button secondary chat-popout" title="在独立窗口打开聊天" @click="popout">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M10 5H5v14h14v-5" /></svg>
+        独立窗口
+      </button>
     </div>
 
     <div v-if="!online" class="chat-banner" role="status">云端连接中断，正在重连；消息仍可发送，失败的会在恢复后自动重发</div>
@@ -76,7 +80,11 @@
                 <span class="chat-item-time">{{ formatListTime(item.lastMessageAt, now) }}</span>
               </span>
               <span class="chat-item-line">
-                <span class="chat-item-preview">{{ conversationPreview(item, currentUserId) }}</span>
+                <span v-if="item.id !== activeId && (drafts[item.id]?.trim() || staged[item.id]?.length)" class="chat-item-preview">
+                  <strong class="chat-draft-label">[草稿]</strong>
+                  {{ drafts[item.id]?.trim() || staged[item.id]?.[0]?.name }}
+                </span>
+                <span v-else class="chat-item-preview">{{ conversationPreview(item, currentUserId) }}</span>
                 <span v-if="item.muted" class="chat-item-muted">免打扰</span>
                 <span v-if="item.unreadCount" class="chat-unread" :class="{ 'is-muted': item.muted }">{{ formatUnread(item.unreadCount) }}</span>
               </span>
@@ -121,6 +129,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { api } from "../api";
 import ChatThread from "../components/ChatThread.vue";
 import { avatarText, conversationPreview, displayName, formatListTime, formatUnread, matchesKeyword } from "../chat";
 import { errorMessage } from "../format";
@@ -130,8 +139,12 @@ import { useChat } from "../composables/useChat";
 import { useNow } from "../composables/useNow";
 import type { ChatPreferences } from "../types";
 
+defineProps<{ standalone?: boolean }>();
+
 const {
   available,
+  drafts,
+  staged,
   loading,
   loadError,
   notice,
@@ -151,6 +164,14 @@ const {
   openDirect,
   savePreferences
 } = useChat();
+
+const popout = async () => {
+  try {
+    await api.openStandalone(null, activeId.value);
+  } catch (error) {
+    alert(`打开独立窗口失败：${errorMessage(error)}`);
+  }
+};
 
 const now = useNow();
 const keyword = ref("");

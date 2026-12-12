@@ -196,7 +196,8 @@ watch(
     priority.value = saved ? priorityOf(saved) : 0;
     tags.value = [...(saved?.tags ?? [])];
     project.value = saved?.project ?? "";
-  }
+  },
+  { immediate: true }
 );
 
 const close = () => {

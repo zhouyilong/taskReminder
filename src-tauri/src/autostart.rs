@@ -8,6 +8,7 @@ use crate::errors::AppError;
 
 const AUTOSTART_LAUNCH_ARG: &str = "--autostart";
 
+#[cfg(any(windows, target_os = "linux"))]
 fn autostart_entry_name() -> &'static str {
     if crate::paths::is_dev_mode() {
         "TaskReminderApp-Dev"

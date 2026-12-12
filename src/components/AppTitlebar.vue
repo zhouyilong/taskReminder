@@ -97,19 +97,6 @@
           <path d="M8.5 9h7M8.5 12.5h4" />
         </svg>
       </button>
-      <button
-        v-if="isCloudMode"
-        class="icon-button"
-        type="button"
-        :title="syncIndicator ? '正在同步...' : '立即与云端同步'"
-        :disabled="syncIndicator || cloudMerging"
-        @click="handleCloudSync"
-      >
-        <svg viewBox="0 0 24 24" aria-hidden="true" class="stroke-icon">
-          <path d="M7.5 18.5a4.5 4.5 0 0 1-.4-8.98 5.5 5.5 0 0 1 10.66 1.2A3.9 3.9 0 0 1 17 18.5H7.5z" />
-          <path d="M12 10.5v5M9.8 13.4l2.2 2.2 2.2-2.2" />
-        </svg>
-      </button>
       <button class="icon-button" type="button" title="设置" @click="openSettings()">
         <svg viewBox="0 0 24 24" aria-hidden="true" class="stroke-icon">
           <circle cx="12" cy="12" r="3" />
@@ -163,7 +150,7 @@ const emit = defineEmits<{ (e: "create-sticky-note"): void }>();
 
 const { openSettings } = useSettings();
 const {
-  isCloudMode, cloudMerging, syncIndicator, modeBadge, reconnectCloud, syncCloudNow
+  cloudMerging, modeBadge, reconnectCloud, syncCloudNow
 } = useCloud();
 const { isLightTheme, toggleTheme } = useUiPrefs();
 const { status, badgeFeedback, badgeChecking, openUpdateDialog, checkAndDownload } = useUpdater();

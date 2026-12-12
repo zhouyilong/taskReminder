@@ -25,6 +25,7 @@ export default defineConfig({
     target: process.env.TAURI_ENV_PLATFORM === "windows" ? "chrome105" : "safari13",
     rollupOptions: {
       input: {
+        standalone: resolve(__dirname, "standalone.html"),
         main: resolve(__dirname, "index.html"),
         notification: resolve(__dirname, "notification.html"),
         attention: resolve(__dirname, "attention.html"),

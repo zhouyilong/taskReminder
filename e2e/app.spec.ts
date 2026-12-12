@@ -930,12 +930,8 @@ test("v3.0.0：本地模式切换云端模式（登录 + 合并确认）与管�
   await expect(app.locator(".mode-badge")).toHaveText("云端 · 管理员");
   await expect(app.locator(".mode-badge .sync-spinner")).toHaveCount(0);
 
-  // 点击“立即同步”：左上角切换为“同步中…”并带动效，结束后恢复
-  await app.locator('.titlebar button[title="立即与云端同步"]').click();
-  await expect(app.locator(".mode-badge")).toHaveText("同步中…");
-  await expect(app.locator(".mode-badge")).toHaveText("云端 · 管理员");
-
-  // v3.2.1：点击左上角“云端 · 用户名”徽标同样触发一次同步，而不是打开设置
+  // v3.2.11：只保留左上角的同步入口。
+  await expect(app.locator('.titlebar button[title="立即与云端同步"]')).toHaveCount(0);
   const syncCallsBefore = (await invokeCalls(app, "cloud_sync_now")).length;
   await app.locator(".mode-badge").click();
   await expect(app.locator(".mode-badge")).toHaveText("同步中…");

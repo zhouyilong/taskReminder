@@ -20,6 +20,7 @@ use crate::chat_alert::{IncomingAlert, PlanInput, CHAT_OPEN_EVENT};
 use crate::errors::AppError;
 use crate::scheduler;
 use crate::state::AppState;
+use crate::windows::standalone::{focus_chat, CHAT_LABEL};
 
 /// 转发给前端的聊天事件（载荷即 `ChatEventPayload`）。
 pub const CHAT_EVENT: &str = "chat-event";
@@ -65,6 +66,7 @@ impl Default for ChatPreferences {
 pub(super) struct ChatRuntime {
     /// 前端当前打开的会话。
     active_conversation: Option<String>,
+    standalone_conversation: Option<String>,
 }
 
 /// 判断是否提醒所需的本机状态。
@@ -125,7 +127,7 @@ fn alert_for(payload: &ChatEventPayload, ctx: &AlertContext<'_>) -> Option<ChatA
 }
 
 /// 打开聊天中的某个会话（v3.2.4）：来自“新消息”卡片、闪动的托盘图标。
-/// 收起卡片、停止闪动，显示主窗口并请它切到聊天页。
+/// 收起卡片、停止闪动，优先复用独立聊天窗口。
 pub fn open_chat_from_alert(app: &AppHandle, conversation_id: Option<String>) {
     let Some(state) = app.try_state::<AppState>() else {
         return;
@@ -134,8 +136,10 @@ pub fn open_chat_from_alert(app: &AppHandle, conversation_id: Option<String>) {
     let target = conversation_id.or_else(|| alerts.latest_conversation());
     alerts.clear();
     alerts.publish(app);
-    crate::tray::show_main(app);
-    let _ = app.emit(CHAT_OPEN_EVENT, target);
+    if !focus_chat(app, target.as_deref()) {
+        crate::tray::show_main(app);
+        let _ = app.emit_to("main", CHAT_OPEN_EVENT, target);
+    }
 }
 
 /// 通知正文：压成一行并截断。
@@ -459,14 +463,18 @@ impl CloudSyncService {
     }
 
     pub fn set_chat_preferences(&self, prefs: ChatPreferences) -> Result<(), AppError> {
-        self.db.save_chat_preferences(prefs)
+        self.db.save_chat_preferences(prefs)?;
+        let _ = self.app.emit("chat-preferences", prefs);
+        Ok(())
     }
 
-    pub fn set_active_chat_conversation(&self, id: Option<String>) {
-        self.chat
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .active_conversation = id;
+    pub fn set_active_chat_conversation(&self, label: &str, id: Option<String>) {
+        let mut runtime = self.chat.lock().unwrap_or_else(|e| e.into_inner());
+        match label {
+            "main" => runtime.active_conversation = id,
+            CHAT_LABEL => runtime.standalone_conversation = id,
+            _ => {}
+        }
     }
 
     /// 账号或运行模式变化时丢弃聊天的内存状态。
@@ -519,16 +527,25 @@ impl CloudSyncService {
         let settings = self.db.load_settings()?;
         let prefs = self.db.chat_preferences()?;
         let main = self.app.get_webview_window("main");
-        let window_focused = main.as_ref().is_some_and(|window| {
+        let chat = self.app.get_webview_window(CHAT_LABEL);
+        let chat_focused = chat.as_ref().is_some_and(|window| {
             window.is_visible().unwrap_or(false) && window.is_focused().unwrap_or(false)
         });
+        let window_focused = chat_focused
+            || main.as_ref().is_some_and(|window| {
+                window.is_visible().unwrap_or(false) && window.is_focused().unwrap_or(false)
+            });
         let alert = {
             let runtime = self.chat.lock().unwrap_or_else(|e| e.into_inner());
             alert_for(
                 payload,
                 &AlertContext {
                     current_user_id: &settings.cloud_user_id,
-                    active_conversation: runtime.active_conversation.as_deref(),
+                    active_conversation: if chat_focused {
+                        runtime.standalone_conversation.as_deref()
+                    } else {
+                        runtime.active_conversation.as_deref()
+                    },
                     window_focused,
                     quiet: crate::quiet_hours::is_quiet_now(&settings),
                 },
@@ -575,7 +592,7 @@ impl CloudSyncService {
             scheduler::send_native_notification(&self.app, &title, &body);
         }
         // 主窗口不在前台时让任务栏按钮闪烁，直到用户切回来。
-        if let Some(window) = main {
+        if let Some(window) = chat.filter(|w| w.is_visible().unwrap_or(false)).or(main) {
             if !window_focused {
                 let _ = window.request_user_attention(Some(UserAttentionType::Informational));
             }

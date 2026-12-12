@@ -24,3 +24,29 @@ pub type ApiResult<T> = Result<T, String>;
 pub(crate) fn into_api<T>(result: Result<T, AppError>) -> ApiResult<T> {
     result.map_err(|err| err.to_string())
 }
+
+/// 仅供本地预览与压缩，校验文件类型和大小后返回原始字节。
+async fn read_local_image(
+    path: String,
+    extensions: &[&str],
+    limit: u64,
+) -> ApiResult<tauri::ipc::Response> {
+    let path = std::path::PathBuf::from(path);
+    let ext = path
+        .extension()
+        .map(|e| e.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    if !extensions.contains(&ext.as_str()) {
+        return Err("只能添加图片文件".to_string());
+    }
+    let meta = tokio::fs::metadata(&path)
+        .await
+        .map_err(|e| format!("读取图片失败：{e}"))?;
+    if !meta.is_file() || meta.len() > limit {
+        return Err("图片过大或不是文件".to_string());
+    }
+    let bytes = tokio::fs::read(&path)
+        .await
+        .map_err(|e| format!("读取图片失败：{e}"))?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
