@@ -16,7 +16,10 @@ import {
   categoryTabs,
   nextActiveAfterClose,
   normalizeFavorites,
+  normalizeOpenModes,
   openAppTab,
+  resolveOpenMode,
+  type AppOpenMode,
   pushRecent,
   resolveFavorites,
   searchApps,
@@ -196,20 +199,37 @@ const recordRecent = (key: string) => {
 };
 
 const openStandalone = async (key: string) => {
-  if (!appMap.value.has(key)) return;
+  if (!appMap.value.has(key)) return false;
   try {
     await api.openStandalone(key);
     recordRecent(key);
+    return true;
   } catch (error) {
     alert(`打开独立窗口失败：${errorMessage(error)}`);
+    return false;
   }
 };
 
-const openApp = (key: string) => {
-  if (!appMap.value.has(key)) return;
+// 打开方式（v3.2.12）：本机设置，不分账号；物品收纳默认独立窗口。
+const OPEN_MODES_KEY = "workbench.openModes";
+const openModes = ref<Record<string, AppOpenMode>>(normalizeOpenModes(readJson(OPEN_MODES_KEY)));
+const openModeOf = (key: string) => resolveOpenMode(key, openModes.value);
+const setOpenMode = (key: string, mode: AppOpenMode) => {
+  openModes.value = normalizeOpenModes({ ...openModes.value, [key]: mode });
+  writeJson(OPEN_MODES_KEY, openModes.value);
+};
+
+const openInTab = (key: string) => {
   openTabs.value = openAppTab(openTabs.value, key);
   activeApp.value = key;
   recordRecent(key);
+};
+
+/** 按打开方式打开：独立窗口打不开时退回工作台内。 */
+const openApp = async (key: string) => {
+  if (!appMap.value.has(key)) return;
+  if (openModeOf(key) === "window" && (await openStandalone(key))) return;
+  openInTab(key);
 };
 
 const closeApp = (key: string) => {
@@ -280,7 +300,11 @@ export const useWorkbench = () => ({
   isFavorite,
   toggleFavoriteApp,
   openApp,
+  openInTab,
   openStandalone,
+  openModes,
+  openModeOf,
+  setOpenMode,
   closeApp,
   goHome,
 });

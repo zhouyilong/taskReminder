@@ -42,6 +42,7 @@ describe("本地接口设置（v3.2.3）", () => {
     expect(localApiToolLabel("create_task")).toBe("新建待办");
     expect(localApiToolLabel("future_tool")).toBe("future_tool");
     expect(localApiToolLabel("inventory_find")).toBe("收纳：找东西");
+    expect(localApiToolLabel("inventory_add_photos")).toBe("收纳：添加照片");
   });
 
   it("物品收纳范围的说明（v3.2.10）", () => {

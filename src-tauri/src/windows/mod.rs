@@ -1,5 +1,6 @@
 //! 窗口管理与窗口事件。
 
+pub mod main_window;
 pub mod placement;
 pub mod standalone;
 pub mod sticky;

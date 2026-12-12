@@ -131,3 +131,25 @@ export const nextActiveAfterClose = (open: string[], closing: string, active: st
   if (!rest.length) return null;
   return rest[Math.min(index, rest.length - 1)];
 };
+
+/** 子应用的打开方式（v3.2.12）：`window` 独立窗口，`tab` 主窗口工作台内的标签。 */
+export type AppOpenMode = "window" | "tab";
+
+/** 默认用独立窗口打开的应用；其他应用默认在工作台内打开。 */
+export const DEFAULT_WINDOW_APPS: readonly string[] = ["inventory"];
+
+/** 只有这些应用在设置里提供“打开方式”选项。 */
+export const OPEN_MODE_APPS: readonly string[] = ["inventory"];
+
+/** 本机保存的打开方式：只保留认识的值。 */
+export const normalizeOpenModes = (value: unknown): Record<string, AppOpenMode> => {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  const out: Record<string, AppOpenMode> = {};
+  for (const [key, mode] of Object.entries(value as Record<string, unknown>)) {
+    if (OPEN_MODE_APPS.includes(key) && (mode === "window" || mode === "tab")) out[key] = mode;
+  }
+  return out;
+};
+
+export const resolveOpenMode = (key: string, saved: Record<string, AppOpenMode>): AppOpenMode =>
+  saved[key] ?? (DEFAULT_WINDOW_APPS.includes(key) ? "window" : "tab");

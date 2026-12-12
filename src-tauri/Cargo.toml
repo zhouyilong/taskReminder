@@ -1,6 +1,6 @@
 [package]
 name = "task_reminder_app"
-version = "3.2.11"
+version = "3.2.12"
 edition = "2021"
 
 [build-dependencies]
@@ -36,12 +36,12 @@ cron = "0.17"
 sha2 = "0.10"
 tempfile = "3"
 tokio-util = { version = "0.7", features = ["io", "rt"] }
+# 本地接口给物品收纳添加照片（v3.2.12）：解码常见图片并重新编码为 JPEG（大图与缩略图）。
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp"] }
+base64 = "0.22"
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-global-shortcut = "2"
-
-[target.'cfg(all(windows, target_arch = "x86_64"))'.dependencies]
-base64 = "0.22"
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.10"

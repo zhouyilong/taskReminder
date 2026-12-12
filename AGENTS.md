@@ -7,7 +7,7 @@
 ### 1. 前端（`src/`）
 - **六个窗口入口**（新增入口需同步更新 `vite.config.ts` 多页面配置）：
   - 主窗口：`index.html` → `src/main.ts` → `src/App.vue`（外壳：标题栏、侧边栏、Tab 视图切换、全局弹窗挂载与事件监听）。
-  - 提醒弹窗：`notification.html` → `src/notification.ts` → `src/NotificationApp.vue`（v3.2.4 起没有待处理提醒时也用来显示聊天“新消息”卡片）。
+  - 提醒弹窗：`notification.html` → `src/notification.ts` → `src/NotificationApp.vue`（v3.2.4 起没有待处理提醒时也用来显示聊天“新消息”卡片；v3.2.12 起为 340 × 154 的紧凑卡片，尺寸在 `scheduler.rs` 的 `NOTIFICATION_WIDTH` / `NOTIFICATION_HEIGHT`，改版式时用 `e2e/v3212.spec.ts` 校验内容不溢出）。
   - 全屏提醒效果：`attention.html` → `src/attention.ts` → `src/AttentionApp.vue`（每块屏幕一个透明、鼠标穿透、不可聚焦的置顶窗口，标签 `attention-<批次>-<序号>`，内容注入到 `window.__ATTENTION__`）。
   - 桌面便签：`sticky-note-item.html` → `src/stickyNoteItem.ts` → `src/StickyNoteItemApp.vue`（每张便签独立窗口，标签 `sticky-note-item-<编码后的 id>`）。
   - 快速添加：`quick-add.html` → `src/quickAdd.ts` → `src/QuickAddApp.vue`（标签 `quick-add`，由全局快捷键或托盘打开）。
@@ -234,6 +234,7 @@
 - **内置清单是唯一来源**：`crates/core/src/workbench.rs` 的 `BUILTIN_APPS` / `BUILTIN_CATEGORIES`。新增子应用要同时：在清单登记（`since_version` 写首发版本）、在 `src/workbench/registry.ts` 注册组件、图标只用 `WORKBENCH_ICONS` 里的（新增图标要同时改 core 与 `src/workbench/icons.ts`），单测会比对三者。
 - **服务端登记**：启动时 `bootstrap::ensure_workbench_catalog` 只插入 `workbench_seeds` 里没有的项——后台改过、删过的不会被写回；不要在迁移里写死应用数据。后台每次改动在同一事务里加 `workbench_meta.catalog_version`，提交后 `events.publish_all(ServerEvent::Workbench)`，并写审计。
 - **客户端**：目录 = 服务端已上架 ∩ 本机注册表 ∩ `minClientVersion` 满足；本地模式与旧服务端用 `WorkbenchCatalog::builtin()`。常用在云端模式（服务端声明 `workbench.prefs`）跟账号存服务端，`PUT` 整体覆盖；目录缓存、常用待推送、最近使用存前端本地存储，键带账号（`local` / `cloud:<用户 ID>`）。
+- **打开方式（v3.2.12）**：`openApp` 按 `resolveOpenMode`（`catalog.ts`）决定独立窗口或工作台内标签；可配置的应用在 `OPEN_MODE_APPS`，默认独立窗口的在 `DEFAULT_WINDOW_APPS`（目前都只有 `inventory`），本机存 `workbench.openModes`（不分账号），设置 → 通用里修改；独立窗口打不开时退回标签。
 - **子应用约束**：只经 `src/workbench/sdk.ts` 与外部交互，不直接 `invoke`；需要后端能力时在 `sdk.ts` 加白名单方法；本机数据只用 `appStorage`（不进业务库、不同步、不进备份）。
 
 ### 0.3 物品收纳（v3.2.9）
@@ -318,16 +319,18 @@
 - **回顾**：偏好与“已看过”存本机 `settings.review_prefs` / `review_state`；弹出哪一张由前端 `review.ts::pendingReview` 决定（上周 > 下班今日 > 昨日），后端 `review.rs` 只在下班时间到点显示主窗口并发 `review-due`。周回顾看过时同时记下昨天，同一天不再弹昨日回顾；没有内容时直接记为看过。
 
 ### 7. 本地接口与 MCP（v3.2.3）
-- **安全边界**：默认关闭，只绑定 `127.0.0.1`；`http::guard` 校验 `Host`（`127.0.0.1:端口` / `localhost:端口`）、拒绝任何带 `Origin` 的请求（防网页与 DNS 重绑定）、Bearer 令牌常量时间比较、每分钟认证失败超过 10 次返回 429；请求体上限 1 MiB。健康接口 `/api/v1/health` 不要令牌。
+- **安全边界**：默认关闭，只绑定 `127.0.0.1`；`http::guard` 校验 `Host`（`127.0.0.1:端口` / `localhost:端口`）、拒绝任何带 `Origin` 的请求（防网页与 DNS 重绑定）、Bearer 令牌常量时间比较、每分钟认证失败超过 10 次返回 429；请求体上限 1 MiB（MCP 与照片接口 `MAX_PHOTO_BODY_BYTES` 48 MiB，v3.2.12）。健康接口 `/api/v1/health` 不要令牌。
 - **写入路径**：工具一律经 `backend.rs` 调用界面所用的 Tauri 命令（`app.state::<AppState>()`），不要直接写库；写入成功后 `Backend::changed` 广播 `data-updated` 并刷新托盘。工具在 `spawn_blocking` 中执行。合并中（`is_merging`）写入返回 `busy`；便签窗口打开时不改正文（`sticky_open`）。
 - **工具与权限**：新增工具在 `tools.rs::tool_defs` 登记访问级别（`Read` / `Write` / `Delete`），`tools/list` 只列出当前权限允许的；“允许删除”依赖“允许修改”。修改类工具支持 `expectedUpdatedAt`（REST 用 `If-Match`），新建支持 `requestId`（REST 用 `Idempotency-Key`，内存缓存 10 分钟）。
 - **MCP**：无状态 Streamable HTTP 子集——`POST /mcp` 一次一条 JSON-RPC 消息，只回 JSON；通知回 202；`GET /mcp` 回 405；工具执行失败放在结果的 `isError`，未知工具 / 方法才用 JSON-RPC 错误。
-- **物品收纳工具（v3.2.10）**：`local_api/inventory.rs`（10 个 `inventory_*` 工具、内存镜像、`Remote` 抽象便于单测）+ `inventory_query.rs`（路径解析、搜索、需关注，纯函数）。另受本机设置 `local_api_inventory_scope`（`none` 默认 / `personal` / `all`）控制：为 `none` 时不列出也不执行；`personal` 只看个人空间。只在云端模式可用，经 `CloudSyncService::inventory_api_from(…, Some("local-api"))` 请求（服务端据请求头 `X-Client-Source` 在动态里标“ · 经本地 AI”，见 `routes/inventory::capture_client_source`），网络请求在工具的阻塞线程里经 `Handle::block_on` 等待（20 秒超时）。每次查询前按 `seq` 补拉增量，连不上时用镜像回答并带 `stale`，写入一律拒绝；写入后发 `inventory-changed` 让收纳界面刷新。搜索规则与前端 `logic.ts` 共用用例 `src/workbench/apps/inventory/testdata/search-cases.json`（两边单测都读），改规则时两边一起改。家庭管理、跨空间移动、照片、永久删除不提供工具；调用记录只记物品名称，不记搜索词。
+- **物品收纳工具（v3.2.10）**：`local_api/inventory.rs`（10 个 `inventory_*` 工具、内存镜像、`Remote` 抽象便于单测）+ `inventory_query.rs`（路径解析、搜索、需关注，纯函数）。另受本机设置 `local_api_inventory_scope`（`none` 默认 / `personal` / `all`）控制：为 `none` 时不列出也不执行；`personal` 只看个人空间。只在云端模式可用，经 `CloudSyncService::inventory_api_from(…, Some("local-api"))` 请求（服务端据请求头 `X-Client-Source` 在动态里标“ · 经本地 AI”，见 `routes/inventory::capture_client_source`），网络请求在工具的阻塞线程里经 `Handle::block_on` 等待（20 秒超时）。每次查询前按 `seq` 补拉增量，连不上时用镜像回答并带 `stale`，写入一律拒绝；写入后发 `inventory-changed` 让收纳界面刷新。搜索规则与前端 `logic.ts` 共用用例 `src/workbench/apps/inventory/testdata/search-cases.json`（两边单测都读），改规则时两边一起改。家庭管理、跨空间移动、永久删除不提供工具；调用记录只记物品名称，不记搜索词。
+- **收纳照片工具（v3.2.12）**：`inventory_add_photos` / `inventory_remove_photos`（访问级别 `Write`）与 `inventory_create_item.photos`；照片来源是本机图片路径（只读图片扩展名、≤ 30 MB）或 base64。`local_api/inventory_photo.rs` 用 `image` 库解码、按 EXIF 摆正、垫白底，统一编码为 JPEG（规格同前端 `photos.ts`：长边 1280 / 约 200 KB、不行缩到 1024，缩略图 240），全部编码成功后才经 `Remote::upload_photo`（`inventory_upload_photo` 秒传）上传，再 `PATCH` 整个 `photos` 列表；删除按 `inventory_get_item` 返回的序号（从 1 开始）。
 - **本机设置**：`settings.local_api_enabled` / `local_api_port` / `local_api_allow_write` / `local_api_allow_delete` / `local_api_inventory_scope`（v3.2.10）；令牌经 `secrets` 存凭据库（键 `local_api_token`，失败时存 `settings.local_api_token`）。权限与令牌即时生效，开关与端口变化才重启服务。
 
 ### 8. 前端、托盘、快捷键与打包陷阱
 - **Vue Proxy 与 Tauri 插件实例**：凡是 Tauri 插件返回、带 JS 私有字段（`#field`）的类实例（如 `Channel`、`Update`），一律使用 `shallowRef` 而非 `ref` 存储。
 - **`onMounted` 异常隔离**：多个相互独立的异步初始化操作必须分别用独立的 `try/catch` 包裹，避免单点失败阻断后续初始化。
+- **主窗口显示（v3.2.12）**：所有打开主窗口的入口经 `windows::main_window::show`（`tray::show_main` 只是转调）：显示后恢复最小化（Windows 再按 `IsIconic` 确认）、标题栏不在任何工作区时移回、发 `main-window-ping` 心跳（页面在 `src/main.ts` 挂载前注册，回 `main_window_pong`），5 秒无回应 `reload()`，异常写 `<数据目录>/logs/window.log`。`tauri.conf.json` 的主窗口 `visible: false`，`setup` 拿到单实例锁后（非开机自启）再显示。二次启动经 `single_instance::activation`（本机回环端口 + 一次性口令写在数据目录 `.taskreminder.activate`）唤起已运行的实例。
 - **托盘与全局快捷键**：托盘刷新走 `tray::request_refresh`（后台线程，勿在持锁或主线程同步调菜单 API）；所有全局快捷键集中在 `shortcuts::apply_shortcuts` 统一注销后注册（`plan` 负责去重，重复的组合键报错不注册）。v3.2.6 的“显示/隐藏主窗口”存本机 `settings.main_window_shortcut`：`NULL` 为默认 `CommandOrControl+Alt+T`，空字符串为用户清除；动作是 `tray::toggle_main`（在最前面时隐藏，否则显示并置前）。
 - **Tauri 版本须成对升级**：`src-tauri/Cargo.lock` 中的 `tauri` 与 `@tauri-apps/api` 的主、次版本必须一致，否则 `tauri build` 会直接报错；升级 Rust 依赖（`cargo update`）时同步升级 npm 包。
 - **不可修改的应用内部标识**：`productName` 显示为“任务提醒”，但**严禁修改** `identifier`（`ylfty.top`）、数据目录名 `TaskReminderApp`（`paths.rs`）、凭据库服务名（`secrets.rs`）、自启项名（`autostart.rs`）、Cargo 包名，以及 `bundle.windows.wix.upgradeCode`（`c07d9d18-1428-57a1-8abe-04831ec6eead`，改了会被 Windows 识别为两个应用）。安装目录通过 `wix/install-dir.wxs` 保持在 `Program Files\TaskReminderApp`。

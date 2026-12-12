@@ -19,6 +19,8 @@ const openInventory = async (page: Page, seed: Record<string, unknown> | null = 
   await page.addInitScript(() => {
     try {
       localStorage.setItem("activeTab", "workbench");
+      // v3.2.12 起物品收纳默认在独立窗口打开；这里的用例在主窗口内测试。
+      localStorage.setItem("workbench.openModes", JSON.stringify({ inventory: "tab" }));
     } catch {
       // 忽略
     }

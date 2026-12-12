@@ -175,6 +175,21 @@
               <span class="field-hint">{{ stickySnapHint }}</span>
             </div>
           </div>
+          <div class="modal-section">
+            <div class="form-row compact">
+              <label for="inventory-open-mode">物品收纳打开方式</label>
+              <select
+                id="inventory-open-mode"
+                class="select"
+                :value="openModeOf('inventory')"
+                @change="setOpenMode('inventory', ($event.target as HTMLSelectElement).value === 'tab' ? 'tab' : 'window')"
+              >
+                <option value="window">独立窗口</option>
+                <option value="tab">主窗口内（工作台）</option>
+              </select>
+              <span class="field-hint">在工作台点击“物品收纳”时的打开位置，立即生效，只对本机</span>
+            </div>
+          </div>
         </div>
         <div v-show="settingsTab === 'reminder'" class="settings-pane" role="tabpanel">
           <div class="modal-section">
@@ -499,6 +514,7 @@ import { useSettings } from "../composables/useSettings";
 import { useReview } from "../composables/useReview";
 import type { NetworkStatus, ProxyMode, ReviewPrefs } from "../types";
 import { useUiPrefs } from "../composables/useUiPrefs";
+import { useWorkbench } from "../composables/useWorkbench";
 import { useUpdater } from "../composables/useUpdater";
 import { formatMergeProgress, isInsecureRemoteUrl } from "../cloudMode";
 import { syncStateLabel } from "../syncStatus";
@@ -697,6 +713,7 @@ const handleRestoreDefaultServer = async () => {
   await handleSaveServerUrl();
 };
 const { uiScale, windowOpacity } = useUiPrefs();
+const { openModeOf, setOpenMode } = useWorkbench();
 const { adminReleasesOpen } = useUpdater();
 
 type ShortcutField = "quickAdd" | "stickyToggle" | "mainWindow";

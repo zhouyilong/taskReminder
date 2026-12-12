@@ -5,6 +5,7 @@
 //! - 数据来自内存镜像：每个空间第一次用时拉快照，之后每次查询前按 `seq` 补拉一次增量（很小），
 //!   游标过期（410）时重新拉快照；连不上服务端时用镜像里已有的数据回答并标 `stale`。
 //! - 写入走与界面相同的服务端接口，带 `X-Client-Source: local-api`（服务端在动态里标“经本地 AI”）。
+//! - 照片（v3.2.12）：读取本机图片文件或 base64，按界面同样的规格重新编码后秒传 / 上传，再写进物品。
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -14,10 +15,11 @@ use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use task_reminder_core::inventory::{
     format_quantity, status_label, InventoryActivityPage, InventoryCategory, InventoryItem,
-    InventoryLocation, InventoryMember, InventoryMutation, InventorySnapshot, InventorySpace,
-    InventorySpaceList, LOCATION_KINDS, SPACE_PERSONAL,
+    InventoryLocation, InventoryMember, InventoryMutation, InventoryPhoto, InventorySnapshot,
+    InventorySpace, InventorySpaceList, LOCATION_KINDS, MAX_PHOTOS_PER_ITEM, SPACE_PERSONAL,
 };
 
+use super::inventory_photo as photo;
 use super::inventory_query::{self as q, Places};
 use super::tools::{ToolError, ToolResult};
 use crate::models::InventoryScope;
@@ -47,6 +49,8 @@ pub struct RemoteStatus {
 pub trait Remote: Send + Sync {
     fn status(&self) -> RemoteStatus;
     fn request(&self, method: &str, path: &str, body: Option<Value>) -> Result<Reply, String>;
+    /// 上传一张已压缩的照片（服务端已有同一内容时秒传），返回 SHA-256；失败返回说明（v3.2.12）。
+    fn upload_photo(&self, bytes: Vec<u8>) -> Result<String, String>;
     /// 写入成功后通知界面（已打开的收纳页立即刷新）。
     fn changed(&self, space_id: &str, seq: i64);
 }
@@ -390,6 +394,8 @@ impl InventoryTools {
             "inventory_move_items" => self.move_items(scope, args),
             "inventory_create_location" => self.create_location(scope, args),
             "inventory_delete_items" => self.delete_items(scope, args),
+            "inventory_add_photos" => self.add_photos(scope, user_id.as_str(), args),
+            "inventory_remove_photos" => self.remove_photos(scope, user_id.as_str(), args),
             _ => Err(ToolError::NotFound(format!("没有这个工具：{}", name))),
         }
     }
@@ -832,6 +838,11 @@ impl InventoryTools {
         if let Some(owner) = Self::owner_arg(&view, user_id, args)? {
             body.insert("ownerUserId".to_string(), json!(owner));
         }
+        // 照片（v3.2.12）：先校验其他参数再上传，避免白传。
+        let photos = self.upload_photos(args.get("photos"), 0)?;
+        if !photos.is_empty() {
+            body.insert("photos".to_string(), json!(photos));
+        }
         // 新建接口里没有的值不能是 null（服务端按缺省处理）。
         body.retain(|_, v| !v.is_null());
         let mutation = self.write(
@@ -1025,6 +1036,175 @@ impl InventoryTools {
         }))
     }
 
+    // ---------- 照片（v3.2.12） ----------
+
+    /// 读取、重新编码并上传照片（大图与缩略图）。`existing` 为物品已有的张数。
+    fn upload_photos(
+        &self,
+        value: Option<&Value>,
+        existing: usize,
+    ) -> ToolResult<Vec<InventoryPhoto>> {
+        let room = MAX_PHOTOS_PER_ITEM.saturating_sub(existing);
+        let sources = photo::parse_sources(value, MAX_PHOTOS_PER_ITEM)?;
+        if sources.len() > room {
+            return Err(ToolError::Invalid(format!(
+                "每件物品最多 {MAX_PHOTOS_PER_ITEM} 张照片，已有 {existing} 张，最多还能加 {room} 张"
+            )));
+        }
+        // 先全部读出并编码：有一张读不了就整体不传。
+        let encoded = sources
+            .iter()
+            .enumerate()
+            .map(|(index, source)| {
+                photo::read_source(source)
+                    .and_then(|bytes| photo::encode(&bytes))
+                    .map_err(|err| match err {
+                        ToolError::Invalid(message) if sources.len() > 1 => {
+                            ToolError::Invalid(format!("第 {} 张：{message}", index + 1))
+                        }
+                        other => other,
+                    })
+            })
+            .collect::<ToolResult<Vec<_>>>()?;
+        let upload = |bytes: Vec<u8>| {
+            self.remote
+                .upload_photo(bytes)
+                .map_err(|detail| ToolError::Unavailable(format!("上传照片失败：{detail}")))
+        };
+        encoded
+            .into_iter()
+            .map(|photo| {
+                Ok(InventoryPhoto {
+                    sha256: upload(photo.full)?,
+                    thumb: upload(photo.thumb)?,
+                    width: photo.width,
+                    height: photo.height,
+                })
+            })
+            .collect()
+    }
+
+    /// 照片相关工具的公共部分：校验空间与物品、乐观并发，返回当前物品。
+    fn photo_target(
+        &self,
+        scope: InventoryScope,
+        args: &Map<String, Value>,
+    ) -> ToolResult<(String, InventoryItem)> {
+        let space_id = required(args, "spaceId")?;
+        self.allowed_space(scope, space_id)?;
+        let id = required(args, "id")?;
+        let view = self.view(space_id)?;
+        if view.stale {
+            return Err(offline("只能查询"));
+        }
+        let item = view
+            .items
+            .into_iter()
+            .find(|i| i.id == id)
+            .ok_or_else(|| ToolError::NotFound(format!("没有这件物品或已删除：{id}")))?;
+        if let Some(expected) = str_arg(args, "expectedUpdatedAt")?.filter(|e| !e.is_empty()) {
+            if expected != item.updated_at {
+                return Err(ToolError::Conflict(format!(
+                    "这件物品已被修改（最新修改时间 {}），请重新读取后再改",
+                    item.updated_at
+                )));
+            }
+        }
+        Ok((space_id.to_string(), item))
+    }
+
+    fn save_photos(
+        &self,
+        space_id: &str,
+        user_id: &str,
+        item: &InventoryItem,
+        photos: Vec<InventoryPhoto>,
+    ) -> ToolResult<Value> {
+        let mutation = self.write(
+            "PATCH",
+            &format!("inventory/spaces/{space_id}/items/{}", item.id),
+            space_id,
+            json!({ "photos": photos }),
+        )?;
+        self.mutated_item(space_id, user_id, &mutation, &item.id)
+    }
+
+    fn add_photos(
+        &self,
+        scope: InventoryScope,
+        user_id: &str,
+        args: &Map<String, Value>,
+    ) -> ToolResult<Value> {
+        let (space_id, item) = self.photo_target(scope, args)?;
+        if args.get("photos").is_none_or(Value::is_null) {
+            return Err(ToolError::Invalid(
+                "请提供照片 photos：本机图片路径或 base64".to_string(),
+            ));
+        }
+        let added = self.upload_photos(args.get("photos"), item.photos.len())?;
+        let count = added.len();
+        let photos = if bool_arg(args, "cover")?.unwrap_or(false) {
+            added
+                .into_iter()
+                .chain(item.photos.iter().cloned())
+                .collect()
+        } else {
+            item.photos.iter().cloned().chain(added).collect()
+        };
+        let mut out = self.save_photos(&space_id, user_id, &item, photos)?;
+        out["added"] = json!(count);
+        Ok(out)
+    }
+
+    fn remove_photos(
+        &self,
+        scope: InventoryScope,
+        user_id: &str,
+        args: &Map<String, Value>,
+    ) -> ToolResult<Value> {
+        let (space_id, item) = self.photo_target(scope, args)?;
+        let total = item.photos.len();
+        if total == 0 {
+            return Err(ToolError::Invalid("这件物品没有照片".to_string()));
+        }
+        let remove: Vec<usize> = if bool_arg(args, "all")?.unwrap_or(false) {
+            (1..=total).collect()
+        } else {
+            let list = match args.get("indexes") {
+                Some(Value::Array(values)) => values.clone(),
+                Some(value @ (Value::Number(_) | Value::String(_))) => vec![value.clone()],
+                _ => {
+                    return Err(ToolError::Invalid(
+                        "请提供要删除的照片序号 indexes（从 1 开始），或 all: true".to_string(),
+                    ))
+                }
+            };
+            let mut indexes = Vec::with_capacity(list.len());
+            for value in list {
+                let index = value
+                    .as_u64()
+                    .or_else(|| value.as_str().and_then(|t| t.trim().parse().ok()))
+                    .filter(|n| (1..=total as u64).contains(n))
+                    .ok_or_else(|| {
+                        ToolError::Invalid(format!("照片序号必须是 1 到 {total} 之间的整数"))
+                    })?;
+                indexes.push(index as usize);
+            }
+            indexes
+        };
+        let photos: Vec<InventoryPhoto> = item
+            .photos
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| !remove.contains(&(index + 1)))
+            .map(|(_, photo)| photo.clone())
+            .collect();
+        let removed = total - photos.len();
+        let mut out = self.save_photos(&space_id, user_id, &item, photos)?;
+        out["removed"] = json!(removed);
+        Ok(out)
+    }
+
     fn mutated_item(
         &self,
         space_id: &str,
@@ -1143,7 +1323,7 @@ fn item_summary(
     out
 }
 
-/// 单件物品的全部字段（不含照片内容，只给张数）。
+/// 单件物品的全部字段（不含照片内容，只给张数与序号，删除照片时按序号指定）。
 fn item_detail(
     view: &SpaceView,
     places: &Places<'_>,
@@ -1164,6 +1344,12 @@ fn item_detail(
     out["lentDue"] = json!(item.lent_due);
     out["note"] = json!(item.note);
     out["photoCount"] = json!(item.photos.len());
+    out["photos"] = json!(item
+        .photos
+        .iter()
+        .enumerate()
+        .map(|(index, photo)| json!({ "index": index + 1, "width": photo.width, "height": photo.height }))
+        .collect::<Vec<_>>());
     out["createdAt"] = json!(item.created_at);
     out
 }
@@ -1285,6 +1471,7 @@ mod tests {
         supported: bool,
         replies: Mutex<HashMap<String, Reply>>,
         calls: Calls,
+        uploads: Mutex<Vec<Vec<u8>>>,
     }
 
     impl Remote for FakeRemote {
@@ -1314,6 +1501,14 @@ mod tests {
                     status: 404,
                     body: json!({ "message": "未模拟" }),
                 }))
+        }
+        fn upload_photo(&self, bytes: Vec<u8>) -> Result<String, String> {
+            if *self.offline.lock().unwrap() {
+                return Err("网络请求失败".into());
+            }
+            let sha = format!("{:x}", Sha256::digest(&bytes));
+            self.uploads.lock().unwrap().push(bytes);
+            Ok(sha)
         }
         fn changed(&self, _space_id: &str, _seq: i64) {}
     }
@@ -1371,6 +1566,9 @@ mod tests {
             }
             fn request(&self, m: &str, p: &str, b: Option<Value>) -> Result<Reply, String> {
                 self.0.request(m, p, b)
+            }
+            fn upload_photo(&self, bytes: Vec<u8>) -> Result<String, String> {
+                self.0.upload_photo(bytes)
             }
             fn changed(&self, s: &str, q: i64) {
                 self.0.changed(s, q)
@@ -1540,6 +1738,153 @@ mod tests {
             .cloned()
             .unwrap();
         assert_eq!(body.unwrap(), json!({ "lentTo": "小王", "status": "lent" }));
+    }
+
+    fn png_base64(width: u32, height: u32) -> String {
+        use base64::Engine;
+        let image = image::RgbImage::from_pixel(width, height, image::Rgb([200, 120, 40]));
+        let mut out = Vec::new();
+        image::DynamicImage::ImageRgb8(image)
+            .write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
+            .unwrap();
+        format!(
+            "data:image/png;base64,{}",
+            base64::engine::general_purpose::STANDARD.encode(out)
+        )
+    }
+
+    fn last_body(calls: &Calls, method: &str) -> Value {
+        calls
+            .lock()
+            .unwrap()
+            .iter()
+            .rev()
+            .find(|c| c.0 == method)
+            .and_then(|c| c.2.clone())
+            .unwrap()
+    }
+
+    #[test]
+    fn photos_are_encoded_uploaded_and_saved() {
+        let (tools, calls, remote) = fixture();
+        let photo = |sha: char| json!({ "sha256": sha.to_string().repeat(64), "thumb": sha.to_string().repeat(64), "width": 10, "height": 10 });
+        remote.replies.lock().unwrap().insert("PATCH inventory/spaces/f/items/quilt".into(), Reply { status: 200, body: json!({
+            "seq": 4, "locations": [], "categories": [],
+            "items": [row_item("quilt", "冬季被芯", Some("w"), json!({ "photos": [photo('a'), photo('b')] }))] })});
+        let out = tools
+            .run(
+                InventoryScope::All,
+                "inventory_add_photos",
+                &args(json!({
+                "spaceId": "f", "id": "quilt", "photos": [png_base64(1600, 800)] })),
+            )
+            .unwrap();
+        assert_eq!(out["added"], 1);
+        assert_eq!(out["photoCount"], 2);
+        assert_eq!(out["photos"][1]["index"], 2);
+        // 大图与缩略图各上传一份，都是 JPEG。
+        let uploads = remote.uploads.lock().unwrap().clone();
+        assert_eq!(uploads.len(), 2);
+        assert!(uploads.iter().all(|b| b.starts_with(&[0xFF, 0xD8])));
+        let body = last_body(&calls, "PATCH");
+        let sent = body["photos"].as_array().unwrap();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0]["width"], 1280);
+        assert_eq!(sent[0]["height"], 640);
+        assert_eq!(
+            sent[0]["sha256"],
+            format!("{:x}", Sha256::digest(&uploads[0]))
+        );
+        assert_eq!(
+            sent[0]["thumb"],
+            format!("{:x}", Sha256::digest(&uploads[1]))
+        );
+
+        // 读不了的图片整体不上传；超过 6 张拒绝。
+        let err = tools
+            .run(InventoryScope::All, "inventory_add_photos", &args(json!({
+                "spaceId": "f", "id": "quilt", "photos": [png_base64(8, 8), "C:/不存在/secret.txt"] })))
+            .unwrap_err();
+        assert_eq!(err.code(), "invalid");
+        assert!(err.message().starts_with("第 2 张"));
+        assert_eq!(remote.uploads.lock().unwrap().len(), 2);
+        let err = tools
+            .run(
+                InventoryScope::All,
+                "inventory_add_photos",
+                &args(json!({
+                "spaceId": "f", "id": "quilt", "photos": vec![png_base64(4, 4); 7] })),
+            )
+            .unwrap_err();
+        assert_eq!(err.code(), "invalid");
+
+        // 新建物品时直接带照片。
+        remote.replies.lock().unwrap().insert(
+            "POST inventory/spaces/f/items".into(),
+            Reply {
+                status: 201,
+                body: json!({
+            "seq": 5, "locations": [], "categories": [],
+            "items": [row_item(&stable_uuid("f:req-photo"), "台灯", None, json!({}))] }),
+            },
+        );
+        tools
+            .run(InventoryScope::All, "inventory_create_item", &args(json!({
+                "spaceId": "f", "name": "台灯", "requestId": "req-photo", "photos": [{ "data": png_base64(20, 20) }] })))
+            .unwrap();
+        assert_eq!(
+            last_body(&calls, "POST")["photos"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn photos_are_removed_by_index() {
+        let (tools, calls, remote) = fixture();
+        let photo = |sha: char| json!({ "sha256": sha.to_string().repeat(64), "thumb": sha.to_string().repeat(64), "width": 1, "height": 1 });
+        let with_photos = json!({
+            "space": space("f", "family"), "members": [], "seq": 3,
+            "locations": [], "categories": [],
+            "items": [row_item("quilt", "冬季被芯", None, json!({ "photos": [photo('a'), photo('b'), photo('c')] }))] });
+        remote.replies.lock().unwrap().insert(
+            "GET inventory/spaces/f/snapshot".into(),
+            Reply {
+                status: 200,
+                body: with_photos,
+            },
+        );
+        remote.replies.lock().unwrap().insert(
+            "PATCH inventory/spaces/f/items/quilt".into(),
+            Reply {
+                status: 200,
+                body: json!({
+            "seq": 4, "locations": [], "categories": [],
+            "items": [row_item("quilt", "冬季被芯", None, json!({ "photos": [photo('b')] }))] }),
+            },
+        );
+        let out = tools
+            .run(
+                InventoryScope::All,
+                "inventory_remove_photos",
+                &args(json!({
+                "spaceId": "f", "id": "quilt", "indexes": [1, "3"] })),
+            )
+            .unwrap();
+        assert_eq!(out["removed"], 2);
+        let body = last_body(&calls, "PATCH");
+        assert_eq!(body["photos"], json!([photo('b')]));
+        let err = tools
+            .run(
+                InventoryScope::All,
+                "inventory_remove_photos",
+                &args(json!({
+                "spaceId": "f", "id": "quilt", "indexes": [9] })),
+            )
+            .unwrap_err();
+        assert_eq!(err.code(), "invalid");
     }
 
     #[test]

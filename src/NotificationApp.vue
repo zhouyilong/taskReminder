@@ -1,44 +1,27 @@
 <template>
   <div class="notification-shell" :class="{ 'light-theme': isLightTheme, 'linux-platform': isLinuxPlatform }">
-    <div class="notification-window" :class="{ 'is-nudging': nudging }" v-if="visible && payload">
+    <!-- 提醒卡片（v3.2.12 起为紧凑布局）：一行标题、正文、一行计时与操作。 -->
+    <div
+      v-if="visible && payload"
+      class="notification-window"
+      :class="{ 'is-nudging': nudging, 'is-missed': Boolean(missedLabel), 'is-advance': Boolean(payload?.advanceOf) }"
+      role="alert"
+    >
       <div class="notification-header">
-        <div class="notification-heading">
-          <div class="notification-eyebrow">
-            <span class="notification-pulse-dot" aria-hidden="true"></span>
-            <span class="notification-status">{{ missedLabel ? "错过的提醒" : "提醒进行中" }}</span>
-            <span v-if="queue.length > 1" class="notification-queue-count">{{ queuePositionLabel }}</span>
-          </div>
-          <div class="notification-title">
-            {{ reminderTitle }}
-            <span v-if="payload?.anniversary" class="notification-advance">第 {{ payload.anniversary }} 周年</span>
-            <span v-if="payload?.pointIndex && payload?.pointCount" class="notification-advance">
-              第 {{ payload.pointIndex }}/{{ payload.pointCount }} 次
-            </span>
-            <span v-if="advanceLabel" class="notification-advance">{{ advanceLabel }}</span>
-            <span v-else-if="missedLabel" class="notification-missed">{{ missedLabel }}</span>
-          </div>
+        <div class="notification-title">
+          <span class="notification-pulse-dot" aria-hidden="true"></span>
+          <span class="notification-kind">{{ reminderTitle }}</span>
+          <span v-if="payload?.anniversary" class="notification-advance">第 {{ payload.anniversary }} 周年</span>
+          <span v-if="payload?.pointIndex && payload?.pointCount" class="notification-advance">
+            第 {{ payload.pointIndex }}/{{ payload.pointCount }} 次
+          </span>
+          <span v-if="advanceLabel" class="notification-advance">{{ advanceLabel }}</span>
+          <span v-else-if="missedLabel" class="notification-missed">{{ missedLabel }}</span>
+          <span v-if="queue.length > 1" class="notification-queue-count" :title="`还有 ${queue.length - 1} 条待处理`">
+            {{ queuePositionLabel }}
+          </span>
         </div>
         <div class="notification-header-actions">
-          <!-- 同时有聊天新消息（v3.2.4）：提醒优先，这里给个入口。 -->
-          <button
-            v-if="chatUnread"
-            class="notification-dismiss-all notification-chat-chip"
-            type="button"
-            :title="`有 ${chatUnread} 条聊天新消息，点击查看`"
-            @click="openChat(null)"
-          >
-            新消息 {{ chatUnread > 99 ? "99+" : chatUnread }}
-          </button>
-          <!-- 循环提醒到点生成了便签待办（v3.2.8）：点击打开那张便签。 -->
-          <button
-            v-if="payload?.generatedTodo"
-            class="notification-dismiss-all notification-todo-chip"
-            type="button"
-            :title="generatedTodoTitle"
-            @click="openGeneratedTodo"
-          >
-            已生成待办
-          </button>
           <button
             v-if="queue.length > 1"
             class="notification-dismiss-all"
@@ -55,30 +38,52 @@
           </button>
         </div>
       </div>
-      <div class="notification-body">{{ notificationDescription }}</div>
+      <div class="notification-body" :class="{ 'is-compact': snoozePickerOpen }" :title="notificationDescription">{{ notificationDescription }}</div>
       <div v-if="snoozePickerOpen" class="notification-custom-snooze">
         <input
           ref="customSnoozeInput"
           v-model="customSnoozeText"
           class="input"
-          placeholder="或输入时间：明天下午3点、30分钟后…"
+          placeholder="输入时间：明天下午3点、30分钟后…"
           @keydown.enter.prevent="handleCustomSnooze"
           @keydown.esc.prevent="snoozePickerOpen = false"
         />
         <span class="notification-custom-hint" :class="{ 'is-error': customSnooze.error }">{{ customSnoozeHint }}</span>
       </div>
-      <div v-else class="notification-meta" :class="{ 'is-single': persistUntilHandled }">
-        <div class="notification-meta-item">
-          <span class="notification-meta-label">已停留</span>
-          <strong class="notification-meta-value">{{ elapsedLabel }}</strong>
-        </div>
-        <div v-if="!persistUntilHandled" class="notification-meta-item">
-          <span class="notification-meta-label">剩余</span>
-          <strong class="notification-meta-value">{{ remainingLabel }}</strong>
-        </div>
-      </div>
-      <div v-if="!snoozePickerOpen && !persistUntilHandled" class="notification-progress" aria-hidden="true">
-        <div class="notification-progress-bar" :style="{ width: `${progressPercent}%` }"></div>
+      <div v-else class="notification-meta">
+        <span class="notification-meta-text">
+          <svg class="notification-meta-icon" viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="12" cy="12" r="8" />
+            <path d="M12 8v4l2.5 2" />
+          </svg>
+          已停留 <strong class="notification-meta-value">{{ elapsedLabel }}</strong>
+          <template v-if="!persistUntilHandled">
+            <span class="notification-meta-sep" aria-hidden="true">·</span>
+            剩余 <strong class="notification-meta-value">{{ remainingLabel }}</strong>
+          </template>
+        </span>
+        <span class="notification-chips">
+          <!-- 同时有聊天新消息（v3.2.4）：提醒优先，这里给个入口。 -->
+          <button
+            v-if="chatUnread"
+            class="notification-chip notification-chat-chip"
+            type="button"
+            :title="`有 ${chatUnread} 条聊天新消息，点击查看`"
+            @click="openChat(null)"
+          >
+            新消息 {{ chatUnread > 99 ? "99+" : chatUnread }}
+          </button>
+          <!-- 循环提醒到点生成了便签待办（v3.2.8）：点击打开那张便签。 -->
+          <button
+            v-if="payload?.generatedTodo"
+            class="notification-chip notification-todo-chip"
+            type="button"
+            :title="generatedTodoTitle"
+            @click="openGeneratedTodo"
+          >
+            已生成待办
+          </button>
+        </span>
       </div>
       <div v-if="snoozePickerOpen" class="notification-actions is-snooze">
         <button
@@ -89,8 +94,8 @@
         >
           {{ option.label }}
         </button>
-        <button class="button secondary notification-snooze-back" title="返回" @click="snoozePickerOpen = false">
-          ←
+        <button class="button secondary notification-snooze-back" title="返回" aria-label="返回" @click="snoozePickerOpen = false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6" /></svg>
         </button>
       </div>
       <div v-else class="notification-actions">
@@ -100,26 +105,27 @@
           title="将该待办标记为已完成"
           @click="handleComplete"
         >
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
           完成
         </button>
         <button class="button secondary" @click="handleAcknowledge">知道了</button>
         <!-- 提前提醒（v3.2.0）只需知道即可，到原定时间还会正常提醒。 -->
         <button v-if="!payload?.advanceOf" class="button" title="选择推迟时长" @click="openSnoozePicker">稍后提醒</button>
       </div>
+      <div v-if="!snoozePickerOpen && !persistUntilHandled" class="notification-progress" aria-hidden="true">
+        <div class="notification-progress-bar" :style="{ width: `${100 - progressPercent}%` }"></div>
+      </div>
     </div>
 
     <!-- 聊天“新消息”卡片（v3.2.4）：没有待处理的提醒时复用这个窗口显示，按会话合并。 -->
     <div v-else-if="visible && chatCardVisible && chatDigest" class="notification-window is-chat" role="alert">
       <div class="notification-header">
-        <div class="notification-heading">
-          <div class="notification-eyebrow">
-            <span class="notification-pulse-dot" aria-hidden="true"></span>
-            <span class="notification-status">聊天新消息</span>
-            <span v-if="chatDigest.totalConversations > 1" class="notification-queue-count">
-              {{ chatDigest.totalConversations }} 个会话
-            </span>
-          </div>
-          <div class="notification-title">{{ chatDigest.totalMessages }} 条新消息</div>
+        <div class="notification-title">
+          <span class="notification-pulse-dot" aria-hidden="true"></span>
+          <span class="notification-kind">{{ chatDigest.totalMessages }} 条新消息</span>
+          <span v-if="chatDigest.totalConversations > 1" class="notification-queue-count">
+            {{ chatDigest.totalConversations }} 个会话
+          </span>
         </div>
         <div class="notification-header-actions">
           <button class="notification-close" type="button" title="忽略" aria-label="忽略" @click="dismissChat">
@@ -138,15 +144,13 @@
           :title="`打开「${item.name}」`"
           @click="openChat(item.conversationId)"
         >
-          <span class="chat-alert-line">
-            <strong class="chat-alert-name">{{ item.kind === "channel" ? `# ${item.name}` : item.name }}</strong>
-            <span v-if="item.count > 1" class="chat-alert-count">{{ item.count > 99 ? "99+" : item.count }}</span>
-          </span>
+          <strong class="chat-alert-name">{{ item.kind === "channel" ? `# ${item.name}` : item.name }}</strong>
           <span class="chat-alert-preview">{{ item.preview }}</span>
+          <span v-if="item.count > 1" class="chat-alert-count">{{ item.count > 99 ? "99+" : item.count }}</span>
         </button>
-        <div v-if="moreConversations" class="chat-alert-more">还有 {{ moreConversations }} 个会话有新消息</div>
       </div>
       <div class="notification-actions">
+        <span v-if="moreConversations" class="chat-alert-more">还有 {{ moreConversations }} 个会话有新消息</span>
         <button class="button secondary" type="button" title="收起，2 分钟内不再弹出" @click="dismissChat">忽略</button>
         <button class="button" type="button" @click="openChat(null)">查看</button>
       </div>

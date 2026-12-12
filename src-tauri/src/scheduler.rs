@@ -42,8 +42,9 @@ pub const NOTIFICATION_QUEUE_EVENT: &str = "notification-queue";
 pub const NOTIFICATION_NUDGE_EVENT: &str = "notification-nudge";
 /// 队列变化时更新已打开的全屏效果（“直到处理”时展示队首与数量）。
 pub const ATTENTION_QUEUE_EVENT: &str = "attention-queue";
-/// 提醒弹窗的逻辑尺寸与距工作区边缘的距离。
-const NOTIFICATION_WIDTH: f64 = 392.0;
+/// 提醒弹窗的逻辑尺寸与距工作区边缘的距离（v3.2.12 起为紧凑卡片，原为 392 × 248）。
+const NOTIFICATION_WIDTH: f64 = 340.0;
+const NOTIFICATION_HEIGHT: f64 = 154.0;
 const NOTIFICATION_MARGIN: f64 = 16.0;
 
 #[derive(Clone)]
@@ -902,11 +903,7 @@ pub fn show_chat_popup(app: &AppHandle) -> Result<(), AppError> {
 }
 
 fn notification_height() -> f64 {
-    if cfg!(target_os = "linux") {
-        228.0
-    } else {
-        248.0
-    }
+    NOTIFICATION_HEIGHT
 }
 
 /// 显示提醒弹窗：按设置放在鼠标所在屏幕或主屏幕工作区的右下角，返回所在屏幕。

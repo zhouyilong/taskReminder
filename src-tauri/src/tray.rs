@@ -5,7 +5,7 @@ use tauri::{
     image::Image,
     menu::{Menu, MenuBuilder, MenuItemBuilder},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Emitter, Listener, Manager, WebviewUrl, WebviewWindowBuilder, Wry,
+    AppHandle, Emitter, Listener, Manager, Wry,
 };
 
 use crate::commands::sticky::{create_custom_sticky_note_via_app, CreateStickyNotePayload};
@@ -385,26 +385,9 @@ pub fn request_refresh(app: &AppHandle) {
     tauri::async_runtime::spawn_blocking(move || refresh(&app));
 }
 
+/// 显示主窗口（恢复最小化、移回屏幕内、页面无响应时重新加载，见 `windows::main_window`）。
 pub(crate) fn show_main(app: &AppHandle) {
-    if let Some(window) = app.get_webview_window("main") {
-        let _ = window.show();
-        let _ = window.unminimize();
-        let _ = window.set_focus();
-    } else {
-        let title = if paths::is_dev_mode() {
-            "任务提醒 [开发]"
-        } else {
-            "任务提醒"
-        };
-        let _ = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
-            .title(title)
-            .inner_size(1000.0, 650.0)
-            .min_inner_size(800.0, 600.0)
-            .decorations(false)
-            .transparent(false)
-            .resizable(true)
-            .build();
-    }
+    crate::windows::main_window::show(app);
 }
 
 /// 主窗口当前是否在最前面（可见、未最小化且有焦点）。

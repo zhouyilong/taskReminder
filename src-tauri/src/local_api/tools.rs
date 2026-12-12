@@ -460,7 +460,7 @@ fn tool_defs() -> Vec<ToolDef> {
         ToolDef {
             name: "inventory_get_item",
             title: "物品收纳：物品详情",
-            description: "查看一件物品的全部信息与最近的位置 / 修改记录（谁在什么时候移动或修改过）。",
+            description: "查看一件物品的全部信息与最近的位置 / 修改记录（谁在什么时候移动或修改过）。photos 列出照片序号与尺寸（不含图片内容）。",
             access: Access::Read,
             schema: || inventory_item_ref_schema(),
         },
@@ -503,7 +503,7 @@ fn tool_defs() -> Vec<ToolDef> {
         ToolDef {
             name: "inventory_create_item",
             title: "物品收纳：新增物品",
-            description: "在某个空间新增一件物品。位置用 locationPath（如“储藏室/工具箱”）或 locationId；位置不存在时不会自动新建，请先用 inventory_create_location。家庭空间里的改动家人都能看到，动态里会标注“经本地 AI”。",
+            description: "在某个空间新增一件物品。位置用 locationPath（如“储藏室/工具箱”）或 locationId；位置不存在时不会自动新建，请先用 inventory_create_location。可用 photos 同时附上照片（本机图片路径或 base64）。家庭空间里的改动家人都能看到，动态里会标注“经本地 AI”。",
             access: Access::Write,
             schema: || {
                 object_schema(
@@ -511,7 +511,8 @@ fn tool_defs() -> Vec<ToolDef> {
                         inventory_tools::item_field_schema(),
                         json!({
                             "spaceId": { "type": "string", "description": "空间 ID" },
-                            "requestId": { "type": "string", "description": REQUEST_ID }
+                            "requestId": { "type": "string", "description": REQUEST_ID },
+                            "photos": photos_schema()
                         }),
                     ),
                     &["spaceId", "name"],
@@ -582,6 +583,48 @@ fn tool_defs() -> Vec<ToolDef> {
             },
         },
         ToolDef {
+            name: "inventory_add_photos",
+            title: "物品收纳：添加照片",
+            description: "给一件物品添加照片（每件最多 6 张）。图片用本机文件路径（推荐，如 C:\\Users\\me\\Pictures\\a.jpg）或 base64；支持 JPEG、PNG、WebP、GIF、BMP，会自动摆正方向、压缩到长边 1280 像素并生成缩略图。",
+            access: Access::Write,
+            schema: || {
+                object_schema(
+                    json!({
+                        "spaceId": { "type": "string", "description": "空间 ID" },
+                        "id": { "type": "string", "description": "物品 ID" },
+                        "photos": photos_schema(),
+                        "cover": { "type": "boolean", "description": "true 时把新照片放在最前面（作为封面），默认加在后面" },
+                        "expectedUpdatedAt": { "type": "string", "description": EXPECTED }
+                    })
+                    .as_object()
+                    .cloned()
+                    .unwrap_or_default(),
+                    &["spaceId", "id", "photos"],
+                )
+            },
+        },
+        ToolDef {
+            name: "inventory_remove_photos",
+            title: "物品收纳：删除照片",
+            description: "删除物品的部分或全部照片。序号见 inventory_get_item 返回的 photos（从 1 开始）。",
+            access: Access::Write,
+            schema: || {
+                object_schema(
+                    json!({
+                        "spaceId": { "type": "string", "description": "空间 ID" },
+                        "id": { "type": "string", "description": "物品 ID" },
+                        "indexes": { "type": "array", "items": { "type": "integer", "minimum": 1 }, "description": "要删除的照片序号" },
+                        "all": { "type": "boolean", "description": "true 时删除全部照片" },
+                        "expectedUpdatedAt": { "type": "string", "description": EXPECTED }
+                    })
+                    .as_object()
+                    .cloned()
+                    .unwrap_or_default(),
+                    &["spaceId", "id"],
+                )
+            },
+        },
+        ToolDef {
             name: "inventory_delete_items",
             title: "物品收纳：删除物品",
             description: "删除物品（移到回收站，30 天内可在物品收纳里恢复）。删除前请先向用户确认。",
@@ -600,6 +643,27 @@ fn tool_defs() -> Vec<ToolDef> {
             },
         },
     ]
+}
+
+/// 照片参数（v3.2.12）：本机图片路径、data 地址，或 { path } / { data } 对象。
+fn photos_schema() -> Value {
+    json!({
+        "type": "array",
+        "maxItems": 6,
+        "description": "照片列表。每项是本机图片的完整路径（推荐），或 data:image/...;base64,... 地址，或 { \"path\": ... } / { \"data\": base64 }",
+        "items": {
+            "anyOf": [
+                { "type": "string" },
+                {
+                    "type": "object",
+                    "properties": {
+                        "path": { "type": "string", "description": "本机图片文件路径" },
+                        "data": { "type": "string", "description": "图片的 base64（可带 data: 前缀）" }
+                    }
+                }
+            ]
+        }
+    })
 }
 
 fn inventory_item_ref_schema() -> Value {
