@@ -59,6 +59,7 @@ fn main() {
         .on_window_event(windows::handle_window_event)
         .invoke_handler(tauri::generate_handler![
             windows::standalone::open_standalone,
+            windows::main_window::main_window_pong,
             tasks::list_active_tasks,
             tasks::list_completed_tasks,
             recurring::list_recurring_tasks,
@@ -252,19 +253,29 @@ fn main() {
                     "任务提醒"
                 };
                 let Some(instance_lock) = InstanceLock::try_lock(&lock_path)? else {
-                    eprintln!("{}: 应用已经在运行", dialog_title);
+                    // 已经在运行：请它显示主窗口（v3.2.12），本进程退出。
+                    let activated = single_instance::activation::request(&data_dir);
+                    eprintln!(
+                        "{}: 应用已经在运行（唤起主窗口：{}）",
+                        dialog_title, activated
+                    );
                     app_handle.exit(0);
                     return Ok(());
                 };
+                let activation_handle = app_handle.clone();
+                single_instance::activation::listen(&data_dir, move || {
+                    windows::main_window::show(&activation_handle);
+                });
 
-                tray::setup_tray(app_handle).map_err(|e| AppError::System(e.to_string()))?;
-
-                if autostart::launched_from_autostart() {
+                // 主窗口初始不可见（v3.2.12）：开机自启时保持隐藏，不再“先最小化再隐藏”。
+                if !autostart::launched_from_autostart() {
                     if let Some(window) = app.get_webview_window("main") {
-                        let _ = window.minimize();
-                        let _ = window.hide();
+                        let _ = window.show();
+                        let _ = window.set_focus();
                     }
                 }
+
+                tray::setup_tray(app_handle).map_err(|e| AppError::System(e.to_string()))?;
 
                 // 开发模式：窗口标题加 [开发] 标识
                 if dev_mode {

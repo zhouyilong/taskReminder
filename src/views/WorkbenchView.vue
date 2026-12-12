@@ -134,7 +134,11 @@
                 <span class="wb-card-cat">{{ categoryName(app.category) }}</span>
               </span>
             </button>
-            <button type="button" class="wb-card-star wb-popout" title="在独立窗口打开"
+            <button v-if="openModeOf(app.key) === 'window'" type="button" class="wb-card-star wb-popout" title="在主窗口内打开"
+              :aria-label="`在主窗口内打开 ${app.name}`" @click="openInTab(app.key)">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="INLINE" /></svg>
+            </button>
+            <button v-else type="button" class="wb-card-star wb-popout" title="在独立窗口打开"
               :aria-label="`在独立窗口打开 ${app.name}`" @click="openStandalone(app.key)">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="POPOUT" /></svg>
             </button>
@@ -184,6 +188,7 @@ import "../workbench/apps/apps.css";
 defineOptions({ name: "WorkbenchView" });
 
 const POPOUT = "M14 4h6v6M20 4l-9 9M10 5H5v14h14v-5";
+const INLINE = "M4 5h16v14H4zM4 9h16M9 9v10";
 const STAR = "M12 3l2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3l-5.6 2.9 1.1-6.2L3 9.6l6.2-.9z";
 
 const {
@@ -210,6 +215,8 @@ const {
   isFavorite,
   toggleFavoriteApp,
   openApp,
+  openInTab,
+  openModeOf,
   openStandalone,
   closeApp,
   goHome,

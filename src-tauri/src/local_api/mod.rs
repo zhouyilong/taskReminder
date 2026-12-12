@@ -7,6 +7,7 @@
 mod backend;
 mod http;
 mod inventory;
+mod inventory_photo;
 mod inventory_query;
 mod query;
 mod tools;

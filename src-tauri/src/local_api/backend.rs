@@ -169,6 +169,8 @@ fn wait<F: std::future::Future>(future: F) -> F::Output {
 
 /// 一次收纳请求最长等多久（工具在阻塞线程里等待）。
 const INVENTORY_TIMEOUT: Duration = Duration::from_secs(20);
+/// 一张照片（已压缩到约 200 KB）上传最长等多久。
+const PHOTO_TIMEOUT: Duration = Duration::from_secs(90);
 /// 服务端是否支持收纳的检查结果缓存多久。
 const HEALTH_TTL: Duration = Duration::from_secs(5 * 60);
 
@@ -240,6 +242,18 @@ impl Remote for TauriRemote {
             }),
             Ok(Err(err)) => Err(err.to_string()),
             Err(_) => Err("请求超时".to_string()),
+        }
+    }
+
+    fn upload_photo(&self, bytes: Vec<u8>) -> Result<String, String> {
+        let sync = self.app.state::<AppState>().sync.clone();
+        let result = wait(async move {
+            tokio::time::timeout(PHOTO_TIMEOUT, sync.inventory_upload_photo(bytes)).await
+        });
+        match result {
+            Ok(Ok(file)) => Ok(file.sha256),
+            Ok(Err(err)) => Err(err.to_string()),
+            Err(_) => Err("上传超时".to_string()),
         }
     }
 

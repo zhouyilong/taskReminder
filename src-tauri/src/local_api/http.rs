@@ -20,6 +20,8 @@ use crate::models::LocalApiConfig;
 
 /// 请求体上限。
 pub const MAX_BODY_BYTES: usize = 1024 * 1024;
+/// MCP 与照片接口可以带 base64 图片（v3.2.12），请求体上限放宽到这么多。
+pub const MAX_PHOTO_BODY_BYTES: usize = 48 * 1024 * 1024;
 /// 每分钟允许的认证失败次数，超过后返回 429。
 const MAX_AUTH_FAILURES_PER_MINUTE: usize = 10;
 /// 支持的 MCP 协议版本（新的在前）；客户端请求其他版本时回复第一个。
@@ -226,10 +228,21 @@ pub fn router(ctx: HttpContext) -> Router {
                 .patch(inventory_update_item)
                 .post(inventory_item_action),
         )
+        .route(
+            "/api/v1/inventory/spaces/{space}/items/{id}/photos",
+            post(inventory_add_photos).layer(DefaultBodyLimit::max(MAX_PHOTO_BODY_BYTES)),
+        )
+        .route(
+            "/api/v1/inventory/spaces/{space}/items/{id}/photos/remove",
+            post(inventory_remove_photos),
+        )
         .route("/api/v1/labels", get(labels))
         .route(
             "/mcp",
-            post(mcp).get(mcp_not_allowed).delete(mcp_not_allowed),
+            post(mcp)
+                .layer(DefaultBodyLimit::max(MAX_PHOTO_BODY_BYTES))
+                .get(mcp_not_allowed)
+                .delete(mcp_not_allowed),
         )
         .fallback(not_found);
     api.layer(middleware::from_fn_with_state(ctx.clone(), guard))
@@ -479,6 +492,43 @@ async fn inventory_update_item(
         false,
     )
     .await
+}
+
+/// 照片（v3.2.12）：`POST …/items/{id}/photos` 添加，`POST …/items/{id}/photos/remove` 删除。
+async fn inventory_photo_action(
+    ctx: &HttpContext,
+    tool: &str,
+    space: String,
+    id: String,
+    headers: &HeaderMap,
+    body: &Bytes,
+) -> Response {
+    let mut args = match parse_body(body) {
+        Ok(args) => args,
+        Err(response) => return response,
+    };
+    if let Some(expected) = header_str(headers, "if-match") {
+        args.insert("expectedUpdatedAt".into(), Value::String(expected));
+    }
+    rest(ctx, tool, with_id(with_space(args, space), id), false).await
+}
+
+async fn inventory_add_photos(
+    State(ctx): State<HttpContext>,
+    Path((space, id)): Path<(String, String)>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    inventory_photo_action(&ctx, "inventory_add_photos", space, id, &headers, &body).await
+}
+
+async fn inventory_remove_photos(
+    State(ctx): State<HttpContext>,
+    Path((space, id)): Path<(String, String)>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    inventory_photo_action(&ctx, "inventory_remove_photos", space, id, &headers, &body).await
 }
 
 /// `POST …/items/move` 与 `POST …/items/delete`（与 `…/items/{id}` 共用一条路由）。

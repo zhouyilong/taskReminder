@@ -7,6 +7,8 @@ import {
   clientSupports,
   moveFavorite,
   nextActiveAfterClose,
+  normalizeOpenModes,
+  resolveOpenMode,
   normalizeFavorites,
   openAppTab,
   pushRecent,
@@ -109,5 +111,20 @@ describe("工作台目录（v3.2.8）", () => {
     expect(nextActiveAfterClose(["a", "b", "c"], "c", "c")).toBe("b");
     expect(nextActiveAfterClose(["a"], "a", "a")).toBeNull();
     expect(nextActiveAfterClose(["a", "b"], "a", "b")).toBe("b");
+  });
+});
+
+describe("子应用打开方式（v3.2.12）", () => {
+  it("物品收纳默认独立窗口，其他应用默认在工作台内", () => {
+    expect(resolveOpenMode("inventory", {})).toBe("window");
+    expect(resolveOpenMode("json", {})).toBe("tab");
+    expect(resolveOpenMode("inventory", { inventory: "tab" })).toBe("tab");
+  });
+
+  it("只保留可配置应用的合法值", () => {
+    expect(normalizeOpenModes({ inventory: "tab", json: "window", other: 1 })).toEqual({ inventory: "tab" });
+    expect(normalizeOpenModes({ inventory: "popup" })).toEqual({});
+    expect(normalizeOpenModes(null)).toEqual({});
+    expect(normalizeOpenModes(["tab"])).toEqual({});
   });
 });
