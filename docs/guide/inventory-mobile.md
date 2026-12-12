@@ -57,7 +57,7 @@
 
 1. 上传前在手机上重新编码（与桌面端一致）：**大图**长边不超过 1280 px，WebP（或 JPEG）质量 0.72 起，超过约 200 KB 再降到 0.62、0.52，仍超过则长边缩到 1024 px；**缩略图**长边 240 px、质量 0.6。重新编码会去掉 EXIF（含拍摄位置）。
 2. 对每份文件算 SHA-256，先 `POST /files/lookup { sha256, size }`：200 表示服务端已有（秒传），404 再上传。
-3. 上传 `POST /files`（multipart：`sha256` 文本字段 + `file` 文件字段）；只收 WebP / JPEG / PNG（按文件头判定），大小不超过 `inventoryPhotoMaxBytes`。
+3. 上传 `POST /files`（multipart：`sha256` 文本字段 + `file` 文件字段）；只收 WebP / JPEG / PNG（按文件头判定），大小不超过 `inventoryPhotoMaxBytes`。新文件返回 201，同时上传相同内容时复用已有文件并返回 200（`deduplicated: true`）。两种情况都可直接使用返回的哈希。
 4. 保存物品时 `photos: [{ sha256: 大图, thumb: 缩略图, width, height }]`，第一张为封面，最多 6 张。上传后 24 小时内没有被任何物品引用的文件会被清理。
 5. 下载 `GET /spaces/{id}/files/{sha256}`：返回原始字节（带 `x-content-sha256`），须该空间有物品引用这张照片。按哈希缓存即可，内容不会变。
 

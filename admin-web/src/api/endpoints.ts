@@ -256,8 +256,8 @@ export const chatApi = {
     return request<ChatUploadedFile>("POST", "/chat/files", { body: form });
   },
   /** 图片 / 文件消息的原始字节（须对本人可见、未撤回）。 */
-  messageFile: (id: string, messageId: number) =>
-    request<Response>("GET", `${conversationPath(id)}/messages/${messageId}/file`, { raw: true }),
+  messageFile: (id: string, messageId: number, thumbnail = false) =>
+    request<Response>("GET", `${conversationPath(id)}/messages/${messageId}/file${thumbnail ? "?thumbnail=true" : ""}`, { raw: true }),
   recall: (id: string, messageId: number) =>
     request<ChatMessage>("POST", `${conversationPath(id)}/messages/${messageId}/recall`),
   markRead: (id: string, lastReadMsgId: number) =>

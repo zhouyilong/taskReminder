@@ -338,14 +338,15 @@ async fn ensure_files_exist(conn: &mut MySqlConnection, hashes: &[String]) -> Se
         return Ok(());
     }
     let mut qb: QueryBuilder<MySql> =
-        QueryBuilder::new("SELECT COUNT(*) FROM inventory_files WHERE sha256 IN (");
+        QueryBuilder::new("SELECT sha256 FROM inventory_files WHERE sha256 IN (");
     let mut list = qb.separated(", ");
     for hash in hashes {
         list.push_bind(hash.clone());
     }
-    qb.push(")");
-    let count: i64 = qb.build_query_scalar().fetch_one(&mut *conn).await?;
-    if count as usize != hashes.len() {
+    // 直到物品引用提交前，清理任务不得删除这些照片。
+    qb.push(") FOR SHARE");
+    let files = qb.build().fetch_all(&mut *conn).await?;
+    if files.len() != hashes.len() {
         return Err(bad("照片还没有上传完成，请重试"));
     }
     Ok(())

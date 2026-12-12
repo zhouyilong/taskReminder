@@ -10,7 +10,7 @@ use axum::{
     body::Body,
     extract::{
         multipart::{Field, MultipartError},
-        Multipart, Path, State,
+        Multipart, Path, Query, State,
     },
     http::{header, StatusCode},
     response::Response,
@@ -319,12 +319,18 @@ async fn persist(
     } else {
         ChatMessageType::Image
     };
+    let thumbnail = if effective_kind(mime, staged.size, &state.config) == ChatMessageType::Image {
+        super::thumbnail::create(final_path).await
+    } else {
+        None
+    };
     let now = now_utc();
     sqlx::query(
         "INSERT INTO chat_files
-           (id, sha256, size, mime, kind, original_name, storage_relpath, uploaded_by, created_at, last_uploaded_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON DUPLICATE KEY UPDATE last_uploaded_at = VALUES(last_uploaded_at)",
+           (id, sha256, size, mime, kind, original_name, storage_relpath, uploaded_by, created_at, last_uploaded_at, thumbnail_sha256, thumbnail_size)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE last_uploaded_at = VALUES(last_uploaded_at),
+             thumbnail_sha256 = VALUES(thumbnail_sha256), thumbnail_size = VALUES(thumbnail_size)",
     )
     .bind(Uuid::new_v4().to_string())
     .bind(&sha256)
@@ -336,6 +342,8 @@ async fn persist(
     .bind(user_id)
     .bind(now)
     .bind(now)
+    .bind(thumbnail.as_ref().map(|(hash, _)| hash))
+    .bind(thumbnail.as_ref().map_or(0, |(_, size)| *size))
     .execute(&state.pool)
     .await?;
     let stored = find_by_sha(state, &sha256)
@@ -413,11 +421,18 @@ pub(crate) async fn stream_file(
         .map_err(|err| ServerError::Internal(format!("构造下载响应失败: {err}")))
 }
 
+#[derive(serde::Deserialize)]
+pub struct DownloadQuery {
+    #[serde(default)]
+    thumbnail: bool,
+}
+
 /// 下载消息里的图片或文件：须为会话成员，消息对本人可见且未撤回。
 pub async fn download_file(
     State(state): State<AppState>,
     ChatUser(auth): ChatUser,
     Path((id, message_id)): Path<(String, i64)>,
+    Query(query): Query<DownloadQuery>,
 ) -> ServerResult<Response> {
     let access = require_access(&state, &auth.user_id, &id).await?;
     let mut qb = visible_messages(&access, &auth.user_id);
@@ -432,14 +447,28 @@ pub async fn download_file(
         .attachment
         .ok_or_else(|| ServerError::NotFound("这条消息没有文件".to_string()))?;
     let row =
-        sqlx::query("SELECT storage_relpath, size, mime, sha256 FROM chat_files WHERE id = ?")
+        sqlx::query("SELECT storage_relpath, size, mime, sha256, thumbnail_sha256, thumbnail_size FROM chat_files WHERE id = ?")
             .bind(&attachment.id)
             .fetch_optional(&state.pool)
             .await?
             .ok_or_else(|| ServerError::NotFound("文件已被清理".to_string()))?;
+    let path: String = row.try_get("storage_relpath")?;
+    if query.thumbnail {
+        let hash: Option<String> = row.try_get("thumbnail_sha256")?;
+        let hash = hash.ok_or_else(|| ServerError::NotFound("没有缩略图".to_string()))?;
+        return stream_file(
+            &state.config.chat_files_storage_dir,
+            &format!("{path}.preview.jpg"),
+            row.try_get("thumbnail_size")?,
+            "image/jpeg",
+            &hash,
+            "preview.jpg",
+        )
+        .await;
+    }
     stream_file(
         &state.config.chat_files_storage_dir,
-        &row.try_get::<String, _>("storage_relpath")?,
+        &path,
         row.try_get("size")?,
         &row.try_get::<String, _>("mime")?,
         &row.try_get::<String, _>("sha256")?,

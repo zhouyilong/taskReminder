@@ -505,6 +505,7 @@ export interface ChatAttachment {
   size: number;
   mime: string;
   sha256: string;
+  thumbnailSha256?: string | null;
   /** 文件已被后台清理时为 false。 */
   available: boolean;
 }

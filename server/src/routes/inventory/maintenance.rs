@@ -60,6 +60,22 @@ async fn purge_orphan_files(pool: &MySqlPool, root: &Path) -> Result<u64, sqlx::
     .await?;
     let mut deleted = 0;
     for hash in hashes {
+        // 候选列表可能已过期。持有哈希行锁重新核对秒传时间和引用，落盘删除完再放行上传。
+        let mut tx = pool.begin().await?;
+        let removed = sqlx::query(
+            "DELETE FROM inventory_files WHERE sha256 = ? AND last_uploaded_at < ?
+               AND NOT EXISTS (SELECT 1 FROM inventory_item_files r WHERE r.sha256 = ?)",
+        )
+        .bind(&hash)
+        .bind(cutoff)
+        .bind(&hash)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+        if removed == 0 {
+            tx.rollback().await?;
+            continue;
+        }
         let path = root.join(relpath_for(&hash));
         match tokio::fs::remove_file(&path).await {
             Ok(()) => {}
@@ -69,15 +85,8 @@ async fn purge_orphan_files(pool: &MySqlPool, root: &Path) -> Result<u64, sqlx::
                 continue;
             }
         }
-        deleted += sqlx::query(
-            "DELETE FROM inventory_files WHERE sha256 = ?
-               AND NOT EXISTS (SELECT 1 FROM inventory_item_files r WHERE r.sha256 = ?)",
-        )
-        .bind(&hash)
-        .bind(&hash)
-        .execute(pool)
-        .await?
-        .rows_affected();
+        tx.commit().await?;
+        deleted += removed;
     }
     Ok(deleted)
 }

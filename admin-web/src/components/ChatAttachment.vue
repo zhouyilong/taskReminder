@@ -8,7 +8,7 @@
     class="attach-image"
     :class="{ 'is-loading': !url, 'is-error': error }"
     :title="`${attachment.name}（${formatBytes(attachment.size)}），点击查看大图`"
-    @click="url && emit('preview', { url, name: attachment.name })"
+    @click="openOriginal"
   >
     <img v-if="url" :src="url" :alt="attachment.name" />
     <span v-else class="attach-image-hint">{{ error ? "图片加载失败" : "加载中…" }}</span>
@@ -35,7 +35,7 @@ import { downloadAttachment, imageDataUrl } from "../utils/chatMedia";
 import { formatBytes } from "../utils/format";
 
 const props = defineProps<{ message: ChatMessage }>();
-const emit = defineEmits<{ preview: [image: { url: string; name: string }] }>();
+const emit = defineEmits<{ preview: [message: ChatMessage] }>();
 
 const toast = useToast();
 const attachment = computed(() => props.message.attachment ?? null);
@@ -46,11 +46,17 @@ const downloading = ref(false);
 onMounted(async () => {
   if (props.message.msgType !== "image" || !attachment.value?.available) return;
   try {
-    url.value = await imageDataUrl(props.message);
+    url.value = attachment.value.thumbnailSha256
+      ? await imageDataUrl(props.message, true).catch(() => imageDataUrl(props.message))
+      : await imageDataUrl(props.message);
   } catch {
     error.value = true;
   }
 });
+
+function openOriginal() {
+  if (url.value || error.value) emit("preview", props.message);
+}
 
 async function download() {
   downloading.value = true;

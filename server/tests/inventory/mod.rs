@@ -560,8 +560,30 @@ async fn inventory_spaces_items_and_family_flow() {
     let too_big = webp(300 * 1024);
     let (st, _) = upload(&app, &bob, &too_big, &sha_hex(&too_big)).await;
     assert_eq!(st, StatusCode::PAYLOAD_TOO_LARGE);
-    let (st, _) = upload(&app, &bob, &thumb, &sha_hex(&thumb)).await;
-    assert_eq!(st, StatusCode::CREATED);
+    let hash = sha_hex(&thumb);
+    let (one, two) = tokio::join!(
+        upload(&app, &bob, &thumb, &hash),
+        upload(&app, &alice, &thumb, &hash)
+    );
+    for (status, body) in [&one, &two] {
+        assert_eq!(
+            parse_json::<InventoryUploadedFile>(body).deduplicated,
+            *status == StatusCode::OK
+        );
+    }
+    let mut statuses = [one.0, two.0];
+    statuses.sort();
+    assert_eq!(statuses, [StatusCode::OK, StatusCode::CREATED]);
+    let path = config
+        .inventory_files_storage_dir
+        .join(&hash[..2])
+        .join(&hash);
+    assert_eq!(std::fs::read(&path).unwrap(), thumb);
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM inventory_files")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 2, "大图与缩略图各存一份");
     let found: InventoryUploadedFile = ok(
         &app,
         Method::POST,
@@ -730,7 +752,7 @@ async fn inventory_spaces_items_and_family_flow() {
     let overview: AdminOverview = parse_json(&bytes);
     let stats = overview.inventory.unwrap();
     assert_eq!(stats.family_spaces, 1);
-    assert!(stats.photo_files >= 2);
+    assert_eq!(stats.photo_files, 2);
 
     // ---------- 清理：过期墓碑推进 min_seq ----------
     let spaces_now: InventorySpaceList = ok(&app, Method::GET, "/spaces", &alice, None).await;
@@ -740,9 +762,31 @@ async fn inventory_spaces_items_and_family_flow() {
         .execute(&pool)
         .await
         .unwrap();
+    // 已跨空间复用的照片即使很久没上传也不能删，只有无引用且超时的文件应当清理。
+    let unused = webp(167);
+    let unused_hash = sha_hex(&unused);
+    assert_eq!(
+        upload(&app, &alice, &unused, &unused_hash).await.0,
+        StatusCode::CREATED
+    );
+    sqlx::query("UPDATE inventory_files SET last_uploaded_at = '2000-01-01'")
+        .execute(&pool)
+        .await
+        .unwrap();
     task_reminder_server::routes::inventory::run_cleanup(&pool, &config)
         .await
         .unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), thumb);
+    assert!(!config
+        .inventory_files_storage_dir
+        .join(&unused_hash[..2])
+        .join(&unused_hash)
+        .exists());
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM inventory_files")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 2);
     let (st, _) = call(
         &app,
         Method::GET,

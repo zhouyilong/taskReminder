@@ -16,19 +16,20 @@ export function blobToDataUrl(blob: Blob) {
   });
 }
 
-async function fetchBlob(message: ChatMessage) {
-  const response = await chatApi.messageFile(message.conversationId, message.id);
+async function fetchBlob(message: ChatMessage, thumbnail = false) {
+  const response = await chatApi.messageFile(message.conversationId, message.id, thumbnail);
   return response.blob();
 }
 
 /** 图片消息的 data URL（同一内容只下载一次）。 */
-export function imageDataUrl(message: ChatMessage): Promise<string> {
-  const key = message.attachment?.sha256 || `msg-${message.id}`;
+export function imageDataUrl(message: ChatMessage, thumbnail = false): Promise<string> {
+  const previewHash = thumbnail && message.attachment?.thumbnailSha256;
+  const key = previewHash || message.attachment?.sha256 || `msg-${message.id}`;
   const cached = images.get(key);
   if (cached) return Promise.resolve(cached);
   const pending = loading.get(key);
   if (pending) return pending;
-  const task = fetchBlob(message)
+  const task = fetchBlob(message, Boolean(previewHash))
     .then(blobToDataUrl)
     .then((url) => {
       images.set(key, url);

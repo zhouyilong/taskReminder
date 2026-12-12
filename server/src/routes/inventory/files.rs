@@ -51,18 +51,6 @@ async fn find(state: &AppState, sha256: &str) -> ServerResult<Option<(i64, Strin
         .transpose()
 }
 
-async fn touch(state: &AppState, sha256: &str, user_id: &str) -> ServerResult<()> {
-    sqlx::query(
-        "UPDATE inventory_files SET last_uploaded_at = ?, uploaded_by = ? WHERE sha256 = ?",
-    )
-    .bind(now_utc())
-    .bind(user_id)
-    .bind(sha256)
-    .execute(&state.pool)
-    .await?;
-    Ok(())
-}
-
 /// `POST /inventory/files/lookup`：服务端已有同一内容时不必再上传。
 pub async fn lookup_file(
     State(state): State<AppState>,
@@ -73,10 +61,15 @@ pub async fn lookup_file(
     if !is_sha256_hex(&sha256) {
         return Err(ServerError::BadRequest("文件哈希格式无效".to_string()));
     }
-    let (size, mime) = find(&state, &sha256)
-        .await?
-        .filter(|(size, _)| *size == body.size)
-        .ok_or_else(|| ServerError::NotFound("服务端还没有这张照片".to_string()))?;
+    let mut tx = state.pool.begin().await?;
+    let (size, mime): (i64, String) = sqlx::query_as(
+        "SELECT size, mime FROM inventory_files WHERE sha256 = ? AND size = ? FOR UPDATE",
+    )
+    .bind(&sha256)
+    .bind(body.size)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| ServerError::NotFound("服务端还没有这张照片".to_string()))?;
     let path = state
         .config
         .inventory_files_storage_dir
@@ -84,7 +77,15 @@ pub async fn lookup_file(
     if !fs::try_exists(&path).await.unwrap_or(false) {
         return Err(ServerError::NotFound("服务端还没有这张照片".to_string()));
     }
-    touch(&state, &sha256, &auth.user_id).await?;
+    sqlx::query(
+        "UPDATE inventory_files SET last_uploaded_at = ?, uploaded_by = ? WHERE sha256 = ?",
+    )
+    .bind(now_utc())
+    .bind(&auth.user_id)
+    .bind(&sha256)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
     Ok(Json(InventoryUploadedFile {
         sha256,
         size,
@@ -185,25 +186,8 @@ pub async fn upload_file(
         .config
         .inventory_files_storage_dir
         .join(relpath_for(&sha256));
-    if find(&state, &sha256).await?.is_some() && fs::try_exists(&final_path).await.unwrap_or(false)
-    {
-        touch(&state, &sha256, &auth.user_id).await?;
-        return Ok((
-            StatusCode::OK,
-            Json(InventoryUploadedFile {
-                sha256,
-                size: staged.size,
-                mime: mime.to_string(),
-                deduplicated: true,
-            }),
-        ));
-    }
-    let dir = final_path.parent().expect("文件总在哈希前缀目录下");
-    fs::create_dir_all(dir).await.map_err(storage_error)?;
-    staged
-        .path
-        .persist(&final_path)
-        .map_err(|err| storage_error(err.error))?;
+    // 先用哈希主键串行化同一文件的落盘与清理。并发上传中只有第一份需要移动临时文件。
+    let mut tx = state.pool.begin().await?;
     let now = now_utc();
     sqlx::query(
         "INSERT INTO inventory_files (sha256, size, mime, uploaded_by, created_at, last_uploaded_at)
@@ -216,15 +200,29 @@ pub async fn upload_file(
     .bind(&auth.user_id)
     .bind(now)
     .bind(now)
-    .execute(&state.pool)
+    .execute(&mut *tx)
     .await?;
+    let deduplicated = fs::try_exists(&final_path).await.map_err(storage_error)?;
+    if !deduplicated {
+        let dir = final_path.parent().expect("文件总在哈希前缀目录下");
+        fs::create_dir_all(dir).await.map_err(storage_error)?;
+        staged
+            .path
+            .persist_noclobber(&final_path)
+            .map_err(|err| storage_error(err.error))?;
+    }
+    tx.commit().await?;
     Ok((
-        StatusCode::CREATED,
+        if deduplicated {
+            StatusCode::OK
+        } else {
+            StatusCode::CREATED
+        },
         Json(InventoryUploadedFile {
             sha256,
             size: staged.size,
             mime: mime.to_string(),
-            deduplicated: false,
+            deduplicated,
         }),
     ))
 }

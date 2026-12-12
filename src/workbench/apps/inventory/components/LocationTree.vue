@@ -12,6 +12,7 @@
       role="treeitem"
       :aria-expanded="row.children.length ? isOpen(row.location.id) : undefined"
       :data-drop-location="row.location.id"
+      @contextmenu.prevent.stop="openMenu($event, row.location.id)"
     >
       <button
         type="button"
@@ -50,11 +51,12 @@
 
 <script setup lang="ts">
 import { computed } from "vue";
+import { copyText, useContextMenu } from "../../../sdk";
 import { drag } from "../drag";
 import { locationIcon, UI_ICONS } from "../icons";
 import { buildTree, flattenTree, UNPLACED } from "../logic";
 import { useInventoryStore } from "../store";
-import { browse, derived, persistUi, ui } from "../view";
+import { browse, derived, locationPath, persistUi, toast, ui } from "../view";
 import Ico from "./Ico.vue";
 
 const store = useInventoryStore();
@@ -62,6 +64,20 @@ const tree = computed(() => buildTree(store.locations.value));
 const expanded = computed(() => new Set(ui.expanded));
 const rows = computed(() => flattenTree(tree.value, expanded.value));
 const isOpen = (id: string) => expanded.value.has(id);
+
+const { showContextMenu } = useContextMenu();
+const openMenu = (event: MouseEvent, id: string) => {
+  const space = store.space.value;
+  if (!space) return;
+  const path = `${space.name} › ${locationPath(id)}`;
+  showContextMenu(event, [{
+    label: "复制位置路径",
+    action: async () => {
+      if (await copyText(path)) toast("已复制位置路径");
+      else toast("复制失败，请检查剪贴板权限", "error");
+    }
+  }]);
+};
 
 const toggle = (id: string) => {
   ui.expanded = isOpen(id) ? ui.expanded.filter(value => value !== id) : [...ui.expanded, id];

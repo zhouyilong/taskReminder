@@ -12,9 +12,9 @@
       @click="emit('preview', { url, name, messageId })"
       @keydown.enter="emit('preview', { url, name, messageId })"
       @load="emit('resize')"
-      @error="url = ''; error = true"
+      @error="imageError"
     />
-    <button v-else-if="error" class="chat-image-placeholder is-error" type="button" @click="load">
+    <button v-else-if="error" class="chat-image-placeholder is-error" type="button" @click="load()">
       图片加载失败，点击重试
     </button>
     <span v-else class="chat-image-placeholder">正在加载图片…</span>
@@ -62,16 +62,28 @@ const available = computed(() => Boolean(props.attachment?.available));
 const size = computed(() => formatFileSize(props.attachment?.size ?? 0));
 const badge = computed(() => (fileExtension(props.name) || "文件").slice(0, 4).toUpperCase());
 
-const load = async () => {
+let usingThumbnail = false;
+const load = async (original = false) => {
   const attachment = props.attachment;
   if (!attachment?.available) return;
   error.value = false;
+  usingThumbnail = !original && Boolean(attachment.thumbnailSha256);
   try {
-    url.value = await chatFileUrl(props.conversationId, props.messageId, attachment);
+    url.value = await chatFileUrl(props.conversationId, props.messageId, attachment, usingThumbnail);
   } catch (err) {
+    if (usingThumbnail) {
+      await load(true);
+      return;
+    }
     console.warn("[chat] 加载图片失败", err);
     error.value = true;
   }
+};
+
+const imageError = () => {
+  url.value = "";
+  if (usingThumbnail) void load(true);
+  else error.value = true;
 };
 
 const save = async () => {

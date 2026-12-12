@@ -17,8 +17,9 @@ const remember = (key: string, url: string) => {
 };
 
 /** 取得消息里图片的对象 URL（先查内存，再经后端缓存或下载）。 */
-export const chatFileUrl = (conversationId: string, messageId: number, attachment: ChatAttachment) => {
-  const key = attachment.sha256;
+export const chatFileUrl = (conversationId: string, messageId: number, attachment: ChatAttachment, thumbnail = false) => {
+  const key = thumbnail && attachment.thumbnailSha256 || attachment.sha256;
+  const useThumbnail = key !== attachment.sha256;
   const cached = urls.get(key);
   if (cached) {
     // 刷新最近使用顺序。
@@ -29,10 +30,10 @@ export const chatFileUrl = (conversationId: string, messageId: number, attachmen
   const running = inflight.get(key);
   if (running) return running;
   const task: Promise<string> = api
-    .chatFileBytes(conversationId, messageId, attachment.sha256)
+    .chatFileBytes(conversationId, messageId, key, useThumbnail)
     .then(buffer => {
       if (inflight.get(key) !== task) throw new Error("会话已切换");
-      const url = URL.createObjectURL(new Blob([buffer], { type: attachment.mime || "application/octet-stream" }));
+      const url = URL.createObjectURL(new Blob([buffer], { type: useThumbnail ? "image/jpeg" : attachment.mime || "application/octet-stream" }));
       remember(key, url);
       return url;
     })

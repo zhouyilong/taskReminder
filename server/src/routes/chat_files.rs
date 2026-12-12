@@ -55,15 +55,15 @@ pub async fn stats(
     auth.require(permissions::CHAT_FILES_MANAGE)?;
     let row = sqlx::query(&format!(
         "SELECT COUNT(*) AS total_count,
-                CAST(COALESCE(SUM(f.size), 0) AS SIGNED) AS total_bytes,
+                CAST(COALESCE(SUM(f.size + f.thumbnail_size), 0) AS SIGNED) AS total_bytes,
                 CAST(COALESCE(SUM(f.kind = 'image'), 0) AS SIGNED) AS image_count,
                 CAST(COALESCE(SUM({REF_COUNT} = 0), 0) AS SIGNED) AS orphan_count,
-                CAST(COALESCE(SUM(IF({REF_COUNT} = 0, f.size, 0)), 0) AS SIGNED) AS orphan_bytes,
+                CAST(COALESCE(SUM(IF({REF_COUNT} = 0, f.size + f.thumbnail_size, 0)), 0) AS SIGNED) AS orphan_bytes,
                 CAST(COALESCE(SUM({REF_COUNT} = 0 AND f.last_uploaded_at < ?), 0) AS SIGNED) AS cleanable_count,
-                CAST(COALESCE(SUM(IF({REF_COUNT} = 0 AND f.last_uploaded_at < ?, f.size, 0)), 0) AS SIGNED) AS cleanable_bytes,
-                CAST(COALESCE(SUM(IF(f.kind = 'image', f.size, 0)), 0) AS SIGNED) AS image_bytes,
+                CAST(COALESCE(SUM(IF({REF_COUNT} = 0 AND f.last_uploaded_at < ?, f.size + f.thumbnail_size, 0)), 0) AS SIGNED) AS cleanable_bytes,
+                CAST(COALESCE(SUM(IF(f.kind = 'image', f.size + f.thumbnail_size, 0)), 0) AS SIGNED) AS image_bytes,
                 CAST(COALESCE(SUM(f.created_at >= ?), 0) AS SIGNED) AS recent_count,
-                CAST(COALESCE(SUM(IF(f.created_at >= ?, f.size, 0)), 0) AS SIGNED) AS recent_bytes,
+                CAST(COALESCE(SUM(IF(f.created_at >= ?, f.size + f.thumbnail_size, 0)), 0) AS SIGNED) AS recent_bytes,
                 MAX(f.last_uploaded_at) AS last_uploaded_at
          FROM chat_files f"
     ))
@@ -235,7 +235,7 @@ pub async fn download(
 async fn delete_one(state: &AppState, id: &str) -> ServerResult<Option<(String, i64)>> {
     let mut tx = state.pool.begin().await?;
     let Some(row) =
-        sqlx::query("SELECT sha256, size, original_name FROM chat_files WHERE id = ? FOR UPDATE")
+        sqlx::query("SELECT sha256, size + thumbnail_size AS size, original_name FROM chat_files WHERE id = ? FOR UPDATE")
             .bind(id)
             .fetch_optional(&mut *tx)
             .await?
@@ -261,14 +261,15 @@ async fn delete_one(state: &AppState, id: &str) -> ServerResult<Option<(String, 
             .config
             .chat_files_storage_dir
             .join(relpath_for(&sha256));
-        match fs::remove_file(&path).await {
-            Ok(()) => {
-                if let Some(dir) = path.parent() {
-                    let _ = fs::remove_dir(dir).await;
-                }
+        for file in [&path, &path.with_extension("preview.jpg")] {
+            match fs::remove_file(file).await {
+                Ok(()) => {}
+                Err(err) if err.kind() == ErrorKind::NotFound => {}
+                Err(err) => return Err(storage_error(err)),
             }
-            Err(err) if err.kind() == ErrorKind::NotFound => {}
-            Err(err) => return Err(storage_error(err)),
+        }
+        if let Some(dir) = path.parent() {
+            let _ = fs::remove_dir(dir).await;
         }
     }
     Ok(Some((name, size)))

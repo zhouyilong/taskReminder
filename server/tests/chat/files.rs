@@ -272,6 +272,7 @@ async fn upload_deduplicates_and_downloads_by_message() {
     assert_eq!(message.content, "屏幕截图.png");
     let attachment = message.attachment.clone().expect("图片消息带附件");
     assert!(attachment.available);
+    assert!(attachment.thumbnail_sha256.is_none());
     assert_eq!(attachment.sha256, sha);
     assert_eq!(attachment.size, image.len() as i64);
 
@@ -500,4 +501,73 @@ async fn console_lists_cleans_and_deletes_chat_files() {
     .await
     .unwrap();
     assert_eq!(actions, vec!["chat_file.cleanup", "chat_file.delete"]);
+}
+
+#[tokio::test]
+async fn thumbnail_is_smaller_authorized_and_deleted_with_the_original() {
+    chat_test!(ctx);
+    let direct = ctx.direct(&ctx.alice, &ctx.bob).await;
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::new_rgb8(800, 400)
+        .write_to(&mut bytes, image::ImageFormat::Bmp)
+        .unwrap();
+    let file = ctx.uploaded(&ctx.alice, "photo.bmp", bytes.get_ref()).await;
+    let (status, body) = ctx.send_file(&ctx.alice, &direct.id, &file, "image").await;
+    assert_eq!(status, StatusCode::OK);
+    let msg: ChatMessage = parse_json(&body);
+    let hash = msg.attachment.unwrap().thumbnail_sha256.unwrap();
+    let url = format!(
+        "/api/v1/chat/conversations/{}/messages/{}/file?thumbnail=true",
+        direct.id, msg.id
+    );
+    let (st, headers, jpeg) = raw(&ctx.app, Method::GET, &url, &ctx.bob.token, None, vec![]).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(headers[header::CONTENT_TYPE], "image/jpeg");
+    assert_eq!(sha_hex(&jpeg), hash);
+    assert!(jpeg.len() < bytes.get_ref().len());
+    let (status, body) = send_json::<()>(
+        &ctx.app,
+        Method::GET,
+        "/api/v1/admin/chat-files/stats",
+        Some(&ctx.admin.token),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let stats: AdminChatFileStats = parse_json(&body);
+    assert_eq!(
+        stats.total_bytes,
+        (bytes.get_ref().len() + jpeg.len()) as i64
+    );
+    assert_eq!(stats.total_count, 1);
+    let decoded = image::load_from_memory(&jpeg).unwrap();
+    assert_eq!((decoded.width(), decoded.height()), (640, 320));
+    assert_eq!(
+        ctx.download(&ctx.bob, &direct.id, msg.id).await.2,
+        bytes.into_inner()
+    );
+    assert_eq!(
+        raw(&ctx.app, Method::GET, &url, &ctx.carol.token, None, vec![])
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    let stored = ctx
+        .state
+        .config
+        .chat_files_storage_dir
+        .join(&file.sha256[..2])
+        .join(&file.sha256);
+    assert!(stored.with_extension("preview.jpg").exists());
+    let (status, _) = send_json::<()>(
+        &ctx.app,
+        Method::DELETE,
+        &format!("/api/v1/admin/chat-files/{}", file.id),
+        Some(&ctx.admin.token),
+        None,
+    )
+    .await;
+    assert!(status.is_success());
+    assert!(!stored.exists());
+    assert!(!stored.with_extension("preview.jpg").exists());
 }

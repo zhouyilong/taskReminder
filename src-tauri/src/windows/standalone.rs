@@ -47,12 +47,14 @@ pub async fn open_standalone(
         let initial = serde_json::to_string(&conversation_id).map_err(|e| e.to_string())?;
         WebviewWindowBuilder::new(&app, &label, WebviewUrl::App("standalone.html".into()))
             .title(title)
+            .visible(false)
             .inner_size(width, height)
             .min_inner_size(480.0, 420.0)
             .initialization_script(format!("window.__CHAT_TARGET__={initial};"))
             .build()
             .map_err(|e| e.to_string())?
     };
+    super::set_taskbar_icon(&window);
     window.show().map_err(|e| e.to_string())?;
     let _ = window.unminimize();
     window.set_focus().map_err(|e| e.to_string())

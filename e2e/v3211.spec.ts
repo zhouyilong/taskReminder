@@ -163,3 +163,39 @@ test("上传成功后发送失败，重试复用文件并在独立窗口窄屏�
   await page.getByText("‹ 返回").click();
   await expect(page.locator(".chat-list")).toBeVisible();
 });
+
+test("聊天气泡只加载缩略图，打开和翻页按原图哈希加载", async ({ page }) => {
+  await boot(page);
+  await page.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    const chat = (window as any).__TAURI_MOCK__.chat;
+    canvas.width = 320;
+    canvas.height = 160;
+    chat.thumbnail = canvas.toDataURL("image/jpeg").split(",")[1];
+    canvas.width = 1600;
+    canvas.height = 800;
+    chat.png = canvas.toDataURL().split(",")[1];
+  });
+  await pick(page, ["图1.png", "图2.png"], true);
+  await page.getByLabel("消息内容").press("Enter");
+  const images = page.locator(".chat-image-img:not(.is-pending)");
+  await expect(images).toHaveCount(2);
+  await expect(images.last()).toHaveJSProperty("naturalWidth", 320);
+  const calls = async () => (await invokeCalls(page, "chat_file_bytes")).map(call => call.args);
+  const thumbs = await calls();
+  expect(thumbs).toHaveLength(2);
+  expect(thumbs.every(call => call.thumbnail)).toBe(true);
+  await images.last().click();
+  const dialog = page.getByRole("dialog", { name: "查看图片" });
+  await expect(dialog.getByRole("img")).toHaveJSProperty("naturalWidth", 1600);
+  await dialog.getByLabel("上一张").click();
+  await expect(dialog.getByRole("img")).toHaveJSProperty("naturalWidth", 1600);
+  const originals = (await calls()).slice(2);
+  expect(originals).toHaveLength(2);
+  for (const original of originals) {
+    expect(original.thumbnail).toBe(false);
+    expect(original.sha256).not.toBe(thumbs.find(t => t.messageId === original.messageId)!.sha256);
+  }
+  await dialog.getByText("另存为").click();
+  expect((await invokeCalls(page, "chat_save_file")).at(-1)!.args.sha256).toBe(originals[1].sha256);
+});

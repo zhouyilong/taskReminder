@@ -79,7 +79,7 @@
                       v-if="message.msgType === 'image' || message.msgType === 'file'"
                       :key="`${message.id}-${message.attachment?.sha256 ?? ''}`"
                       :message="message"
-                      @preview="preview = $event"
+                      @preview="openPreview"
                     />
                     <span v-else class="msg-text">{{ messageText(message) }}</span>
                   </template>
@@ -201,7 +201,8 @@
     </template>
 
     <Modal :open="Boolean(preview)" :title="preview?.name ?? ''" size="lg" @close="preview = null">
-      <img v-if="preview" :src="preview.url" :alt="preview.name" class="preview-image" />
+      <img v-if="preview?.url" :src="preview.url" :alt="preview.name" class="preview-image" />
+      <span v-else-if="preview">{{ preview.error || "正在加载原图…" }}</span>
     </Modal>
 
     <Modal :open="groupOpen" title="新建群聊" @close="groupOpen = false">
@@ -236,8 +237,9 @@ import Modal from "../components/Modal.vue";
 import { useAuth } from "../composables/useAuth";
 import { useChatConsole, type PendingMessage } from "../composables/useChatConsole";
 import { useToast } from "../composables/useToast";
-import type { ChatConversationKind } from "../types";
+import type { ChatConversationKind, ChatMessage } from "../types";
 import { conversationTitle, messagePreview, messageText } from "../utils/chat";
+import { imageDataUrl } from "../utils/chatMedia";
 import { pastedName } from "../utils/chatFiles";
 import { insertAt } from "../utils/emoji";
 import { formatBytes, formatDateTime } from "../utils/format";
@@ -345,7 +347,17 @@ const imageInput = ref<HTMLInputElement | null>(null);
 const fileInput = ref<HTMLInputElement | null>(null);
 const emojiOpen = ref(false);
 const dragging = ref(false);
-const preview = ref<{ url: string; name: string } | null>(null);
+const preview = ref<{ url: string; name: string; error: string } | null>(null);
+
+async function openPreview(message: ChatMessage) {
+  preview.value = { name: message.content, url: "", error: "" };
+  const current = preview.value;
+  try {
+    current.url = await imageDataUrl(message);
+  } catch {
+    current.error = "原图加载失败，请关闭后重试";
+  }
+}
 
 const limitHint = computed(() =>
   fileLimits.value

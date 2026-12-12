@@ -30,6 +30,7 @@ export const appStorage = (appKey: string) => {
 };
 
 export { copyText };
+export { useContextMenu } from "../composables/useContextMenu";
 
 /** 法定工作日标记（工作日计算），见 `api.getWorkdayFlags`。 */
 export const workdayFlags = (start: string, days: number) => api.getWorkdayFlags(start, days);

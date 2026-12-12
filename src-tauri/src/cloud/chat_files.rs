@@ -235,6 +235,7 @@ impl CloudSyncService {
         conversation_id: &str,
         message_id: i64,
         sha256: &str,
+        thumbnail: bool,
     ) -> Result<Vec<u8>, AppError> {
         self.ensure_chat_session()?;
         let sha256 = checked_sha(sha256)?.to_string();
@@ -256,9 +257,10 @@ impl CloudSyncService {
         }
 
         let path = format!(
-            "/api/v1/chat/conversations/{}/messages/{}/file",
+            "/api/v1/chat/conversations/{}/messages/{}/file{}",
             super::chat::path_id(conversation_id)?,
-            message_id
+            message_id,
+            if thumbnail { "?thumbnail=true" } else { "" }
         );
         let resp = self
             .authed_send(|client, base, token| {

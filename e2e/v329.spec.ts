@@ -167,3 +167,28 @@ test("工作台图标显示需关注数量角标", async ({ page }) => {
   // 4 件需关注 + 1 个待处理邀请。
   await expect(view.locator(".wb-fav-tile", { hasText: "物品收纳" }).locator(".wb-badge")).toHaveText("5");
 });
+
+for (const standalone of [false, true]) {
+  test(`位置树右键复制包含空间名的完整路径（${standalone ? "独立窗口" : "主窗口"}）`, async ({ page, context }) => {
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    if (standalone) {
+      await page.addInitScript({ content: `
+        window.__TAURI_MOCK_SEED__ = ${JSON.stringify(CLOUD_SEED)};
+        ${MOCK_SOURCE}
+        window.__TAURI_INTERNALS__.metadata.currentWindow.label = "workbench-inventory";
+      ` });
+      await page.goto("/standalone.html");
+    } else {
+      await openInventory(page);
+    }
+    const tree = page.locator(".inv-tree");
+    for (const name of ["主卧", "衣柜"]) {
+      await tree.locator(".inv-tree-row", { hasText: name }).getByRole("button", { name: "展开" }).click();
+    }
+    await tree.locator(".inv-tree-name", { hasText: "第二层" }).click({ button: "right" });
+    await page.getByRole("button", { name: "复制位置路径" }).click();
+    await expect(page.locator(".inv-toast")).toContainText("已复制位置路径");
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("我家 › 主卧 › 衣柜 › 第二层");
+    await expect(tree.locator(".inv-tree-row.is-active")).toHaveCount(0);
+  });
+}

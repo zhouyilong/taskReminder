@@ -5,11 +5,13 @@
       <span>{{ loading ? "正在加载…" : loadError || "该应用已下架或当前版本不支持" }}</span>
       <button v-if="!loading" class="button secondary" type="button" @click="load(true)">重新加载</button>
     </div>
+    <ContextMenu />
   </main>
 </template>
 
 <script setup lang="ts">
 import { defineAsyncComponent, onMounted } from "vue";
+import ContextMenu from "./components/ContextMenu.vue";
 import { useWorkbench } from "./composables/useWorkbench";
 import { REGISTERED_APP_KEYS, WORKBENCH_APP_LOADERS } from "./workbench/registry";
 import "./workbench/apps/apps.css";

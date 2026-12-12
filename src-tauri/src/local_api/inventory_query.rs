@@ -50,6 +50,28 @@ impl<'a> Places<'a> {
             .collect()
     }
 
+    /// 左侧位置树复制的文本包含空间名。只在指定空间内按完整路径匹配，避免误用同名子位置。
+    pub fn resolve_in_space(
+        &self,
+        space: &str,
+        raw: &str,
+    ) -> Result<&'a InventoryLocation, String> {
+        if let Some(full) = raw
+            .trim()
+            .strip_prefix(space)
+            .and_then(|s| s.strip_prefix(" › "))
+        {
+            let mut matches = self.all.iter().filter(|l| self.path(Some(&l.id)) == full);
+            if let Some(location) = matches.next() {
+                if matches.next().is_none() {
+                    return Ok(location);
+                }
+                return Err(format!("位置“{raw}”不唯一，请用 locationId"));
+            }
+        }
+        self.resolve(raw)
+    }
+
     /// 按路径找位置：`主卧 › 衣柜`、`主卧/衣柜`、`主卧>衣柜` 都可以。先从顶层逐级精确匹配；
     /// 不行时找“路径以这几级结尾”的唯一位置（如只写“衣柜”）。找不到或有歧义时返回说明与候选。
     pub fn resolve(&self, raw: &str) -> Result<&'a InventoryLocation, String> {
@@ -422,6 +444,17 @@ mod tests {
             location("box", "工具箱", Some("s")),
         ];
         let places = Places::new(&locations);
+        assert_eq!(
+            places
+                .resolve_in_space("我家", "我家 › 主卧 › 衣柜")
+                .unwrap()
+                .id,
+            "w1"
+        );
+        assert!(places
+            .resolve_in_space("我家", "老家 › 主卧 › 衣柜")
+            .is_err());
+        assert!(places.resolve_in_space("我家", "我家 › 工具箱").is_err());
         assert_eq!(places.resolve("主卧 › 衣柜").unwrap().id, "w1");
         assert_eq!(places.resolve(" 次卧/衣柜 ").unwrap().id, "w2");
         assert_eq!(places.resolve("工具箱").unwrap().id, "box");

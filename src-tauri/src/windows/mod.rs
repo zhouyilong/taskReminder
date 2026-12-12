@@ -24,3 +24,44 @@ pub fn handle_window_event(window: &Window, event: &WindowEvent) {
         todo_sticky::handle_window_event(window, event);
     }
 }
+
+/// Tao 的窗口图标只设置 ICON_SMALL。任务栏和 Alt+Tab 还会单独查询 ICON_BIG。
+#[cfg(windows)]
+pub fn set_taskbar_icon(window: &tauri::WebviewWindow) {
+    use tauri::utils::platform::WINDOWS_APP_ICON_RESOURCE_ID;
+    use windows::core::PCWSTR;
+    use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, WPARAM};
+    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        LoadImageW, SendMessageW, ICON_BIG, IMAGE_ICON, LR_DEFAULTSIZE, LR_SHARED, WM_SETICON,
+    };
+
+    let Ok(hwnd) = window.hwnd() else { return };
+    // MAKEINTRESOURCEW：从当前 exe 取 Tauri 打包的多尺寸 ICO。LR_SHARED 由系统管理句柄。
+    unsafe {
+        let icon = GetModuleHandleW(None).and_then(|module| {
+            LoadImageW(
+                HINSTANCE(module.0),
+                PCWSTR(WINDOWS_APP_ICON_RESOURCE_ID as *const u16),
+                IMAGE_ICON,
+                0,
+                0,
+                LR_DEFAULTSIZE | LR_SHARED,
+            )
+        });
+        match icon {
+            Ok(handle) => {
+                SendMessageW(
+                    HWND(hwnd.0 as isize),
+                    WM_SETICON,
+                    WPARAM(ICON_BIG as usize),
+                    LPARAM(handle.0),
+                );
+            }
+            Err(err) => eprintln!("[window] 加载任务栏图标失败：{err}"),
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn set_taskbar_icon(_window: &tauri::WebviewWindow) {}

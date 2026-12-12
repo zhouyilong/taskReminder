@@ -201,6 +201,9 @@ pub struct ChatAttachment {
     pub size: i64,
     pub mime: String,
     pub sha256: String,
+    /// 消息列表用的 JPEG 缩略图。旧服务端或无缩略图时直接使用原图。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thumbnail_sha256: Option<String>,
     /// 文件已被后台清理时为 `false`。
     pub available: bool,
 }

@@ -369,11 +369,17 @@ pub async fn chat_file_bytes(
     conversation_id: String,
     message_id: i64,
     sha256: String,
+    thumbnail: Option<bool>,
 ) -> ApiResult<tauri::ipc::Response> {
     let bytes = into_api(
         state
             .sync
-            .chat_file_bytes(&conversation_id, message_id, &sha256)
+            .chat_file_bytes(
+                &conversation_id,
+                message_id,
+                &sha256,
+                thumbnail.unwrap_or(false),
+            )
             .await,
     )?;
     Ok(tauri::ipc::Response::new(bytes))
@@ -401,7 +407,7 @@ pub async fn chat_save_file(
     let bytes = into_api(
         state
             .sync
-            .chat_file_bytes(&conversation_id, message_id, &sha256)
+            .chat_file_bytes(&conversation_id, message_id, &sha256, false)
             .await,
     )?;
     tokio::fs::write(&target, bytes)

@@ -47,6 +47,7 @@ fn message_from_row(row: &sqlx::mysql::MySqlRow) -> Result<ChatMessage, sqlx::Er
             size: 0,
             mime: String::new(),
             sha256: String::new(),
+            thumbnail_sha256: None,
             available: false,
         });
     Ok(ChatMessage {
@@ -97,7 +98,9 @@ async fn attach_files(pool: &MySqlPool, messages: &mut [ChatMessage]) -> ServerR
     if ids.is_empty() {
         return Ok(());
     }
-    let mut qb = QueryBuilder::new("SELECT id, size, mime, sha256 FROM chat_files WHERE id IN (");
+    let mut qb = QueryBuilder::new(
+        "SELECT id, size, mime, sha256, thumbnail_sha256 FROM chat_files WHERE id IN (",
+    );
     let mut list = qb.separated(", ");
     for id in &ids {
         list.push_bind(id.to_string());
@@ -112,14 +115,16 @@ async fn attach_files(pool: &MySqlPool, messages: &mut [ChatMessage]) -> ServerR
                 row.try_get::<i64, _>("size")?,
                 row.try_get::<String, _>("mime")?,
                 row.try_get::<String, _>("sha256")?,
+                row.try_get::<Option<String>, _>("thumbnail_sha256")?,
             ),
         );
     }
     for attachment in messages.iter_mut().filter_map(|m| m.attachment.as_mut()) {
-        if let Some((size, mime, sha256)) = files.get(&attachment.id) {
+        if let Some((size, mime, sha256, thumbnail)) = files.get(&attachment.id) {
             attachment.size = *size;
             attachment.mime = mime.clone();
             attachment.sha256 = sha256.clone();
+            attachment.thumbnail_sha256 = thumbnail.clone();
             attachment.available = true;
         }
     }

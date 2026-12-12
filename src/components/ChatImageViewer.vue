@@ -40,7 +40,7 @@ const selected = ref(props.initial.messageId);
 const position = computed(() => props.images.findIndex(image => image.id === selected.value));
 const current = computed(() => props.images[position.value]);
 const name = computed(() => current.value?.content ?? props.initial.name);
-const url = ref(props.initial.url);
+const url = ref(selected.value == null ? props.initial.url : "");
 const failed = ref(false);
 const stage = ref<HTMLElement>();
 const natural = ref({ width: 0, height: 0 });
@@ -61,7 +61,7 @@ const reset = (value: number) => {
 };
 const fitted = () => Math.min(1, (stage.value?.clientWidth ?? 0) / natural.value.width,
   (stage.value?.clientHeight ?? 0) / natural.value.height);
-const fit = () => reset(fitted());
+const fit = () => { if (natural.value.width) reset(fitted()); };
 const measure = (event: Event) => {
   const image = event.target as HTMLImageElement;
   natural.value = { width: image.naturalWidth, height: image.naturalHeight };
@@ -95,11 +95,16 @@ const grab = (event: PointerEvent) => {
 const move = (event: PointerEvent) => {
   if (drag.value) pan(event.clientX - drag.value.x, event.clientY - drag.value.y);
 };
-const step = async (direction: number) => {
+const step = (direction: number) => {
   if (position.value < 0) return;
   const image = props.images[position.value + direction];
+  if (image?.attachment) selected.value = image.id;
+};
+
+// 已发送的图片一律重新按原图哈希取地址，只有发送前的本地草稿直接用初始地址。
+watch(selected, async () => {
+  const image = current.value;
   if (!image?.attachment) return;
-  selected.value = image.id;
   failed.value = false;
   natural.value = { width: 0, height: 0 };
   url.value = "";
@@ -109,7 +114,7 @@ const step = async (direction: number) => {
   } catch {
     if (selected.value === image.id) failed.value = true;
   }
-};
+}, { immediate: true });
 watch(position, index => { if (selected.value != null && index < 0) emit("close"); });
 const save = async () => {
   const image = current.value;

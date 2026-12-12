@@ -642,8 +642,8 @@ export const api = {
     return invoke("chat_upload_bytes", bytes, { headers: { "x-file-name": hexName, "x-upload-id": uploadId } });
   },
   /** 消息里图片或文件的原始字节（先查本机缓存）。 */
-  async chatFileBytes(conversationId: string, messageId: number, sha256: string): Promise<ArrayBuffer> {
-    return invoke("chat_file_bytes", { conversationId, messageId, sha256 });
+  async chatFileBytes(conversationId: string, messageId: number, sha256: string, thumbnail = false): Promise<ArrayBuffer> {
+    return invoke("chat_file_bytes", { conversationId, messageId, sha256, thumbnail });
   },
   /** 另存消息里的文件，取消时返回 null。 */
   async chatSaveFile(conversationId: string, messageId: number, sha256: string, name: string): Promise<string | null> {

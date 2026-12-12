@@ -39,14 +39,21 @@ fn title() -> &'static str {
 pub fn show(app: &AppHandle) {
     let Some(window) = app.get_webview_window(MAIN_LABEL) else {
         log(app, "主窗口不存在，重新创建");
-        let _ = WebviewWindowBuilder::new(app, MAIN_LABEL, WebviewUrl::App("index.html".into()))
-            .title(title())
-            .inner_size(1000.0, 650.0)
-            .min_inner_size(800.0, 600.0)
-            .decorations(false)
-            .transparent(false)
-            .resizable(true)
-            .build();
+        if let Ok(window) =
+            WebviewWindowBuilder::new(app, MAIN_LABEL, WebviewUrl::App("index.html".into()))
+                .title(title())
+                .inner_size(1000.0, 650.0)
+                .min_inner_size(800.0, 600.0)
+                .decorations(false)
+                .transparent(false)
+                .resizable(true)
+                .visible(false)
+                .build()
+        {
+            super::set_taskbar_icon(&window);
+            let _ = window.show();
+            let _ = window.set_focus();
+        }
         return;
     };
     let before = describe(&window);

@@ -6,6 +6,7 @@
 mod conversations;
 pub(crate) mod files;
 mod messages;
+mod thumbnail;
 
 use axum::{extract::FromRequestParts, http::request::Parts};
 use chrono::{DateTime, NaiveDateTime, SecondsFormat, Utc};

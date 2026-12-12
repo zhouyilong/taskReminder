@@ -650,7 +650,9 @@ impl InventoryTools {
             return Ok((true, Some(id.to_string())));
         }
         if let Some(path) = str_arg(args, path_key)?.filter(|v| !v.trim().is_empty()) {
-            let location = places.resolve(path).map_err(ToolError::Invalid)?;
+            let location = places
+                .resolve_in_space(&view.space.name, path)
+                .map_err(ToolError::Invalid)?;
             return Ok((true, Some(location.id.clone())));
         }
         Ok((false, None))
@@ -1429,7 +1431,7 @@ fn ids_arg(args: &Map<String, Value>) -> ToolResult<Vec<String>> {
 // ---------- 工具定义 ----------
 
 const LOCATION_PATH_HINT: &str =
-    "位置路径，如“主卧 › 衣柜”或“主卧/衣柜”；只写最后一级时须唯一。找不到时会列出相近的位置";
+    "位置路径，如“主卧 › 衣柜”或“主卧/衣柜”。也可粘贴位置树复制的“我家 › 主卧 › 衣柜”，spaceId 仍须指定对应空间。只写最后一级时须唯一。";
 
 pub fn item_field_schema() -> Map<String, Value> {
     json!({
@@ -1681,7 +1683,7 @@ mod tests {
             "items": [row_item(&stable_uuid("f:req-1"), "护照", Some("s"), json!({ "categoryId": "doc" }))] })});
         let created = tools
             .run(InventoryScope::All, "inventory_create_item", &args(json!({
-                "spaceId": "f", "name": "护照", "locationPath": "书房", "category": "证件文件", "owner": "me", "requestId": "req-1" })))
+                "spaceId": "f", "name": "护照", "locationPath": "我家 › 书房", "category": "证件文件", "owner": "me", "requestId": "req-1" })))
             .unwrap();
         assert_eq!(created["location"], "书房");
         let (_, path, body) = calls

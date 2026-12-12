@@ -268,8 +268,9 @@ fn main() {
                 });
 
                 // 主窗口初始不可见（v3.2.12）：开机自启时保持隐藏，不再“先最小化再隐藏”。
-                if !autostart::launched_from_autostart() {
-                    if let Some(window) = app.get_webview_window("main") {
+                if let Some(window) = app.get_webview_window("main") {
+                    windows::set_taskbar_icon(&window);
+                    if !autostart::launched_from_autostart() {
                         let _ = window.show();
                         let _ = window.set_focus();
                     }

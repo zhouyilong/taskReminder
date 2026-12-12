@@ -1,7 +1,7 @@
 {
   "name": "task-reminder-tauri",
   "private": true,
-  "version": "3.2.12",
+  "version": "3.2.13",
   "type": "module",
   "scripts": {
     "dev": "vite",
