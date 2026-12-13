@@ -203,6 +203,19 @@ pub const BUILTIN_APPS: &[BuiltinApp] = &[
         default_published: true,
         since_version: "3.2.9",
     },
+    BuiltinApp {
+        key: "reading",
+        name: "阅读成长",
+        description: "读书计划与每日打卡，可为孩子代管",
+        keywords: &["阅读", "读书", "计划", "打卡", "孩子", "书架", "ydcz"],
+        category: "life",
+        icon: "book",
+        color: "green",
+        sort_order: 6,
+        featured: true,
+        default_published: true,
+        since_version: "3.2.14",
+    },
 ];
 
 pub fn find_builtin_app(key: &str) -> Option<&'static BuiltinApp> {

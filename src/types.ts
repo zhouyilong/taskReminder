@@ -181,6 +181,8 @@ export interface AppSettings {
   stickyToggleShortcut: string;
   /** v3.2.6：显示/隐藏主窗口的全局快捷键，空字符串为不使用。 */
   mainWindowShortcut: string;
+  /** v3.2.14：呼出聊天的全局快捷键，空字符串为不使用。 */
+  chatShortcut: string;
   /** 拖动便签后贴边吸附（屏幕边缘与其他便签，仅 Windows）。 */
   stickySnapEnabled: boolean;
   /** 每天从项目仓库检查节假日数据更新（本机设置）。 */

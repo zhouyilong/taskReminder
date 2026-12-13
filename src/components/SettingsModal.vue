@@ -189,6 +189,19 @@
               </select>
               <span class="field-hint">在工作台点击“物品收纳”时的打开位置，立即生效，只对本机</span>
             </div>
+            <div class="form-row compact">
+              <label for="reading-open-mode">阅读成长打开方式</label>
+              <select
+                id="reading-open-mode"
+                class="select"
+                :value="openModeOf('reading')"
+                @change="setOpenMode('reading', ($event.target as HTMLSelectElement).value === 'tab' ? 'tab' : 'window')"
+              >
+                <option value="tab">主窗口内（工作台）</option>
+                <option value="window">独立窗口</option>
+              </select>
+              <span class="field-hint">在工作台点击“阅读成长”时的打开位置，立即生效，只对本机</span>
+            </div>
           </div>
         </div>
         <div v-show="settingsTab === 'reminder'" class="settings-pane" role="tabpanel">
@@ -406,6 +419,34 @@
                 清除
               </button>
               <span class="field-hint">在任何程序中按下唤醒主窗口；主窗口在最前面时按下隐藏到托盘</span>
+            </div>
+            <div class="form-row compact">
+              <label>呼出聊天</label>
+              <input
+                class="input shortcut-input"
+                :class="{ 'is-recording': shortcutRecording === 'chat' }"
+                readonly
+                :value="
+                  shortcutRecording === 'chat'
+                    ? '请按下组合键…'
+                    : settingsDraft.chatShortcut
+                      ? formatAccelerator(settingsDraft.chatShortcut)
+                      : '未设置'
+                "
+                title="点击后按下新的组合键，Esc 取消"
+                @focus="shortcutRecording = 'chat'"
+                @blur="shortcutRecording = null"
+                @keydown.prevent="handleShortcutKeydown($event, 'chat')"
+              />
+              <button
+                v-if="settingsDraft.chatShortcut"
+                class="button secondary"
+                type="button"
+                @click="settingsDraft.chatShortcut = ''"
+              >
+                清除
+              </button>
+              <span class="field-hint">打开聊天（有新消息时直接打开对应会话），已打开独立聊天窗口时呼出它；聊天在最前面时按下隐藏</span>
             </div>
             <div v-if="quickAddShortcutError" class="form-row compact">
               <span class="field-hint is-error">{{ quickAddShortcutError }}</span>
@@ -716,7 +757,7 @@ const { uiScale, windowOpacity } = useUiPrefs();
 const { openModeOf, setOpenMode } = useWorkbench();
 const { adminReleasesOpen } = useUpdater();
 
-type ShortcutField = "quickAdd" | "stickyToggle" | "mainWindow";
+type ShortcutField = "quickAdd" | "stickyToggle" | "mainWindow" | "chat";
 const shortcutRecording = ref<ShortcutField | null>(null);
 const uiScalePercent = computed(() => Math.round(uiScale.value * 100));
 const windowOpacityPercent = computed(() => Math.round(windowOpacity.value * 100));
@@ -817,6 +858,8 @@ const handleShortcutKeydown = (event: KeyboardEvent, field: ShortcutField) => {
     settingsDraft.quickAddShortcut = accelerator;
   } else if (field === "stickyToggle") {
     settingsDraft.stickyToggleShortcut = accelerator;
+  } else if (field === "chat") {
+    settingsDraft.chatShortcut = accelerator;
   } else {
     settingsDraft.mainWindowShortcut = accelerator;
   }

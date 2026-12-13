@@ -21,6 +21,7 @@
         <button type="button" aria-label="放大" @click="zoom(1.25)">＋</button>
         <button type="button" @click="fit">适应窗口</button>
         <button type="button" @click="reset(1)">原始大小</button>
+        <button v-if="current" type="button" :disabled="copying" @click="copy">{{ copyLabel }}</button>
         <button v-if="current" type="button" @click="save">另存为</button>
       </footer>
     </div>
@@ -125,6 +126,26 @@ const save = async () => {
     alert(errorMessage(error));
   }
 };
+// v3.2.14：复制原图到剪贴板。
+const copying = ref(false);
+const copyLabel = ref("复制图片");
+let copyTimer: number | undefined;
+const copy = async () => {
+  const image = current.value;
+  if (!image?.attachment || copying.value) return;
+  copying.value = true;
+  try {
+    await api.chatCopyImage(image.conversationId, image.id, image.attachment.sha256);
+    copyLabel.value = "已复制";
+  } catch (error) {
+    copyLabel.value = "复制失败";
+    alert(errorMessage(error));
+  } finally {
+    copying.value = false;
+    window.clearTimeout(copyTimer);
+    copyTimer = window.setTimeout(() => (copyLabel.value = "复制图片"), 1500);
+  }
+};
 const keydown = (event: KeyboardEvent) => {
   if (event.key === "Tab") {
     const controls = [...document.querySelectorAll<HTMLButtonElement>(".chat-image-preview button")];
@@ -149,6 +170,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   window.removeEventListener("keydown", keydown, true);
   window.removeEventListener("resize", fit);
+  window.clearTimeout(copyTimer);
   if (previousFocus instanceof HTMLElement) previousFocus.focus({ preventScroll: true });
 });
 </script>

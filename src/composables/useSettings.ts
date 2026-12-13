@@ -29,6 +29,7 @@ const settingsDraft = reactive<AppSettings>({
   nativeNotificationEnabled: false,
   stickyToggleShortcut: "",
   mainWindowShortcut: "CommandOrControl+Alt+T",
+  chatShortcut: "CommandOrControl+Alt+C",
   stickySnapEnabled: true,
   holidayAutoUpdate: true,
   autoUpdateEnabled: true,

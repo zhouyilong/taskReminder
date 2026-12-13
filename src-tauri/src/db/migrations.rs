@@ -262,6 +262,11 @@ pub(super) fn migration_scripts() -> Vec<MigrationScript> {
             description: "add local api inventory scope setting".to_string(),
             sql: include_str!("../../migrations/V3.2.10__add_local_api_inventory_scope.sql"),
         },
+        MigrationScript {
+            version: "3.2.14".to_string(),
+            description: "add chat shortcut setting".to_string(),
+            sql: include_str!("../../migrations/V3.2.14__add_chat_shortcut.sql"),
+        },
     ]
 }
 

@@ -4,6 +4,7 @@ mod attention;
 mod autostart;
 mod backup;
 mod chat_alert;
+mod clipboard;
 mod cloud;
 mod commands;
 mod db;
@@ -163,6 +164,10 @@ fn main() {
             crate::commands::workbench::workbench_get_prefs,
             crate::commands::workbench::workbench_save_prefs,
             crate::commands::inventory::inventory_status,
+            crate::commands::reading::reading_status,
+            crate::commands::reading::reading_api,
+            crate::commands::reading::reading_upload_cover,
+            crate::commands::reading::reading_cover,
             crate::commands::inventory::inventory_api,
             crate::commands::inventory::inventory_upload_photo,
             crate::commands::inventory::inventory_photo,
@@ -221,6 +226,7 @@ fn main() {
             chat::chat_upload_bytes,
             chat::chat_file_bytes,
             chat::chat_save_file,
+            chat::chat_copy_image,
             chat::chat_reveal_file,
             chat::chat_send_typing,
             focus_cmd::get_focus_state,

@@ -30,6 +30,9 @@ pub struct AppState {
     pub inventory_invite_limiter: SendLimiter,
     /// 收纳照片上传按账号限流。
     pub inventory_upload_limiter: SendLimiter,
+    /// 阅读邀请按账号每小时限流、封面上传按账号限流（v3.2.14）。
+    pub reading_invite_limiter: SendLimiter,
+    pub reading_upload_limiter: SendLimiter,
     pub started_at: DateTime<Utc>,
 }
 
@@ -50,6 +53,8 @@ impl AppState {
                 3600,
             )),
             inventory_upload_limiter: SendLimiter::default(),
+            reading_invite_limiter: SendLimiter::with_window(std::time::Duration::from_secs(3600)),
+            reading_upload_limiter: SendLimiter::default(),
             started_at: Utc::now(),
         }
     }

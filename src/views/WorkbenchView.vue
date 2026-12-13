@@ -277,8 +277,14 @@ onActivated(() => {
   flex: 1;
 }
 
+/* 与“管理常用”按钮同高、同一水平线（v3.2.14：去掉 .search-field 默认的下边距）。 */
 .wb-search {
   width: min(300px, 40vw);
+  margin-bottom: 0;
+}
+
+.wb-search .input {
+  height: 34px;
 }
 
 .wb-home {

@@ -121,6 +121,11 @@ pub async fn overview(
         } else {
             None
         },
+        reading: if state.config.reading_enabled {
+            Some(crate::routes::reading::admin_stats(&state.pool).await?)
+        } else {
+            None
+        },
     }))
 }
 

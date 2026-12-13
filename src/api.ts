@@ -67,6 +67,7 @@ import type {
   InventoryUploadedFile,
   TodoKind
 } from "./workbench/apps/inventory/types";
+import type { ReadingStatus } from "./workbench/apps/reading/types";
 
 /** 新建循环提醒、按草稿预览时提交的字段（见 `recurring.ts` 的 `buildRecurringPayload`）。 */
 export interface RecurringPayload {
@@ -649,6 +650,10 @@ export const api = {
   async chatSaveFile(conversationId: string, messageId: number, sha256: string, name: string): Promise<string | null> {
     return invoke("chat_save_file", { conversationId, messageId, sha256, name });
   },
+  /** v3.2.14：把消息里的图片原图复制到系统剪贴板。 */
+  async chatCopyImage(conversationId: string, messageId: number, sha256: string): Promise<void> {
+    return invoke("chat_copy_image", { conversationId, messageId, sha256 });
+  },
   async chatRevealFile(path: string): Promise<void> {
     return invoke("chat_reveal_file", { path });
   },
@@ -749,6 +754,20 @@ export const api = {
     return invoke("get_workday_flags", { start, days });
   },
   // ---- 物品收纳（v3.2.9，只给工作台子应用经 sdk.ts 使用） ----
+  /** 阅读成长（v3.2.14）：是否可用。 */
+  async readingStatus(): Promise<ReadingStatus> {
+    return invoke("reading_status");
+  },
+  /** 转发 `/api/v1/<path>`（只允许 `reading/` 开头）；服务端的业务错误放在结果里。 */
+  async readingApi(method: string, path: string, body?: unknown): Promise<InventoryApiResponse> {
+    return invoke("reading_api", { method, path, body: body ?? null });
+  },
+  async readingUploadCover(bytes: Uint8Array): Promise<InventoryUploadedFile> {
+    return invoke("reading_upload_cover", bytes);
+  },
+  async readingCover(readerId: string, sha256: string): Promise<ArrayBuffer> {
+    return invoke("reading_cover", { readerId, sha256 });
+  },
   async inventoryStatus(): Promise<InventoryStatus> {
     return invoke("inventory_status");
   },

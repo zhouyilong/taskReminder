@@ -88,6 +88,10 @@ pub struct ServerConfig {
     pub inventory_trash_days: i64,
     /// 空间动态保留天数（`INVENTORY_ACTIVITY_RETENTION_DAYS`，默认 365）。
     pub inventory_activity_retention_days: i64,
+    /// 阅读成长总开关（`READING_ENABLED`，默认开启，v3.2.14）。
+    pub reading_enabled: bool,
+    /// 阅读封面存放目录（`READING_FILES_STORAGE_DIR`），同一内容按 SHA-256 只存一份。
+    pub reading_files_storage_dir: PathBuf,
 }
 
 impl ServerConfig {
@@ -187,6 +191,11 @@ impl ServerConfig {
             .and_then(|v| v.trim().parse::<i64>().ok())
             .unwrap_or(DEFAULT_ACTIVITY_RETENTION_DAYS)
             .clamp(1, 3650);
+        let reading_enabled = env_bool("READING_ENABLED", true)?;
+        let reading_files_storage_dir = env::var_os("READING_FILES_STORAGE_DIR")
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("/var/lib/task-reminder/reading-files"));
 
         Ok(Self {
             server_addr,
@@ -215,6 +224,8 @@ impl ServerConfig {
             inventory_photo_max_bytes,
             inventory_trash_days,
             inventory_activity_retention_days,
+            reading_enabled,
+            reading_files_storage_dir,
         })
     }
 
@@ -226,6 +237,13 @@ impl ServerConfig {
     pub fn chat_upload_body_limit(&self) -> usize {
         let max = self.chat_image_max_bytes.max(self.chat_file_max_bytes);
         usize::try_from(max)
+            .unwrap_or(usize::MAX - UPLOAD_FORM_OVERHEAD)
+            .saturating_add(UPLOAD_FORM_OVERHEAD)
+    }
+
+    /// 阅读封面上传的请求体上限。
+    pub fn reading_upload_body_limit(&self) -> usize {
+        usize::try_from(task_reminder_core::reading::COVER_MAX_BYTES)
             .unwrap_or(usize::MAX - UPLOAD_FORM_OVERHEAD)
             .saturating_add(UPLOAD_FORM_OVERHEAD)
     }

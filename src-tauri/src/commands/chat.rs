@@ -416,6 +416,26 @@ pub async fn chat_save_file(
     Ok(Some(target.to_string_lossy().to_string()))
 }
 
+/// 把消息里的图片原图复制到系统剪贴板（v3.2.14），可再粘贴到聊天或其他程序。
+#[tauri::command]
+pub async fn chat_copy_image(
+    state: State<'_, AppState>,
+    conversation_id: String,
+    message_id: i64,
+    sha256: String,
+) -> ApiResult<()> {
+    let bytes = into_api(
+        state
+            .sync
+            .chat_file_bytes(&conversation_id, message_id, &sha256, false)
+            .await,
+    )?;
+    let copied = tauri::async_runtime::spawn_blocking(move || crate::clipboard::copy_image(&bytes))
+        .await
+        .map_err(|e| format!("复制图片失败：{}", e))?;
+    into_api(copied)
+}
+
 /// 在系统文件管理器中显示已保存的文件。
 #[tauri::command]
 pub fn chat_reveal_file(path: String) -> ApiResult<()> {

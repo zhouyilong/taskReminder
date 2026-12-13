@@ -7,6 +7,7 @@ pub mod focus;
 pub mod inventory;
 pub mod local_api;
 pub mod notification;
+pub mod reading;
 pub mod recurring;
 pub mod review;
 pub mod settings;

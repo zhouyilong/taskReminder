@@ -1,4 +1,4 @@
-//! 全局快捷键：快速添加、显示/隐藏全部便签、显示/隐藏主窗口（v3.2.6）。
+//! 全局快捷键：快速添加、显示/隐藏全部便签、显示/隐藏主窗口（v3.2.6）、呼出聊天（v3.2.14）。
 
 use tauri::AppHandle;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
@@ -14,6 +14,7 @@ enum Action {
     QuickAdd,
     StickyToggle,
     MainWindow,
+    Chat,
 }
 
 impl Action {
@@ -22,6 +23,7 @@ impl Action {
             Self::QuickAdd => "快速添加",
             Self::StickyToggle => "显示/隐藏便签",
             Self::MainWindow => "显示/隐藏主窗口",
+            Self::Chat => "呼出聊天",
         }
     }
 
@@ -34,6 +36,7 @@ impl Action {
             }
             Self::StickyToggle => sticky::toggle_all_sticky_windows(app),
             Self::MainWindow => tray::toggle_main(app),
+            Self::Chat => crate::cloud::toggle_chat(app),
         }
     }
 }
@@ -53,6 +56,7 @@ fn plan(settings: &AppSettings) -> (Vec<(Action, String)>, Vec<String>) {
     for (action, accelerator) in [
         (Action::StickyToggle, settings.sticky_toggle_shortcut.trim()),
         (Action::MainWindow, settings.main_window_shortcut.trim()),
+        (Action::Chat, settings.chat_shortcut.trim()),
     ] {
         if accelerator.is_empty() {
             continue;
@@ -110,6 +114,10 @@ mod tests {
     use super::*;
 
     fn settings(quick: &str, sticky: &str, main: &str) -> AppSettings {
+        settings_with_chat(quick, sticky, main, "")
+    }
+
+    fn settings_with_chat(quick: &str, sticky: &str, main: &str, chat: &str) -> AppSettings {
         let mut settings: AppSettings = serde_json::from_value(serde_json::json!({
             "autoStartEnabled": false,
             "soundEnabled": true,
@@ -128,6 +136,7 @@ mod tests {
         settings.quick_add_shortcut = quick.to_string();
         settings.sticky_toggle_shortcut = sticky.to_string();
         settings.main_window_shortcut = main.to_string();
+        settings.chat_shortcut = chat.to_string();
         settings
     }
 
@@ -167,6 +176,34 @@ mod tests {
         assert_eq!(
             wanted.iter().map(|(action, _)| *action).collect::<Vec<_>>(),
             vec![Action::QuickAdd, Action::StickyToggle, Action::MainWindow]
+        );
+    }
+
+    #[test]
+    fn chat_shortcut_defaults_to_ctrl_alt_c_and_rejects_duplicates() {
+        assert_eq!(
+            crate::models::default_chat_shortcut(),
+            "CommandOrControl+Alt+C"
+        );
+        let settings = settings_with_chat(
+            "CommandOrControl+Alt+N",
+            "",
+            "CommandOrControl+Alt+T",
+            "CommandOrControl+Alt+C",
+        );
+        let (wanted, errors) = plan(&settings);
+        assert!(errors.is_empty());
+        assert_eq!(
+            wanted.last(),
+            Some(&(Action::Chat, "CommandOrControl+Alt+C".to_string()))
+        );
+
+        let settings = settings_with_chat("CommandOrControl+Alt+N", "", "Alt+T", "alt+t");
+        let (wanted, errors) = plan(&settings);
+        assert_eq!(wanted.len(), 2);
+        assert_eq!(
+            errors,
+            vec!["呼出聊天的快捷键与显示/隐藏主窗口相同".to_string()]
         );
     }
 }
