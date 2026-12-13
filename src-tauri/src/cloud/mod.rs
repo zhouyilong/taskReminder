@@ -4,13 +4,15 @@ mod chat;
 mod chat_files;
 mod inventory;
 mod qr_login;
+mod reading;
 mod sse;
 mod token;
 mod workbench;
 
-pub use chat::{open_chat_from_alert, ChatPreferences, ChatServerInfo, MessageCursor};
+pub use chat::{open_chat_from_alert, toggle_chat, ChatPreferences, ChatServerInfo, MessageCursor};
 pub use inventory::{inventory_todo_id, InventoryApiResponse, InventoryStatus};
 pub use qr_login::{QrLoginProgress, QrLoginTicket};
+pub use reading::ReadingStatus;
 pub use workbench::WorkbenchCatalogResult;
 
 use std::collections::{HashMap, HashSet};
@@ -1262,6 +1264,10 @@ impl CloudSyncService {
                     self.dispatch_inventory_event(&data);
                     continue;
                 }
+                if event == "reading" {
+                    self.dispatch_reading_event(&data);
+                    continue;
+                }
                 if !matches!(event.as_str(), "sync" | "connected" | "resync" | "") {
                     continue;
                 }
@@ -1271,6 +1277,8 @@ impl CloudSyncService {
                     self.dispatch_workbench_event("");
                     // 物品收纳（v3.2.9）：断线期间可能有家人改动，补拉已加载的空间。
                     self.dispatch_inventory_event("");
+                    // 阅读成长（v3.2.14）：同理重新拉取已加载的读者。
+                    self.dispatch_reading_event("");
                 }
                 let should_pull = if event == "resync" {
                     true

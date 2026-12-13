@@ -99,6 +99,9 @@ pub struct AdminOverview {
     /// v3.2.9：物品收纳统计（关闭收纳时为空）；旧服务端不返回该字段。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inventory: Option<crate::inventory::InventoryStats>,
+    /// v3.2.14：阅读成长统计（关闭时为空）；旧服务端不返回该字段。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reading: Option<crate::reading::ReadingStats>,
 }
 
 /// 指定账号的数据概况（`GET /admin/users/{id}/data/summary`）。

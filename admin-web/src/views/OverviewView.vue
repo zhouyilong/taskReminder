@@ -40,6 +40,13 @@
           家庭 {{ overview.inventory.familySpaces }} · 个人空间 {{ overview.inventory.personalSpaces }} · 照片 {{ overview.inventory.photoFiles }} 张（{{ formatBytes(overview.inventory.photoBytes) }}）
         </span>
       </div>
+      <div v-if="overview.reading" class="card stat">
+        <span class="stat-label">阅读成长</span>
+        <span class="stat-value">{{ overview.reading.logs }}</span>
+        <span class="stat-meta">
+          阅读记录 · 读者 {{ overview.reading.readers }}（代管 {{ overview.reading.managedReaders }}）· 计划 {{ overview.reading.plans }} · 封面 {{ overview.reading.coverFiles }} 张（{{ formatBytes(overview.reading.coverBytes) }}）
+        </span>
+      </div>
     </div>
 
     <div v-if="overview" class="overview-grid">

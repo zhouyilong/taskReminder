@@ -203,6 +203,7 @@
       </div>
     </Modal>
     <ChatImageViewer v-if="preview" :initial="preview" :images="images" @close="preview = null" />
+    <div v-if="toast" class="chat-toast" role="status">{{ toast }}</div>
 
     <!-- 大批量发送时首条消息可能已经滚出视口，进度固定在输入框上方。 -->
     <div v-if="upload" class="chat-transfer" role="status">
@@ -699,6 +700,25 @@ const copy = async (message: ChatMessage) => {
   if (!(await copyText(message.content))) alert("复制失败");
 };
 
+const toast = ref("");
+let toastTimer: number | undefined;
+const notice = (text: string) => {
+  toast.value = text;
+  window.clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => (toast.value = ""), 1800);
+};
+onBeforeUnmount(() => window.clearTimeout(toastTimer));
+
+// v3.2.14：复制原图（不是列表里的预览图），可再粘贴到聊天或其他 AI 对话框。
+const copyImage = async (messageId: number, sha256: string) => {
+  try {
+    await api.chatCopyImage(id, messageId, sha256);
+    notice("已复制图片");
+  } catch (error) {
+    alert(`复制图片失败：${errorMessage(error)}`);
+  }
+};
+
 const recallMessage = async (message: ChatMessage) => {
   try {
     await recall(id, message.id);
@@ -764,6 +784,9 @@ const actionsFor = (message: ChatMessage): ContextMenuItem[] => {
   } else if ((message.msgType === "image" || message.msgType === "file") && !message.recalledAt) {
     if (!blockedReason.value) items.push({ label: "回复", action: () => startReply(message) });
     const attachment = message.attachment;
+    if (attachment?.available && message.msgType === "image") {
+      items.push({ label: "复制图片", action: () => void copyImage(message.id, attachment.sha256) });
+    }
     if (attachment?.available) {
       items.push({
         label: "另存为…",

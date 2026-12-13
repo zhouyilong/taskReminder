@@ -76,7 +76,7 @@ pub fn checked_path(path: &str) -> Result<String, AppError> {
     }
 }
 
-fn checked_key(key: &str) -> Result<&str, AppError> {
+pub(super) fn checked_key(key: &str) -> Result<&str, AppError> {
     if !key.is_empty()
         && key.len() <= 64
         && key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
@@ -103,7 +103,7 @@ pub fn inventory_todo_id(item_id: &str, kind: &str, date: &str) -> String {
 }
 
 impl CloudSyncService {
-    fn inventory_session(&self) -> Result<(String, String), AppError> {
+    pub(super) fn inventory_session(&self) -> Result<(String, String), AppError> {
         let settings = self.db.load_settings()?;
         if settings.app_mode == AppMode::Cloud && !settings.cloud_user_id.trim().is_empty() {
             let name = if settings.cloud_nickname.trim().is_empty() {
@@ -172,6 +172,17 @@ impl CloudSyncService {
     ) -> Result<InventoryApiResponse, AppError> {
         self.inventory_session()?;
         let path = checked_path(path)?;
+        self.forward_api(&path, method, body, source).await
+    }
+
+    /// 转发一次已校验过路径的 JSON 请求（收纳与阅读成长共用）。
+    pub(super) async fn forward_api(
+        &self,
+        path: &str,
+        method: &str,
+        body: Option<serde_json::Value>,
+        source: Option<&'static str>,
+    ) -> Result<InventoryApiResponse, AppError> {
         let method = Method::from_bytes(method.to_ascii_uppercase().as_bytes())
             .map_err(|_| AppError::Invalid("请求方法无效".to_string()))?;
         let resp = self
@@ -221,12 +232,25 @@ impl CloudSyncService {
         bytes: Vec<u8>,
     ) -> Result<InventoryUploadedFile, AppError> {
         self.inventory_session()?;
+        let dir = self.inventory_photo_dir()?;
+        self.upload_image("inventory/files", &dir, PHOTO_CACHE_LIMIT_BYTES, bytes)
+            .await
+    }
+
+    /// 秒传查询 + 上传一张已压缩的图片（收纳照片与阅读封面共用），并先在本机缓存一份。
+    pub(super) async fn upload_image(
+        &self,
+        files_path: &'static str,
+        cache_dir: &std::path::Path,
+        cache_limit: u64,
+        bytes: Vec<u8>,
+    ) -> Result<InventoryUploadedFile, AppError> {
         if bytes.is_empty() || bytes.len() > MAX_PHOTO_BYTES {
-            return Err(AppError::Invalid("照片为空或过大".to_string()));
+            return Err(AppError::Invalid("图片为空或过大".to_string()));
         }
         if photo_mime(&bytes[..bytes.len().min(32)]).is_none() {
             return Err(AppError::Invalid(
-                "只支持 WebP、JPEG、PNG 格式的照片".to_string(),
+                "只支持 WebP、JPEG、PNG 格式的图片".to_string(),
             ));
         }
         let (bytes, sha256) = tauri::async_runtime::spawn_blocking(move || {
@@ -234,11 +258,9 @@ impl CloudSyncService {
             (bytes, sha)
         })
         .await
-        .map_err(|e| AppError::System(format!("计算照片哈希失败: {}", e)))?;
+        .map_err(|e| AppError::System(format!("计算图片哈希失败: {}", e)))?;
         // 先缓存一份：自己拍的照片不必再下载。
-        if let Ok(dir) = self.inventory_photo_dir() {
-            let _ = write_cache(&dir, &sha256, &bytes, PHOTO_CACHE_LIMIT_BYTES);
-        }
+        let _ = write_cache(cache_dir, &sha256, &bytes, cache_limit);
         let lookup = InventoryFileLookup {
             sha256: sha256.clone(),
             size: bytes.len() as i64,
@@ -246,7 +268,7 @@ impl CloudSyncService {
         let resp = self
             .authed_send(|client, base, token| {
                 client
-                    .post(format!("{}/api/v1/inventory/files/lookup", base))
+                    .post(format!("{}/api/v1/{}/lookup", base, files_path))
                     .bearer_auth(token)
                     .json(&lookup)
             })
@@ -264,7 +286,7 @@ impl CloudSyncService {
                     .text("sha256", sha256.clone())
                     .part("file", part);
                 client
-                    .post(format!("{}/api/v1/inventory/files", base))
+                    .post(format!("{}/api/v1/{}", base, files_path))
                     .bearer_auth(token)
                     .timeout(PHOTO_TIMEOUT)
                     .multipart(form)
@@ -275,13 +297,32 @@ impl CloudSyncService {
 
     /// 照片字节：先查本机缓存，没有再按空间下载并校验哈希。
     pub async fn inventory_photo(&self, space_id: &str, sha256: &str) -> Result<Vec<u8>, AppError> {
-        if !is_sha256_hex(sha256) {
-            return Err(AppError::Invalid("照片标识无效".to_string()));
-        }
         let space_id = checked_key(space_id)?.to_string();
-        let sha256 = sha256.to_string();
         let dir = self.inventory_photo_dir()?;
-        let cached = dir.join(&sha256);
+        self.cached_image(
+            &format!("inventory/spaces/{}/files/{}", space_id, sha256),
+            &dir,
+            PHOTO_CACHE_LIMIT_BYTES,
+            sha256,
+            || self.inventory_session().map(|_| ()),
+        )
+        .await
+    }
+
+    /// 按哈希取图片：先查本机缓存，没有再从 `api_path` 下载并校验哈希（收纳照片与阅读封面共用）。
+    pub(super) async fn cached_image(
+        &self,
+        api_path: &str,
+        cache_dir: &std::path::Path,
+        cache_limit: u64,
+        sha256: &str,
+        session: impl FnOnce() -> Result<(), AppError>,
+    ) -> Result<Vec<u8>, AppError> {
+        if !is_sha256_hex(sha256) {
+            return Err(AppError::Invalid("图片标识无效".to_string()));
+        }
+        let sha256 = sha256.to_string();
+        let cached = cache_dir.join(&sha256);
         if let Some(bytes) = {
             let (path, sha) = (cached.clone(), sha256.clone());
             tauri::async_runtime::spawn_blocking(move || read_cached(&path, &sha))
@@ -295,14 +336,11 @@ impl CloudSyncService {
                 .and_then(|file| file.set_modified(SystemTime::now()));
             return Ok(bytes);
         }
-        self.inventory_session()?;
+        session()?;
         let resp = self
             .authed_send(|client, base, token| {
                 client
-                    .get(format!(
-                        "{}/api/v1/inventory/spaces/{}/files/{}",
-                        base, space_id, sha256
-                    ))
+                    .get(format!("{}/api/v1/{}", base, api_path))
                     .bearer_auth(token)
                     .timeout(PHOTO_TIMEOUT)
             })
@@ -313,13 +351,13 @@ impl CloudSyncService {
         let bytes = resp
             .bytes()
             .await
-            .map_err(|e| format_network_error("下载照片失败", &e))?
+            .map_err(|e| format_network_error("下载图片失败", &e))?
             .to_vec();
         if sha256_hex(&bytes) != sha256 {
-            return Err(AppError::Sync("照片校验失败，请重试".to_string()));
+            return Err(AppError::Sync("图片校验失败，请重试".to_string()));
         }
-        if let Err(err) = write_cache(&dir, &sha256, &bytes, PHOTO_CACHE_LIMIT_BYTES) {
-            eprintln!("[inventory] 缓存照片失败: {}", err);
+        if let Err(err) = write_cache(cache_dir, &sha256, &bytes, cache_limit) {
+            eprintln!("[cloud] 缓存图片失败: {}", err);
         }
         Ok(bytes)
     }

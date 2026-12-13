@@ -26,6 +26,8 @@ use crate::windows::standalone::{focus_chat, CHAT_LABEL};
 pub const CHAT_EVENT: &str = "chat-event";
 /// 实时连接（重新）建立或事件有丢失，前端需要补拉。
 pub const CHAT_RESYNC_EVENT: &str = "chat-resync";
+/// 全局快捷键“呼出聊天”时主窗口已在最前面（v3.2.14）：前端在聊天页时隐藏窗口，否则切到聊天页。
+pub const CHAT_SHORTCUT_EVENT: &str = "chat-shortcut";
 /// 请前端播放新消息提示音。
 pub const CHAT_CHIME_EVENT: &str = "chat-chime";
 
@@ -139,6 +141,45 @@ pub fn open_chat_from_alert(app: &AppHandle, conversation_id: Option<String>) {
     if !focus_chat(app, target.as_deref()) {
         crate::tray::show_main(app);
         let _ = app.emit_to("main", CHAT_OPEN_EVENT, target);
+    }
+}
+
+/// 全局快捷键“呼出聊天”（v3.2.14）。聊天在最前面时隐藏，否则打开聊天（有未看的新消息时打开
+/// 最新的会话）：优先独立聊天窗口；没有时用主窗口的聊天页。本地模式没有聊天，等同显示/隐藏主窗口。
+pub fn toggle_chat(app: &AppHandle) {
+    let cloud = app
+        .try_state::<AppState>()
+        .and_then(|state| state.db.load_settings().ok())
+        .is_some_and(|settings| {
+            settings.app_mode == AppMode::Cloud && !settings.cloud_user_id.trim().is_empty()
+        });
+    if !cloud {
+        crate::tray::toggle_main(app);
+        return;
+    }
+    let in_front = |label: &str| {
+        app.get_webview_window(label).is_some_and(|window| {
+            crate::tray::main_in_front(
+                window.is_visible().unwrap_or(false),
+                window.is_minimized().unwrap_or(false),
+                window.is_focused().unwrap_or(false),
+            )
+        })
+    };
+    if app.get_webview_window(CHAT_LABEL).is_some() {
+        if in_front(CHAT_LABEL) {
+            if let Some(window) = app.get_webview_window(CHAT_LABEL) {
+                let _ = window.hide();
+            }
+        } else {
+            open_chat_from_alert(app, None);
+        }
+        return;
+    }
+    if in_front("main") {
+        let _ = app.emit_to("main", CHAT_SHORTCUT_EVENT, ());
+    } else {
+        open_chat_from_alert(app, None);
     }
 }
 

@@ -106,6 +106,9 @@ pub struct HealthResponse {
     /// v3.2.9：收纳照片单张上限（字节）；旧服务端不返回该字段。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inventory_photo_max_bytes: Option<u64>,
+    /// v3.2.14：服务端支持的阅读成长能力（[`crate::reading::READING_FEATURES`]，关闭时为空）；旧服务端不返回该字段，视为空。
+    #[serde(default)]
+    pub reading_features: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

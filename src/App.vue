@@ -42,6 +42,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type Component } from "vue";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import AppTitlebar from "./components/AppTitlebar.vue";
 import AppSidebar from "./components/AppSidebar.vue";
 import SharedDialogs from "./components/SharedDialogs.vue";
@@ -279,6 +280,12 @@ onMounted(async () => {
     await refreshCloudStatus();
   });
   await listenSafely("holidays-updated", () => loadHolidayYears());
+  // 全局快捷键“呼出聊天”时主窗口已在最前面（v3.2.14）：正在看聊天就隐藏，否则切到聊天页。
+  await listenSafely("chat-shortcut", () => {
+    if (cloudStatus.value?.mode !== "cloud") return;
+    if (activeTab.value === "chat" && !hasOpenModal()) void getCurrentWindow().hide();
+    else activeTab.value = "chat";
+  });
   await listenSafely("tray-create-sticky-note", () => handleCreateStickyNote());
   await listenSafely("tray-check-update", async () => {
     await openSettings("update");

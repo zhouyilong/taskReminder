@@ -4,6 +4,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { api } from "../api";
 import { useWorkbench } from "../composables/useWorkbench";
 import type { InventoryEventPayload, TodoKind } from "./apps/inventory/types";
+import type { ReadingEventPayload } from "./apps/reading/types";
 import { copyText } from "../clipboard";
 import { safeStorage } from "../safeStorage";
 
@@ -86,6 +87,51 @@ export const inventory = {
   onFileDrop: (handler: (paths: string[]) => void): Promise<UnlistenFn> =>
     getCurrentWebview().onDragDropEvent(event => {
       if (event.payload.type === "drop") handler(event.payload.paths);
+    })
+};
+
+/** 阅读接口返回的业务错误（带 HTTP 状态码）。 */
+export class ReadingApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number
+  ) {
+    super(message);
+    this.name = "ReadingApiError";
+  }
+}
+
+/** 阅读成长（v3.2.14）：只给 `apps/reading` 使用的云端能力。 */
+export const reading = {
+  status: () => api.readingStatus(),
+  async request<T>(method: "GET" | "POST" | "PATCH" | "DELETE", path: string, body?: unknown): Promise<T> {
+    const response = await api.readingApi(method, `reading/${path.replace(/^\/+/, "")}`, body);
+    if (!response.ok) throw new ReadingApiError(errorMessage(response.body, response.status), response.status);
+    return response.body as T;
+  },
+  uploadCover: (bytes: Uint8Array) => api.readingUploadCover(bytes),
+  coverBytes: (readerId: string, sha256: string) => api.readingCover(readerId, sha256),
+  /** 读取拖入窗口的图片文件（与物品收纳共用后端命令）。 */
+  readImage: (path: string) => api.inventoryReadImage(path),
+  /** 拖入窗口的文件（Windows WebView 拦截 HTML 拖放，只能拿到路径）。 */
+  onFileDrop: (handler: (paths: string[]) => void) => inventory.onFileDrop(handler),
+  /** 读者有改动（`payload` 为空表示重新连上，全部重新拉取）。 */
+  onChanged: (handler: (payload: ReadingEventPayload | null) => void): Promise<UnlistenFn> =>
+    listen<ReadingEventPayload | null>("reading-changed", event => handler(event.payload ?? null)),
+  /**
+   * 在当前账号自己的循环提醒里新建“每日阅读提醒”（到计划结束日自动停止）。
+   * `time` 为 `HH:MM`；`workdayOnly` 时只在法定工作日提醒。
+   */
+  createDailyReminder: (options: { description: string; time: string; workdayOnly: boolean; endsOn: string | null }) =>
+    api.createRecurringTask({
+      description: options.description,
+      intervalMinutes: 1440,
+      repeatMode: options.workdayOnly ? "WORKDAY" : "DAILY",
+      scheduleTime: options.time,
+      tags: ["阅读"],
+      endsOn: options.endsOn,
+      remainingCount: null,
+      repeatOptions: null
     })
 };
 

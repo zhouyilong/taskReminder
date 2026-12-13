@@ -391,7 +391,7 @@ pub(crate) fn show_main(app: &AppHandle) {
 }
 
 /// 主窗口当前是否在最前面（可见、未最小化且有焦点）。
-fn main_in_front(visible: bool, minimized: bool, focused: bool) -> bool {
+pub(crate) fn main_in_front(visible: bool, minimized: bool, focused: bool) -> bool {
     visible && !minimized && focused
 }
 

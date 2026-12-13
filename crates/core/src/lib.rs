@@ -11,5 +11,6 @@ pub mod permissions;
 pub mod presence;
 pub mod protocol;
 pub mod qr_login;
+pub mod reading;
 pub mod version;
 pub mod workbench;

@@ -139,7 +139,7 @@ export type AppOpenMode = "window" | "tab";
 export const DEFAULT_WINDOW_APPS: readonly string[] = ["inventory"];
 
 /** 只有这些应用在设置里提供“打开方式”选项。 */
-export const OPEN_MODE_APPS: readonly string[] = ["inventory"];
+export const OPEN_MODE_APPS: readonly string[] = ["inventory", "reading"];
 
 /** 本机保存的打开方式：只保留认识的值。 */
 export const normalizeOpenModes = (value: unknown): Record<string, AppOpenMode> => {

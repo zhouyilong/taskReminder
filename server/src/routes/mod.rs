@@ -6,6 +6,7 @@ pub mod console;
 pub mod data;
 pub mod inventory;
 pub mod qr_login;
+pub mod reading;
 pub mod roles;
 pub mod sessions;
 pub mod sync;
@@ -44,6 +45,7 @@ pub fn build_router(state: AppState) -> Router {
     let upload_limit = DefaultBodyLimit::max(state.config.release_upload_body_limit());
     let chat_upload_limit = DefaultBodyLimit::max(state.config.chat_upload_body_limit());
     let inventory_upload_limit = DefaultBodyLimit::max(state.config.inventory_upload_body_limit());
+    let reading_upload_limit = DefaultBodyLimit::max(state.config.reading_upload_body_limit());
     let api = Router::new()
         // 系统
         .route("/health", get(system::health))
@@ -256,6 +258,55 @@ pub fn build_router(state: AppState) -> Router {
             "/inventory/files",
             post(inventory::upload_file).layer(inventory_upload_limit),
         )
+        // 阅读成长（v3.2.14）
+        .route(
+            "/reading/readers",
+            get(reading::list_readers).post(reading::create_reader),
+        )
+        .route(
+            "/reading/readers/{id}",
+            patch(reading::update_reader).delete(reading::delete_reader),
+        )
+        .route("/reading/readers/{id}/snapshot", get(reading::snapshot))
+        .route(
+            "/reading/readers/{id}/logs",
+            get(reading::year_logs).post(reading::create_log),
+        )
+        .route(
+            "/reading/readers/{id}/logs/{log}",
+            patch(reading::update_log).delete(reading::delete_log),
+        )
+        .route("/reading/readers/{id}/books", post(reading::create_book))
+        .route(
+            "/reading/readers/{id}/books/{book}",
+            patch(reading::update_book).delete(reading::delete_book),
+        )
+        .route("/reading/readers/{id}/plans", post(reading::create_plan))
+        .route(
+            "/reading/readers/{id}/plans/{plan}",
+            patch(reading::update_plan).delete(reading::delete_plan),
+        )
+        .route(
+            "/reading/readers/{id}/invites",
+            post(reading::create_invites),
+        )
+        .route(
+            "/reading/readers/{id}/managers/{uid}",
+            delete(reading::remove_manager),
+        )
+        .route("/reading/users", get(reading::search_users))
+        .route("/reading/plan-requests", post(reading::request_plan_for))
+        .route("/reading/invites/{id}", delete(reading::cancel_invite))
+        .route("/reading/invites/{id}/accept", post(reading::accept_invite))
+        .route(
+            "/reading/invites/{id}/decline",
+            post(reading::decline_invite),
+        )
+        .route("/reading/files/lookup", post(reading::lookup_file))
+        .route(
+            "/reading/files",
+            post(reading::upload_file).layer(reading_upload_limit),
+        )
         .route("/admin/chat-files", get(chat_files::list))
         .route("/admin/chat-files/stats", get(chat_files::stats))
         .route(
@@ -318,6 +369,10 @@ pub fn build_router(state: AppState) -> Router {
         .route(
             "/inventory/spaces/{id}/files/{sha}",
             get(inventory::download_file),
+        )
+        .route(
+            "/reading/readers/{id}/files/{sha}",
+            get(reading::download_file),
         );
 
     Router::new()

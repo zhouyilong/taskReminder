@@ -101,6 +101,17 @@ export interface AdminOverview {
   latestReleases: OverviewRelease[];
   /** v3.2.9 物品收纳统计（服务端关闭收纳或旧服务端时没有）。 */
   inventory?: InventoryStats;
+  /** v3.2.14：阅读成长统计（不含阅读内容）。 */
+  reading?: ReadingStats;
+}
+
+export interface ReadingStats {
+  readers: number;
+  managedReaders: number;
+  plans: number;
+  logs: number;
+  coverFiles: number;
+  coverBytes: number;
 }
 
 export interface InventoryStats {

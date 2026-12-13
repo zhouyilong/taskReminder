@@ -7,6 +7,7 @@ use std::time::Duration;
 use task_reminder_core::chat::ChatEventPayload;
 use task_reminder_core::inventory::InventoryEventPayload;
 use task_reminder_core::protocol::SyncEventPayload;
+use task_reminder_core::reading::ReadingEventPayload;
 use task_reminder_core::workbench::WorkbenchEventPayload;
 use tokio::sync::broadcast;
 
@@ -24,6 +25,8 @@ pub enum ServerEvent {
     Workbench(WorkbenchEventPayload),
     /// 物品收纳空间有改动（SSE event 名 `inventory`，v3.2.9），只发给该空间成员。
     Inventory(InventoryEventPayload),
+    /// 阅读成长读者有改动（SSE event 名 `reading`，v3.2.14），只发给该读者的管理人。
+    Reading(ReadingEventPayload),
 }
 
 type Channels = HashMap<String, broadcast::Sender<ServerEvent>>;

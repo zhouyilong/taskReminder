@@ -8,6 +8,7 @@ use task_reminder_core::protocol::{
     HealthResponse, ServerTimeResponse, SCHEMA_VERSION, SYNC_FEATURES,
 };
 use task_reminder_core::qr_login::AUTH_FEATURES;
+use task_reminder_core::reading::READING_FEATURES;
 use task_reminder_core::workbench::WORKBENCH_FEATURES;
 
 use crate::state::AppState;
@@ -32,6 +33,11 @@ pub async fn health(State(state): State<AppState>) -> Json<HealthResponse> {
             .config
             .inventory_enabled
             .then_some(state.config.inventory_photo_max_bytes),
+        reading_features: if state.config.reading_enabled {
+            READING_FEATURES.iter().map(|f| f.to_string()).collect()
+        } else {
+            Vec::new()
+        },
     })
 }
 

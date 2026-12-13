@@ -232,10 +232,28 @@
 }
 
 .chat-thread {
+  position: relative;
   flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
+}
+
+/* v3.2.14：右键“复制图片”等操作的短暂提示。 */
+.chat-toast {
+  position: absolute;
+  left: 50%;
+  top: 64px;
+  transform: translateX(-50%);
+  z-index: 5;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  color: var(--text-title);
+  font-size: 12px;
+  box-shadow: var(--shadow-soft);
+  pointer-events: none;
 }
 
 .chat-thread-header {

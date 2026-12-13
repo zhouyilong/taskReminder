@@ -125,7 +125,7 @@
     // 网络代理（v3.2.5）。
     network: { proxyMode: "none", effectiveProxy: null, serverUrl: "https://cloud.example.test", ...(seed.network ?? {}) },
     updater: {
-      revision: 0, phase: "idle", release: null, currentVersion: "3.2.13",
+      revision: 0, phase: "idle", release: null, currentVersion: "3.2.14",
       serverUrl: "https://updates.example.test", secureTransport: true, platformSupported: true,
       lastCheckAt: null, downloadedBytes: 0, error: null, ...(seed.updater ?? {})
     },
@@ -177,6 +177,7 @@
       nativeNotificationEnabled: false,
       stickyToggleShortcut: "",
       mainWindowShortcut: "CommandOrControl+Alt+T",
+      chatShortcut: "CommandOrControl+Alt+C",
       stickySnapEnabled: true,
       holidayAutoUpdate: true,
       autoUpdateEnabled: true,
@@ -420,6 +421,7 @@
       ],
       apps: [
         { ...builtinApp("inventory", "物品收纳", "记录东西放在哪，家人一起查找", "life", "box", "amber", 5, true, ["wpsn"]), minClientVersion: "3.2.9" },
+        { ...builtinApp("reading", "阅读成长", "读书计划与每日打卡，可为孩子代管", "life", "book", "green", 6, true, ["ydcz"]), minClientVersion: "3.2.14" },
         builtinApp("workday-calc", "工作日计算", "两个日期间的工作日数，加减 N 个工作日", "time", "calendar-check", "blue", 10, true, ["gzr"]),
         builtinApp("timestamp", "时间戳转换", "秒 / 毫秒时间戳与本地时间互转", "dev", "clock", "cyan", 20, true, ["unix"]),
         builtinApp("json-format", "JSON 格式化", "格式化、压缩、校验并定位错误行列", "dev", "braces", "violet", 30, true, ["gsh"]),
@@ -809,6 +811,232 @@
       emitChange: (spaceId, kind = "data") => emit("inventory-changed", { spaceId, seq: (liveSpace(spaceId)?.seq ?? 0) + 1, kind })
     };
   })();
+  // 阅读成长（v3.2.14）：内存版服务端，`reading_api` 按方法与路径分发。
+  // 种子 `reading: { supported: false }` 模拟旧服务端；`reading.offline = true` 模拟连不上。
+  const reading = (() => {
+    const me = () => state.cloud.userId || "u-me";
+    const users = [
+      { id: "u-me", username: "zhou", nickname: "周" },
+      { id: "u-mom", username: "mom", nickname: "妈妈" },
+      { id: "u-dad", username: "dad", nickname: "爸爸" },
+      { id: "u-zhang", username: "zhang", nickname: "小张" }
+    ];
+    const userName = id => {
+      const user = users.find(u => u.id === id);
+      return user ? user.nickname || user.username : "已删除账号";
+    };
+    const pad = n => String(n).padStart(2, "0");
+    const day = (offset = 0) => {
+      const date = new Date();
+      date.setDate(date.getDate() + offset);
+      return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+    };
+    const iso = () => new Date().toISOString();
+    const monthStart = `${day().slice(0, 7)}-01`;
+    const monthEnd = (() => {
+      const d = new Date();
+      const last = new Date(d.getFullYear(), d.getMonth() + 1, 0);
+      return `${last.getFullYear()}-${pad(last.getMonth() + 1)}-${pad(last.getDate())}`;
+    })();
+    const db = {
+      supported: true,
+      offline: false,
+      readers: [
+        { id: "r-me", kind: "self", name: "周", color: "green", birthYear: null, selfUserId: "u-me", ownerId: "u-me", version: 3, createdAt: iso() },
+        { id: "r-kid", kind: "managed", name: "朵朵", color: "rose", birthYear: Number(day().slice(0, 4)) - 8, selfUserId: null, ownerId: "u-me", version: 5, createdAt: iso() }
+      ],
+      managers: [
+        { readerId: "r-me", userId: "u-me", role: "owner", joinedAt: iso() },
+        { readerId: "r-kid", userId: "u-me", role: "owner", joinedAt: iso() },
+        { readerId: "r-kid", userId: "u-mom", role: "manager", joinedAt: iso() }
+      ],
+      invites: [
+        { id: "inv-1", kind: "plan_for", readerId: "r-me", fromUserId: "u-zhang", toUserId: "u-me", status: "pending", createdAt: iso(), expiresAt: iso() }
+      ],
+      books: [
+        { id: "b-1", readerId: "r-kid", title: "小王子", author: "圣埃克苏佩里", totalPages: 120, category: "children", status: "reading", startedOn: day(-3), finishedOn: null, rating: null, review: "", cover: null, createdBy: "u-me", createdAt: iso(), updatedAt: iso() },
+        { id: "b-2", readerId: "r-kid", title: "窗边的小豆豆", author: "黑柳彻子", totalPages: null, category: "children", status: "want", startedOn: null, finishedOn: null, rating: null, review: "", cover: null, createdBy: "u-me", createdAt: iso(), updatedAt: iso() },
+        { id: "b-3", readerId: "r-kid", title: "猜猜我有多爱你", author: "", totalPages: null, category: "picture", status: "finished", startedOn: day(-10), finishedOn: day(-5), rating: 5, review: "", cover: null, createdBy: "u-me", createdAt: iso(), updatedAt: iso() }
+      ],
+      plans: [
+        { id: "p-1", readerId: "r-kid", title: "本月书单", period: "month", startDate: monthStart, endDate: monthEnd, dailyMinutes: 20, weeklyDays: null, books: [{ bookId: "b-1" }, { bookId: "b-2" }], note: "", createdBy: "u-me", createdAt: iso(), updatedAt: iso() }
+      ],
+      logs: [
+        { id: "l-1", readerId: "r-kid", bookId: "b-1", bookTitle: "小王子", readOn: day(-1), minutes: 20, pageTo: 30, note: "喜欢狐狸", together: true, recordedBy: "u-mom", createdAt: iso() },
+        { id: "l-2", readerId: "r-kid", bookId: "b-1", bookTitle: "小王子", readOn: day(-2), minutes: 15, pageTo: 18, note: "", together: false, recordedBy: "u-me", createdAt: iso() }
+      ],
+      activities: [{ id: 1, readerId: "r-kid", actorId: "u-mom", actorName: "妈妈", summary: "记录了阅读《小王子》20 分钟（亲子共读）", createdAt: iso() }],
+      reminders: []
+    };
+    Object.assign(db, seed.reading ?? {});
+    const fail = (status, message) => ({ status, ok: false, body: { code: "ERR", message } });
+    const ok = (body, status = 200) => ({ status, ok: true, body: body === undefined ? null : structuredClone(body) });
+    const isManager = (readerId, userId = me()) => db.managers.some(m => m.readerId === readerId && m.userId === userId);
+    const readerDto = reader => ({
+      ...reader,
+      myRole: db.managers.find(m => m.readerId === reader.id && m.userId === me())?.role ?? "manager",
+      lastReadOn: db.logs.filter(l => l.readerId === reader.id).map(l => l.readOn).sort().pop() ?? null
+    });
+    const inviteDto = invite => {
+      const to = users.find(u => u.id === invite.toUserId);
+      return {
+        ...invite, readerName: db.readers.find(r => r.id === invite.readerId)?.name ?? "",
+        fromName: userName(invite.fromUserId), toName: userName(invite.toUserId), toUsername: to?.username ?? ""
+      };
+    };
+    const strip = row => {
+      const { readerId: _reader, ...rest } = row;
+      return rest;
+    };
+    const bump = readerId => {
+      const reader = db.readers.find(r => r.id === readerId);
+      reader.version += 1;
+      return { version: reader.version };
+    };
+    const activity = (readerId, summary) =>
+      db.activities.unshift({ id: db.activities.length + 1, readerId, actorId: me(), actorName: userName(me()), summary, createdAt: iso() });
+    const snapshot = reader => ({
+      reader: readerDto(reader),
+      managers: db.managers.filter(m => m.readerId === reader.id).map(m => {
+        const user = users.find(u => u.id === m.userId);
+        return { userId: m.userId, username: user?.username ?? m.userId, nickname: user?.nickname ?? "", role: m.role, joinedAt: m.joinedAt };
+      }),
+      invites: db.invites.filter(i => i.readerId === reader.id && i.status === "pending").map(inviteDto),
+      books: db.books.filter(b => b.readerId === reader.id).map(strip),
+      plans: db.plans.filter(p => p.readerId === reader.id).map(p => ({ ...strip(p), createdByName: userName(p.createdBy) })),
+      logs: db.logs
+        .filter(l => l.readerId === reader.id)
+        .sort((a, b) => b.readOn.localeCompare(a.readOn))
+        .map(l => ({ ...strip(l), recordedByName: userName(l.recordedBy) })),
+      logsSince: day(-400),
+      activities: db.activities.filter(a => a.readerId === reader.id).map(strip)
+    });
+    const handle = (method, path, body) => {
+      const [route, queryText = ""] = path.replace(/^reading\//, "").split("?");
+      const query = new URLSearchParams(queryText);
+      const parts = route.split("/");
+      if (route === "readers" && method === "GET") {
+        return ok({
+          readers: db.readers.filter(r => isManager(r.id)).map(readerDto),
+          invites: db.invites.filter(i => i.toUserId === me() && i.status === "pending").map(inviteDto),
+          sent: db.invites.filter(i => i.fromUserId === me() && i.kind === "plan_for" && i.status === "pending").map(inviteDto)
+        });
+      }
+      if (route === "readers" && method === "POST") {
+        const reader = { id: body.id, kind: "managed", name: body.name, color: body.color ?? "green", birthYear: body.birthYear ?? null, selfUserId: null, ownerId: me(), version: 1, createdAt: iso() };
+        db.readers.push(reader);
+        db.managers.push({ readerId: reader.id, userId: me(), role: "owner", joinedAt: iso() });
+        return ok(readerDto(reader), 201);
+      }
+      if (route === "users" && method === "GET") {
+        const q = (query.get("q") ?? "").trim();
+        return ok(users.filter(u => u.id !== me() && (u.username.includes(q) || u.nickname.includes(q))).map(u => ({ ...u, manager: false, invited: false })));
+      }
+      if (route === "plan-requests" && method === "POST") {
+        const invite = { id: `inv-${Date.now()}`, kind: "plan_for", readerId: `r-${body.userId}`, fromUserId: me(), toUserId: body.userId, status: "pending", createdAt: iso(), expiresAt: iso() };
+        if (!db.readers.some(r => r.id === invite.readerId)) {
+          db.readers.push({ id: invite.readerId, kind: "self", name: userName(body.userId), color: "green", birthYear: null, selfUserId: body.userId, ownerId: body.userId, version: 1, createdAt: iso() });
+        }
+        db.invites.push(invite);
+        return ok(inviteDto(invite), 201);
+      }
+      if (parts[0] === "invites") {
+        const invite = db.invites.find(i => i.id === parts[1] && i.status === "pending");
+        if (!invite) return fail(404, "邀请不存在或已失效");
+        if (parts[2] === "accept") {
+          invite.status = "accepted";
+          const grantee = invite.kind === "plan_for" ? invite.fromUserId : invite.toUserId;
+          db.managers.push({ readerId: invite.readerId, userId: grantee, role: "manager", joinedAt: iso() });
+          bump(invite.readerId);
+          return ok(readerDto(db.readers.find(r => r.id === invite.readerId)));
+        }
+        invite.status = parts[2] === "decline" ? "declined" : "cancelled";
+        return ok(null, 204);
+      }
+      if (parts[0] !== "readers") return fail(404, "未知接口");
+      const reader = db.readers.find(r => r.id === parts[1]);
+      if (!reader || !isManager(reader.id)) return fail(404, "读者不存在或你已不是管理人");
+      const sub = parts[2];
+      if (!sub) {
+        if (method === "PATCH") {
+          Object.assign(reader, body);
+          bump(reader.id);
+          return ok(readerDto(reader));
+        }
+        if (method === "DELETE") {
+          db.readers = db.readers.filter(r => r.id !== reader.id);
+          db.managers = db.managers.filter(m => m.readerId !== reader.id);
+          return ok(null, 204);
+        }
+      }
+      if (sub === "snapshot") return ok(snapshot(reader));
+      if (sub === "logs" && method === "GET") {
+        const year = query.get("year");
+        return ok({ year: Number(year), logs: snapshot(reader).logs.filter(l => l.readOn.startsWith(`${year}-`)) });
+      }
+      if (sub === "invites" && method === "POST") {
+        for (const userId of body.userIds) {
+          db.invites.push({ id: `inv-${Date.now()}-${userId}`, kind: "manage", readerId: reader.id, fromUserId: me(), toUserId: userId, status: "pending", createdAt: iso(), expiresAt: iso() });
+        }
+        bump(reader.id);
+        return ok(db.invites.filter(i => i.readerId === reader.id && i.status === "pending").map(inviteDto), 201);
+      }
+      if (sub === "managers" && method === "DELETE") {
+        db.managers = db.managers.filter(m => !(m.readerId === reader.id && m.userId === parts[3]));
+        bump(reader.id);
+        return ok(null, 204);
+      }
+      const tables = { books: "books", plans: "plans", logs: "logs" };
+      const table = tables[sub];
+      if (!table) return fail(404, "未知接口");
+      if (method === "POST") {
+        const row = { ...body, readerId: reader.id, createdBy: me(), createdAt: iso(), updatedAt: iso() };
+        if (table === "books") Object.assign(row, { author: body.author ?? "", totalPages: body.totalPages ?? null, category: body.category ?? "other", status: body.status ?? "want", startedOn: body.startedOn ?? null, finishedOn: body.finishedOn ?? (body.status === "finished" ? day() : null), rating: body.rating ?? null, review: body.review ?? "", cover: body.cover ?? null });
+        if (table === "plans") Object.assign(row, { books: body.books ?? [], note: body.note ?? "" });
+        if (table === "logs") {
+          const book = db.books.find(b => b.id === body.bookId && b.readerId === reader.id);
+          Object.assign(row, { bookId: book?.id ?? null, bookTitle: book?.title ?? "", recordedBy: me(), pageTo: body.pageTo ?? null, note: body.note ?? "" });
+          delete row.finishBook;
+          if (book && body.finishBook) Object.assign(book, { status: "finished", finishedOn: body.readOn });
+          else if (book && book.status === "want") Object.assign(book, { status: "reading", startedOn: body.readOn });
+          activity(reader.id, book ? `记录了阅读《${book.title}》${body.minutes} 分钟` : `记录了自由阅读 ${body.minutes} 分钟`);
+        }
+        db[table].push(row);
+        return ok(bump(reader.id), 201);
+      }
+      const row = db[table].find(r => r.id === parts[3] && r.readerId === reader.id);
+      if (!row) return fail(404, "不存在");
+      if (method === "PATCH") {
+        Object.assign(row, body, { updatedAt: iso() });
+        if (table === "books" && body.status === "finished" && !row.finishedOn) row.finishedOn = day();
+        return ok(bump(reader.id));
+      }
+      if (method === "DELETE") {
+        db[table] = db[table].filter(r => r !== row);
+        return ok(bump(reader.id));
+      }
+      return fail(405, "不支持");
+    };
+    return {
+      db,
+      status: () => {
+        const cloud = state.cloud.mode === "cloud" && state.cloud.loggedIn;
+        return {
+          cloud,
+          userId: cloud ? me() : "",
+          userName: cloud ? userName(me()) : "",
+          online: cloud && !db.offline,
+          supported: cloud && !db.offline && db.supported
+        };
+      },
+      api: ({ method, path, body }) => {
+        if (db.offline) throw new Error("网络请求失败");
+        return handle(method, path, JSON.parse(JSON.stringify(body ?? {})));
+      },
+      emitChange: (readerId, kind = "data") =>
+        emit("reading-changed", { readerId, version: (db.readers.find(r => r.id === readerId)?.version ?? 0) + 1, kind })
+    };
+  })();
   // 扫码登录（v3.2.7）：测试往 `qr.queue` 里放状态，轮询依次取出；队列为空时等一会儿再原样返回。
   const qr = { queue: [], started: 0, cancelled: [] };
   const emit = (event, payload) => {
@@ -1194,7 +1422,7 @@
     }),
     cloud_test_connection: () => ({
       status: "ok",
-      version: "3.2.13",
+      version: "3.2.14",
       schemaVersion: "3.0.0",
       syncFeatures: ["task.reminderOffsets", "recurring.repeatOptions", "time.sessions", "task.note"],
       authFeatures: ["auth.qr"]
@@ -1432,6 +1660,10 @@
       workbench.updatedAt = new Date().toISOString();
       return { favorites: workbench.favorites, updatedAt: workbench.updatedAt };
     },
+    reading_status: () => reading.status(),
+    reading_api: args => reading.api(args),
+    reading_upload_cover: () => ({ sha256: "b".repeat(64), size: 2048, mime: "image/webp", deduplicated: false }),
+    reading_cover: () => new ArrayBuffer(0),
     inventory_status: () => inventory.status(),
     inventory_api: args => inventory.api(args),
     inventory_upload_photo: () => ({ sha256: "a".repeat(64), size: 1024, mime: "image/webp", deduplicated: false }),
@@ -1463,7 +1695,7 @@
     list_backups: () => ({ backups: [], dir: "" }),
     create_backup_now: () => null,
     open_backup_dir: () => null,
-    "plugin:app|version": () => "3.2.13",
+    "plugin:app|version": () => "3.2.14",
     "plugin:app|name": () => "任务提醒",
     "plugin:event|listen": ({ event, handler }) => {
       const list = listeners.get(event) ?? [];
@@ -1492,7 +1724,7 @@
     admin_list_releases: () => state.releases,
     admin_pick_release_file: () => ({
       path: "/mock/任务提醒_3.2.5_x64_zh-CN.msi",
-      fileName: "任务提醒_3.2.13_x64_zh-CN.msi", fileSize: 2048, guessedVersion: "3.2.13"
+      fileName: "任务提醒_3.2.14_x64_zh-CN.msi", fileSize: 2048, guessedVersion: "3.2.14"
     }),
     admin_upload_release: ({ upload }) => {
       const release = {
@@ -1531,6 +1763,7 @@
     chat_upload_bytes: bytes => uploadChatFile("截图.png", bytes?.length ?? 100),
     chat_file_bytes: ({ thumbnail }) => Uint8Array.from(atob((thumbnail ? chat.thumbnail : chat.png) ?? PNG_BASE64), char => char.charCodeAt(0)).buffer,
     chat_save_file: ({ name }) => `C:/Users/me/Downloads/${name}`,
+    chat_copy_image: () => null,
     chat_reveal_file: () => null,
     chat_list_contacts: () => chat.contacts,
     chat_list_conversations: () => chat.conversations.map(chatSummary),
@@ -1683,7 +1916,7 @@
     "save_settings"
   ]);
 
-  window.__TAURI_MOCK__ = { state, calls, emit, setUpdaterStatus, chat, qr, workbench, inventory };
+  window.__TAURI_MOCK__ = { state, calls, emit, setUpdaterStatus, chat, qr, workbench, inventory, reading };
   window.__TAURI_INTERNALS__ = {
     metadata: {
       currentWindow: { label: "main" },

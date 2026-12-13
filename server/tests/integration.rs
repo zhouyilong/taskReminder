@@ -7,6 +7,7 @@ mod chat;
 mod console;
 mod inventory;
 mod qr_login;
+mod reading;
 mod refresh_grace;
 mod sync_compat;
 mod updates;
@@ -72,6 +73,9 @@ async fn setup_test_app() -> Option<TestApp> {
     for sql in [
         "DELETE FROM inventory_spaces",
         "DELETE FROM inventory_files",
+        // 阅读成长（v3.2.14）：读者级联删除书、计划、记录等；封面记录单独清空。
+        "DELETE FROM reading_readers",
+        "DELETE FROM reading_files",
     ] {
         sqlx::query(sql).execute(&pool).await.unwrap();
     }
@@ -137,6 +141,8 @@ async fn setup_test_app() -> Option<TestApp> {
         inventory_photo_max_bytes: 256 * 1024,
         inventory_trash_days: 30,
         inventory_activity_retention_days: 365,
+        reading_enabled: true,
+        reading_files_storage_dir: storage.path().join("reading-files"),
     };
     ensure_initial_admin(&pool, &config)
         .await
