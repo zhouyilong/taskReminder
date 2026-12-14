@@ -12,16 +12,6 @@
       <div v-if="qrSupported" class="tabs auth-tabs" role="tablist" aria-label="登录方式">
         <button
           class="tab"
-          :class="{ 'is-active': method === 'password' }"
-          type="button"
-          role="tab"
-          :aria-selected="method === 'password'"
-          @click="method = 'password'"
-        >
-          账号密码
-        </button>
-        <button
-          class="tab"
           :class="{ 'is-active': method === 'qr' }"
           type="button"
           role="tab"
@@ -30,9 +20,21 @@
         >
           扫码登录
         </button>
+        <button
+          class="tab"
+          :class="{ 'is-active': method === 'password' }"
+          type="button"
+          role="tab"
+          :aria-selected="method === 'password'"
+          @click="method = 'password'"
+        >
+          账号密码
+        </button>
       </div>
 
-      <template v-if="method === 'qr'">
+      <p v-if="checking" class="muted auth-loading" role="status">正在加载…</p>
+
+      <template v-else-if="method === 'qr'">
         <QrLoginPanel ref="qrPanel" @authorized="finishQr" />
         <p class="faint auth-foot">用已登录的任务提醒手机 App 扫码，在手机上确认后自动登录。</p>
       </template>
@@ -75,9 +77,11 @@ const password = ref("");
 const error = ref("");
 const submitting = ref(false);
 
-// 登录方式（v3.2.7）：服务端在健康接口声明 `auth.qr` 时才显示“扫码登录”。
+// 登录方式（v3.2.7）：服务端在健康接口声明 `auth.qr` 时才显示“扫码登录”；
+// v3.2.15 起支持时默认扫码，每次打开登录页都从扫码开始（不记住上次的选择）。
 const method = ref<"password" | "qr">("password");
 const qrSupported = ref(false);
+const checking = ref(true);
 const qrPanel = ref<InstanceType<typeof QrLoginPanel> | null>(null);
 
 onMounted(async () => {
@@ -86,6 +90,8 @@ onMounted(async () => {
   } catch {
     qrSupported.value = false;
   }
+  if (qrSupported.value) method.value = "qr";
+  checking.value = false;
 });
 
 async function enter() {
@@ -176,6 +182,12 @@ async function finishQr(response: AuthTokenResponse) {
 
 .auth-tabs .tab {
   flex: 1;
+}
+
+.auth-loading {
+  margin: 0;
+  padding: 48px 0;
+  text-align: center;
 }
 
 .auth-submit {

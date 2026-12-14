@@ -220,8 +220,12 @@ const handleShortcut = (event: KeyboardEvent) => {
       activeTab.value = action.tab;
       break;
     case "new":
-    case "search":
       void focusShortcutTarget(action.type);
+      break;
+    case "search":
+      // 先让当前视图准备（如聊天左栏收起时展开，v3.2.15），下一帧再找搜索框。
+      window.dispatchEvent(new CustomEvent<ShortcutAction>(VIEW_SHORTCUT_EVENT, { detail: action }));
+      void nextTick().then(() => focusShortcutTarget("search"));
       break;
     case "palette":
       openSearch();

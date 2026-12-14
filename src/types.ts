@@ -770,9 +770,12 @@ export interface LocalApiConfig {
   allowDelete: boolean;
   /** 物品收纳的访问范围（v3.2.10）：none 不允许、personal 仅个人空间、all 个人空间和家庭。 */
   inventoryScope: LocalApiInventoryScope;
+  /** 阅读成长的访问范围（v3.2.15）：none 不允许、self 仅我自己、all 我管理的全部读者。 */
+  readingScope: LocalApiReadingScope;
 }
 
 export type LocalApiInventoryScope = "none" | "personal" | "all";
+export type LocalApiReadingScope = "none" | "self" | "all";
 
 export interface LocalApiStatus extends LocalApiConfig {
   running: boolean;

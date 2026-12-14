@@ -9,6 +9,7 @@ use serde_json::{json, Map, Value};
 
 use super::inventory::{self as inventory_tools, InventoryTools};
 use super::query::{self, ParsedQuery, StatusFilter, TaskFilter};
+use super::reading::ReadingTools;
 use crate::kinds::{RepeatMode, TaskStatus};
 use crate::models::{LocalApiConfig, RecurringTask, RepeatOptions, Task};
 use crate::time;
@@ -114,6 +115,10 @@ pub trait Backend: Send + Sync {
     fn inventory(&self) -> Option<&InventoryTools> {
         None
     }
+    /// 阅读成长工具（v3.2.15）；测试用的后端没有时为 None。
+    fn reading(&self) -> Option<&ReadingTools> {
+        None
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -128,11 +133,17 @@ pub fn is_inventory_tool(name: &str) -> bool {
     name.starts_with("inventory_")
 }
 
-/// 工具在当前设置下是否可用（读写权限 + 物品收纳范围）。
+/// 阅读成长的工具都以 `reading_` 开头，另受访问范围控制（v3.2.15）。
+pub fn is_reading_tool(name: &str) -> bool {
+    name.starts_with("reading_")
+}
+
+/// 工具在当前设置下是否可用（读写权限 + 物品收纳 / 阅读成长范围）。
 fn tool_allowed(name: &str, access: Access, config: &LocalApiConfig) -> bool {
     access.allowed(config)
         && (!is_inventory_tool(name)
             || config.inventory_scope != crate::models::InventoryScope::None)
+        && (!is_reading_tool(name) || config.reading_scope != crate::models::ReadingScope::None)
 }
 
 impl Access {
@@ -642,7 +653,256 @@ fn tool_defs() -> Vec<ToolDef> {
                 )
             },
         },
+        // ---- 阅读成长（v3.2.15，受“阅读成长”访问范围控制） ----
+        ToolDef {
+            name: "reading_list_readers",
+            title: "阅读成长：读者",
+            description: "列出可访问的读者（我、孩子等代管读者）：ID、名称、今天读了多少分钟、连续阅读天数。其他阅读工具的 readerId 从这里取（省略时为“我”，也可直接写读者名称）。",
+            access: Access::Read,
+            schema: || object_schema(Map::new(), &[]),
+        },
+        ToolDef {
+            name: "reading_overview",
+            title: "阅读成长：概况",
+            description: "某位读者的阅读概况：今天 / 本周 / 本月的分钟与天数、连续天数、在读的书（读到第几页）、进行中的计划与进度（落后几天、落后几本或超前几天）、最近 10 条记录。回答“这周读书达标了吗”时先用它。",
+            access: Access::Read,
+            schema: || object_schema(reader_field(), &[]),
+        },
+        ToolDef {
+            name: "reading_list_books",
+            title: "阅读成长：书架",
+            description: "列出书架上的书：分类、状态（想读 / 在读 / 读完 / 放弃）、页数与读到第几页、开始 / 读完日期、评分、短评。",
+            access: Access::Read,
+            schema: || {
+                object_schema(
+                    with(
+                        reader_field(),
+                        json!({
+                            "status": { "type": "string", "description": "只看这个状态：想读 / 在读 / 读完 / 放弃（或 want / reading / finished / abandoned）" },
+                            "query": { "type": "string", "description": "按书名或作者筛选" },
+                            "limit": { "type": "integer", "minimum": 1, "maximum": 200, "description": "最多返回几本，默认 50" }
+                        }),
+                    ),
+                    &[],
+                )
+            },
+        },
+        ToolDef {
+            name: "reading_list_logs",
+            title: "阅读成长：阅读记录",
+            description: "列出某段日期的阅读记录（默认最近 30 天），附合计分钟与天数；可只看某本书。",
+            access: Access::Read,
+            schema: || {
+                object_schema(
+                    with(
+                        with(reader_field(), book_ref_fields()),
+                        json!({
+                            "from": { "type": "string", "description": "开始日期 YYYY-MM-DD（默认 to 往前 30 天）" },
+                            "to": { "type": "string", "description": "结束日期 YYYY-MM-DD（默认今天）" },
+                            "limit": { "type": "integer", "minimum": 1, "maximum": 200, "description": "最多返回几条，默认 50（合计仍按全部记录算）" }
+                        }),
+                    ),
+                    &[],
+                )
+            },
+        },
+        ToolDef {
+            name: "reading_list_plans",
+            title: "阅读成长：计划",
+            description: "列出读书计划与进度（与阅读成长界面同一算法：只按已过去的天数比较，今天还没读不算落后）。默认只列进行中和未开始的。",
+            access: Access::Read,
+            schema: || {
+                object_schema(
+                    with(
+                        reader_field(),
+                        json!({ "includeEnded": { "type": "boolean", "description": "也列出已结束的计划，默认 false" } }),
+                    ),
+                    &[],
+                )
+            },
+        },
+        ToolDef {
+            name: "reading_stats",
+            title: "阅读成长：年度统计",
+            description: "某一年每月的阅读分钟与天数、全年合计，以及当年读完的书。",
+            access: Access::Read,
+            schema: || {
+                object_schema(
+                    with(
+                        reader_field(),
+                        json!({ "year": { "type": "integer", "description": "年份，默认今年" } }),
+                    ),
+                    &[],
+                )
+            },
+        },
+        ToolDef {
+            name: "reading_add_log",
+            title: "阅读成长：记一次阅读",
+            description: "记录一次阅读（如“今天读了 30 分钟《小王子》读到 80 页”）。书用 bookTitle 或 bookId，不写为自由阅读；书不在书架上时会报错并列出相近的书，请先用 reading_add_book 加入书架。最多补记 30 天内的。共同管理人能在动态里看到“经本地 AI”。",
+            access: Access::Write,
+            schema: || {
+                object_schema(
+                    with(
+                        with(reader_field(), book_ref_fields()),
+                        json!({
+                            "minutes": { "type": "integer", "minimum": 1, "maximum": 600, "description": "阅读分钟数" },
+                            "readOn": { "type": "string", "description": "阅读日期 YYYY-MM-DD，默认今天" },
+                            "pageTo": { "type": "integer", "minimum": 1, "description": "读到第几页" },
+                            "note": { "type": "string", "description": "感想（最多 500 字）" },
+                            "together": { "type": "boolean", "description": "亲子共读" },
+                            "finishBook": { "type": "boolean", "description": "同时把这本书标记为读完" },
+                            "requestId": { "type": "string", "description": REQUEST_ID }
+                        }),
+                    ),
+                    &["minutes"],
+                )
+            },
+        },
+        ToolDef {
+            name: "reading_update_log",
+            title: "阅读成长：修改阅读记录",
+            description: "修改一条阅读记录，只改传了的字段（pageTo 传 null 清除；bookId 传 null 改为自由阅读）。只有记录人或读者的所有人能改。",
+            access: Access::Write,
+            schema: || {
+                object_schema(
+                    with(
+                        with(reader_field(), book_ref_fields()),
+                        json!({
+                            "logId": { "type": "string", "description": "记录 ID（见 reading_list_logs）" },
+                            "minutes": { "type": "integer", "minimum": 1, "maximum": 600 },
+                            "readOn": { "type": "string", "description": "YYYY-MM-DD" },
+                            "pageTo": { "type": ["integer", "null"] },
+                            "note": { "type": "string" },
+                            "together": { "type": "boolean" }
+                        }),
+                    ),
+                    &["logId"],
+                )
+            },
+        },
+        ToolDef {
+            name: "reading_delete_log",
+            title: "阅读成长：删除阅读记录",
+            description: "删除一条记错的阅读记录（直接删除，不能恢复）。删除前请先向用户确认。只有记录人或读者的所有人能删。",
+            access: Access::Delete,
+            schema: || {
+                object_schema(
+                    with(
+                        reader_field(),
+                        json!({ "logId": { "type": "string", "description": "记录 ID（见 reading_list_logs）" } }),
+                    ),
+                    &["logId"],
+                )
+            },
+        },
+        ToolDef {
+            name: "reading_add_book",
+            title: "阅读成长：加入书架",
+            description: "把一本书加入读者的书架。书架上已有同名的书时会提示，不重复添加。",
+            access: Access::Write,
+            schema: || {
+                object_schema(
+                    with(
+                        with(reader_field(), book_fields()),
+                        json!({
+                            "title": { "type": "string", "description": "书名（最多 60 字）" },
+                            "requestId": { "type": "string", "description": REQUEST_ID }
+                        }),
+                    ),
+                    &["title"],
+                )
+            },
+        },
+        ToolDef {
+            name: "reading_update_book",
+            title: "阅读成长：修改书",
+            description: "修改书的信息，只改传了的字段。改成“读完”且没给 finishedOn 时为今天；totalPages、rating、startedOn、finishedOn 传 null 清除。",
+            access: Access::Write,
+            schema: || {
+                object_schema(
+                    with(
+                        with(with(reader_field(), book_ref_fields()), book_fields()),
+                        json!({ "title": { "type": "string", "description": "新书名" } }),
+                    ),
+                    &[],
+                )
+            },
+        },
+        ToolDef {
+            name: "reading_create_plan",
+            title: "阅读成长：新建计划",
+            description: "新建读书计划。period 为 week（本周一到周日）/ month（本月）/ custom（自定义，默认 30 天）；省略日期时按周期取当前这一期。名称省略时自动生成（如“12 月阅读计划”）。目标可设每日分钟、每周天数与书单。",
+            access: Access::Write,
+            schema: || {
+                object_schema(
+                    with(
+                        with(reader_field(), plan_fields()),
+                        json!({ "requestId": { "type": "string", "description": REQUEST_ID } }),
+                    ),
+                    &[],
+                )
+            },
+        },
+        ToolDef {
+            name: "reading_update_plan",
+            title: "阅读成长：修改计划",
+            description: "修改读书计划，只改传了的字段；dailyMinutes、weeklyDays 传 null 清除；bookIds / bookTitles 为整体替换书单。",
+            access: Access::Write,
+            schema: || {
+                object_schema(
+                    with(
+                        with(reader_field(), plan_fields()),
+                        json!({ "planId": { "type": "string", "description": "计划 ID（见 reading_list_plans）" } }),
+                    ),
+                    &["planId"],
+                )
+            },
+        },
     ]
+}
+
+fn reader_field() -> Map<String, Value> {
+    json!({
+        "readerId": { "type": "string", "description": "读者 ID 或名称（见 reading_list_readers），省略为“我”" }
+    })
+    .as_object()
+    .cloned()
+    .unwrap_or_default()
+}
+
+fn book_ref_fields() -> Value {
+    json!({
+        "bookId": { "type": ["string", "null"], "description": "书 ID（见 reading_list_books）" },
+        "bookTitle": { "type": "string", "description": "按书名找书（忽略书名号）；有多本匹配时会报错并列出候选" }
+    })
+}
+
+fn book_fields() -> Value {
+    json!({
+        "author": { "type": "string", "description": "作者" },
+        "totalPages": { "type": ["integer", "null"], "minimum": 1, "description": "总页数" },
+        "category": { "type": "string", "description": "分类：绘本、童书、文学、科普、历史、社科、成长、外语、教辅、其他" },
+        "status": { "type": "string", "description": "状态：想读（默认）/ 在读 / 读完 / 放弃" },
+        "startedOn": { "type": ["string", "null"], "description": "开始日期 YYYY-MM-DD" },
+        "finishedOn": { "type": ["string", "null"], "description": "读完日期 YYYY-MM-DD" },
+        "rating": { "type": ["integer", "null"], "minimum": 1, "maximum": 5, "description": "评分 1–5" },
+        "review": { "type": "string", "description": "短评（最多 500 字）" }
+    })
+}
+
+fn plan_fields() -> Value {
+    json!({
+        "title": { "type": "string", "description": "计划名称（最多 40 字）" },
+        "period": { "type": "string", "enum": ["week", "month", "custom"], "description": "周期，默认 week" },
+        "startDate": { "type": "string", "description": "开始日期 YYYY-MM-DD" },
+        "endDate": { "type": "string", "description": "结束日期 YYYY-MM-DD（最长 366 天）" },
+        "dailyMinutes": { "type": ["integer", "null"], "minimum": 1, "maximum": 600, "description": "每日阅读分钟目标" },
+        "weeklyDays": { "type": ["integer", "null"], "minimum": 1, "maximum": 7, "description": "每周至少读几天" },
+        "bookIds": { "type": "array", "items": { "type": "string" }, "description": "书单（书 ID）" },
+        "bookTitles": { "type": "array", "items": { "type": "string" }, "description": "书单（书名，须已在书架上）" },
+        "note": { "type": "string", "description": "备注" }
+    })
 }
 
 /// 照片参数（v3.2.12）：本机图片路径、data 地址，或 { path } / { data } 对象。
@@ -737,6 +997,11 @@ impl Dispatcher {
                 "已在“设置 → AI 与本地接口”中关闭了物品收纳的访问".to_string(),
             ));
         }
+        if is_reading_tool(name) && config.reading_scope == crate::models::ReadingScope::None {
+            return Err(ToolError::Forbidden(
+                "已在“设置 → AI 与本地接口”中关闭了阅读成长的访问".to_string(),
+            ));
+        }
         if !access.allowed(config) {
             return Err(ToolError::Forbidden(match access {
                 Access::Delete => "已在“设置 → AI 与本地接口”中关闭了“允许删除”".to_string(),
@@ -762,6 +1027,11 @@ impl Dispatcher {
                 .inventory()
                 .ok_or_else(|| ToolError::Unavailable("物品收纳暂不可用".to_string()))?
                 .run(config.inventory_scope, name, &args)?
+        } else if is_reading_tool(name) {
+            self.backend
+                .reading()
+                .ok_or_else(|| ToolError::Unavailable("阅读成长暂不可用".to_string()))?
+                .run(config.reading_scope, name, &args)?
         } else {
             self.run(name, &args)?
         };
@@ -1541,14 +1811,39 @@ pub(crate) mod tests {
     fn definitions_follow_permissions() {
         // 默认不开放物品收纳：不列出 inventory_ 工具。
         let default = definitions(&config());
-        assert!(default
-            .iter()
-            .all(|t| !t["name"].as_str().unwrap().starts_with("inventory_")));
+        assert!(default.iter().all(|t| {
+            let name = t["name"].as_str().unwrap();
+            !name.starts_with("inventory_") && !name.starts_with("reading_")
+        }));
         let all = definitions(&LocalApiConfig {
             inventory_scope: crate::models::InventoryScope::All,
+            reading_scope: crate::models::ReadingScope::All,
             ..config()
         });
         assert_eq!(all.len(), tool_defs().len());
+        // 阅读成长（v3.2.15）：只读时 6 个，允许修改不允许删除时 12 个（只有删记录是删除级）。
+        let reading = |config: LocalApiConfig| {
+            definitions(&config)
+                .iter()
+                .filter(|t| t["name"].as_str().unwrap().starts_with("reading_"))
+                .count()
+        };
+        assert_eq!(
+            reading(LocalApiConfig {
+                reading_scope: crate::models::ReadingScope::SelfOnly,
+                allow_write: false,
+                ..config()
+            }),
+            6
+        );
+        assert_eq!(
+            reading(LocalApiConfig {
+                reading_scope: crate::models::ReadingScope::All,
+                allow_delete: false,
+                ..config()
+            }),
+            12
+        );
         let inventory_read_only = definitions(&LocalApiConfig {
             inventory_scope: crate::models::InventoryScope::Personal,
             allow_write: false,
@@ -1594,6 +1889,32 @@ pub(crate) mod tests {
             .unwrap_err();
         assert_eq!(err.code(), "unavailable");
         assert_eq!(err.http_status(), 503);
+    }
+
+    #[test]
+    fn reading_tools_need_scope_and_a_backend() {
+        let (dispatcher, _) = dispatcher();
+        let err = dispatcher
+            .call(&config(), "reading_overview", json!({}))
+            .unwrap_err();
+        assert_eq!(err.code(), "forbidden");
+        assert!(err.message().contains("阅读成长"));
+        let scoped = LocalApiConfig {
+            reading_scope: crate::models::ReadingScope::SelfOnly,
+            ..config()
+        };
+        let err = dispatcher
+            .call(&scoped, "reading_overview", json!({}))
+            .unwrap_err();
+        assert_eq!(err.code(), "unavailable");
+        let read_only = LocalApiConfig {
+            allow_write: false,
+            ..scoped
+        };
+        let err = dispatcher
+            .call(&read_only, "reading_add_log", json!({ "minutes": 10 }))
+            .unwrap_err();
+        assert_eq!(err.code(), "forbidden");
     }
 
     #[test]

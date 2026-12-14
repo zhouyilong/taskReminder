@@ -10,6 +10,8 @@ mod inventory;
 mod inventory_photo;
 mod inventory_query;
 mod query;
+mod reading;
+mod reading_query;
 mod tools;
 
 use std::collections::VecDeque;
@@ -310,6 +312,7 @@ mod tests {
             allow_write: true,
             allow_delete: false,
             inventory_scope: crate::models::InventoryScope::Personal,
+            reading_scope: crate::models::ReadingScope::SelfOnly,
         };
         db.save_local_api_config(&config).unwrap();
         assert_eq!(db.load_local_api_config().unwrap(), config);

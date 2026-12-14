@@ -5,6 +5,7 @@ import {
   localApiStatusText,
   localApiToolLabel,
   inventoryScopeHint,
+  readingScopeHint,
   maskToken,
   mcpJsonConfig
 } from "./localApi";
@@ -43,6 +44,16 @@ describe("本地接口设置（v3.2.3）", () => {
     expect(localApiToolLabel("future_tool")).toBe("future_tool");
     expect(localApiToolLabel("inventory_find")).toBe("收纳：找东西");
     expect(localApiToolLabel("inventory_add_photos")).toBe("收纳：添加照片");
+    expect(localApiToolLabel("reading_add_log")).toBe("阅读：记一次阅读");
+  });
+
+  it("阅读成长范围的说明（v3.2.15）", () => {
+    expect(readingScopeHint("none", true, true, null)).toBe("AI 不能访问阅读成长");
+    expect(readingScopeHint("self", false, false, null)).toContain("只能查看我自己的");
+    expect(readingScopeHint("all", true, true, null)).toContain("删除记错的阅读记录");
+    expect(readingScopeHint("all", true, false, null)).not.toContain("删除");
+    expect(readingScopeHint("self", true, true, { cloud: false, online: false, supported: false })).toContain("本地模式");
+    expect(readingScopeHint("all", true, true, { cloud: true, online: true, supported: false })).toContain("不支持阅读成长");
   });
 
   it("物品收纳范围的说明（v3.2.10）", () => {

@@ -54,6 +54,7 @@
           <input
             type="radio"
             name="local-api-inventory-scope"
+            :aria-label="`物品收纳：${option.label}`"
             :value="option.value"
             :checked="status.inventoryScope === option.value"
             :disabled="busy"
@@ -63,6 +64,22 @@
         </label>
       </div>
       <p class="field-hint">{{ inventoryHint }}</p>
+      <div class="form-row compact">
+        <label>阅读成长</label>
+        <label v-for="option in READING_SCOPE_OPTIONS" :key="option.value">
+          <input
+            type="radio"
+            name="local-api-reading-scope"
+            :aria-label="`阅读成长：${option.label}`"
+            :value="option.value"
+            :checked="status.readingScope === option.value"
+            :disabled="busy"
+            @change="setReadingScope(option.value, $event)"
+          />
+          {{ option.label }}
+        </label>
+      </div>
+      <p class="field-hint">{{ readingHint }}</p>
       <div class="form-row compact">
         <label>访问令牌</label>
         <code class="local-api-token">{{ token ? (tokenVisible ? token : maskToken(token)) : "••••••••••••" }}</code>
@@ -107,6 +124,8 @@ import {
   claudeCodeCommand,
   INVENTORY_SCOPE_OPTIONS,
   inventoryScopeHint,
+  READING_SCOPE_OPTIONS,
+  readingScopeHint,
   isValidLocalApiPort,
   localApiStatusText,
   localApiToolLabel,
@@ -114,8 +133,9 @@ import {
   mcpJsonConfig
 } from "../localApi";
 import { useDialogs } from "../composables/useDialogs";
-import type { LocalApiCall, LocalApiConfig, LocalApiInventoryScope, LocalApiStatus } from "../types";
+import type { LocalApiCall, LocalApiConfig, LocalApiInventoryScope, LocalApiReadingScope, LocalApiStatus } from "../types";
 import type { InventoryStatus } from "../workbench/apps/inventory/types";
+import type { ReadingStatus } from "../workbench/apps/reading/types";
 
 const { confirmAction } = useDialogs();
 const status = ref<LocalApiStatus | null>(null);
@@ -134,6 +154,15 @@ const inventoryAvailability = ref<InventoryStatus | null>(null);
 const inventoryHint = computed(() =>
   inventoryScopeHint(status.value?.inventoryScope ?? "none", status.value?.allowWrite ?? false, inventoryAvailability.value)
 );
+const readingAvailability = ref<ReadingStatus | null>(null);
+const readingHint = computed(() =>
+  readingScopeHint(
+    status.value?.readingScope ?? "none",
+    status.value?.allowWrite ?? false,
+    status.value?.allowDelete ?? false,
+    readingAvailability.value
+  )
+);
 const permissionHint = computed(() => {
   if (!status.value?.allowWrite) return "只读：AI 只能查询";
   return status.value.allowDelete ? "可新建、修改、完成与删除" : "可新建、修改与完成，不能删除";
@@ -149,7 +178,8 @@ const configOf = (current: LocalApiStatus): LocalApiConfig => ({
   port: current.port,
   allowWrite: current.allowWrite,
   allowDelete: current.allowDelete,
-  inventoryScope: current.inventoryScope ?? "none"
+  inventoryScope: current.inventoryScope ?? "none",
+  readingScope: current.readingScope ?? "none"
 });
 
 const save = async (patch: Partial<LocalApiConfig>) => {
@@ -182,6 +212,16 @@ const togglePermission = (key: "allowWrite" | "allowDelete") => {
   void save({ [key]: !status.value[key] });
 };
 
+/** 单选框先回到原值，确认后再保存（DOM 已被点选，需手动还原）。 */
+const revertRadio = (event: Event | undefined, name: string, previous: string) => {
+  const input = event?.target as HTMLInputElement | undefined;
+  if (!input) return;
+  input.checked = false;
+  const selector = `input[name="${name}"][value="${previous}"]`;
+  const back = input.form?.querySelector<HTMLInputElement>(selector) ?? document.querySelector<HTMLInputElement>(selector);
+  if (back) back.checked = true;
+};
+
 /** 物品收纳范围：打开家庭访问前先确认（家人的物品也会被 AI 读取）。 */
 const setInventoryScope = (scope: LocalApiInventoryScope, event?: Event) => {
   if (!status.value || status.value.inventoryScope === scope) return;
@@ -189,21 +229,31 @@ const setInventoryScope = (scope: LocalApiInventoryScope, event?: Event) => {
     void save({ inventoryScope: scope });
     return;
   }
-  // 单选框先回到原值，确认后再保存（DOM 已被点选，需手动还原）。
-  const previous = status.value.inventoryScope;
-  const input = event?.target as HTMLInputElement | undefined;
-  if (input) {
-    input.checked = false;
-    const back = input.form?.querySelector<HTMLInputElement>(`input[name="local-api-inventory-scope"][value="${previous}"]`)
-      ?? document.querySelector<HTMLInputElement>(`input[name="local-api-inventory-scope"][value="${previous}"]`);
-    if (back) back.checked = true;
-  }
+  revertRadio(event, "local-api-inventory-scope", status.value.inventoryScope);
   confirmAction({
     title: "允许 AI 访问家庭的物品",
     message:
       "家人放进家庭空间的物品，本机连接的 AI 客户端也能读取，并可能发送给 AI 服务提供方。允许修改时，AI 的改动会记在你的名下，并在动态中标注“经本地 AI”。继续吗？",
     action: async () => {
       await save({ inventoryScope: "all" });
+    }
+  });
+};
+
+/** 阅读成长范围（v3.2.15）：打开“我管理的全部读者”前先确认（孩子等代管读者的数据也会被 AI 读取）。 */
+const setReadingScope = (scope: LocalApiReadingScope, event?: Event) => {
+  if (!status.value || status.value.readingScope === scope) return;
+  if (scope !== "all") {
+    void save({ readingScope: scope });
+    return;
+  }
+  revertRadio(event, "local-api-reading-scope", status.value.readingScope ?? "none");
+  confirmAction({
+    title: "允许 AI 访问全部读者的阅读数据",
+    message:
+      "孩子等代管读者的阅读数据，本机连接的 AI 客户端也能读取，并可能发送给 AI 服务提供方。允许修改时，AI 的改动会记在你的名下，共同管理人能在动态中看到“经本地 AI”。继续吗？",
+    action: async () => {
+      await save({ readingScope: "all" });
     }
   });
 };
@@ -276,6 +326,11 @@ onMounted(async () => {
     inventoryAvailability.value = await api.inventoryStatus();
   } catch {
     inventoryAvailability.value = null;
+  }
+  try {
+    readingAvailability.value = await api.readingStatus();
+  } catch {
+    readingAvailability.value = null;
   }
   try {
     calls.value = await api.listLocalApiCalls();

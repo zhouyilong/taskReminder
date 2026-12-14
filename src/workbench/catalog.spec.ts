@@ -11,6 +11,11 @@ import {
   resolveOpenMode,
   normalizeFavorites,
   openAppTab,
+  DEFAULT_MAX_TABS,
+  normalizeMaxTabs,
+  touchTab,
+  trimTabs,
+  withOpenMode,
   pushRecent,
   resolveFavorites,
   searchApps,
@@ -106,11 +111,39 @@ describe("工作台目录（v3.2.8）", () => {
     expect(pushRecent(["a", "b", "c", "d", "e", "f"], "c")).toEqual(["c", "a", "b", "d", "e", "f"]);
     expect(pushRecent(["a", "b", "c", "d", "e", "f"], "g")).toEqual(["g", "a", "b", "c", "d", "e"]);
     expect(openAppTab(["a"], "a")).toEqual(["a"]);
-    expect(openAppTab(["a", "b", "c", "d", "e", "f"], "g")).toEqual(["b", "c", "d", "e", "f", "g"]);
+    expect(openAppTab(["a", "b", "c", "d", "e", "f"], "g", 6)).toEqual(["b", "c", "d", "e", "f", "g"]);
     expect(nextActiveAfterClose(["a", "b", "c"], "b", "b")).toBe("c");
     expect(nextActiveAfterClose(["a", "b", "c"], "c", "c")).toBe("b");
     expect(nextActiveAfterClose(["a"], "a", "a")).toBeNull();
     expect(nextActiveAfterClose(["a", "b"], "a", "b")).toBe("b");
+  });
+});
+
+describe("标签上限（v3.2.15）", () => {
+  it("默认 3 个，超出时关掉最久没用的", () => {
+    expect(DEFAULT_MAX_TABS).toBe(3);
+    // a 刚用过，b 最久没用：打开 d 时关掉 b。
+    expect(openAppTab(["a", "b", "c"], "d", 3, ["a", "c", "b"])).toEqual(["a", "c", "d"]);
+    // 没有使用记录的视为最久没用，同样没有记录时关先打开的。
+    expect(openAppTab(["a", "b", "c"], "d", 3, ["a"])).toEqual(["a", "c", "d"]);
+    expect(openAppTab(["a", "b"], "c", 3, [])).toEqual(["a", "b", "c"]);
+    expect(openAppTab(["a"], "b", 1, ["a"])).toEqual(["b"]);
+  });
+
+  it("调小上限时保留当前标签与最近用过的", () => {
+    expect(trimTabs(["a", "b", "c", "d"], 2, ["c", "a", "d", "b"], "b")).toEqual(["b", "c"]);
+    expect(trimTabs(["a", "b"], 6, [], null)).toEqual(["a", "b"]);
+    expect(trimTabs(["a", "b"], 0, ["b", "a"], null)).toEqual(["b"]);
+  });
+
+  it("记录使用顺序与规范化上限", () => {
+    expect(touchTab(["a", "b", "c"], "c")).toEqual(["c", "a", "b"]);
+    expect(touchTab([], "x")).toEqual(["x"]);
+    expect(normalizeMaxTabs(4)).toBe(4);
+    expect(normalizeMaxTabs(0)).toBe(DEFAULT_MAX_TABS);
+    expect(normalizeMaxTabs(7)).toBe(DEFAULT_MAX_TABS);
+    expect(normalizeMaxTabs("3")).toBe(DEFAULT_MAX_TABS);
+    expect(normalizeMaxTabs(2.5)).toBe(DEFAULT_MAX_TABS);
   });
 });
 
@@ -121,10 +154,17 @@ describe("子应用打开方式（v3.2.12）", () => {
     expect(resolveOpenMode("inventory", { inventory: "tab" })).toBe("tab");
   });
 
-  it("只保留可配置应用的合法值", () => {
-    expect(normalizeOpenModes({ inventory: "tab", json: "window", other: 1 })).toEqual({ inventory: "tab" });
+  it("所有应用都能设置，只保留合法值（v3.2.15）", () => {
+    expect(normalizeOpenModes({ inventory: "tab", json: "window", other: 1 })).toEqual({ inventory: "tab", json: "window" });
     expect(normalizeOpenModes({ inventory: "popup" })).toEqual({});
     expect(normalizeOpenModes(null)).toEqual({});
     expect(normalizeOpenModes(["tab"])).toEqual({});
+  });
+
+  it("与默认值相同时不保存", () => {
+    expect(withOpenMode({}, "inventory", "tab")).toEqual({ inventory: "tab" });
+    expect(withOpenMode({ inventory: "tab" }, "inventory", "window")).toEqual({});
+    expect(withOpenMode({}, "json", "tab")).toEqual({});
+    expect(withOpenMode({}, "json", "window")).toEqual({ json: "window" });
   });
 });

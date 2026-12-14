@@ -8,7 +8,7 @@ test("本地接口：物品收纳访问范围默认不允许，开放家庭时�
   const section = app.locator("#local-api-settings");
   await section.getByText("启用本地接口").click();
   await expect(section).toContainText("运行中");
-  await expect(section.getByRole("radio", { name: "不允许" })).toBeChecked();
+  await expect(section.getByRole("radio", { name: "物品收纳：不允许" })).toBeChecked();
   await expect(section).toContainText("AI 不能访问物品收纳");
 
   // 仅个人空间：直接保存（本地模式下提示暂不可用）。

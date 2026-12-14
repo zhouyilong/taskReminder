@@ -57,6 +57,10 @@
           <input v-model="query" data-shortcut="search" class="input" placeholder="搜索应用（Ctrl+F）" aria-label="搜索应用" />
         </div>
         <button type="button" class="button secondary" @click="favoritesOpen = true">管理常用</button>
+        <button type="button" class="button secondary wb-settings-btn" aria-label="工作台设置" title="工作台设置：标签数量与各应用的打开方式" @click="settingsOpen = true">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="GEAR" /><circle cx="12" cy="12" r="3" /></svg>
+          设置
+        </button>
       </div>
 
       <p v-if="loadError" class="wb-notice" :class="{ 'is-error': !catalog }">
@@ -172,6 +176,7 @@
     </div>
 
     <FavoritesManager :open="favoritesOpen" @close="favoritesOpen = false" />
+    <WorkbenchSettings :open="settingsOpen" @close="settingsOpen = false" />
   </div>
 </template>
 
@@ -180,6 +185,7 @@
 import { computed, defineAsyncComponent, onActivated, onMounted, ref, type Component } from "vue";
 import AppIcon from "../components/workbench/AppIcon.vue";
 import FavoritesManager from "../components/workbench/FavoritesManager.vue";
+import WorkbenchSettings from "../components/workbench/WorkbenchSettings.vue";
 import { useCloud } from "../composables/useCloud";
 import { useWorkbench } from "../composables/useWorkbench";
 import { WORKBENCH_APP_LOADERS } from "../workbench/registry";
@@ -189,6 +195,8 @@ defineOptions({ name: "WorkbenchView" });
 
 const POPOUT = "M14 4h6v6M20 4l-9 9M10 5H5v14h14v-5";
 const INLINE = "M4 5h16v14H4zM4 9h16M9 9v10";
+const GEAR =
+  "M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z";
 const STAR = "M12 3l2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3l-5.6 2.9 1.1-6.2L3 9.6l6.2-.9z";
 
 const {
@@ -225,6 +233,7 @@ const {
 const { isCloudMode } = useCloud();
 const cloudMode = computed(() => isCloudMode.value);
 const favoritesOpen = ref(false);
+const settingsOpen = ref(false);
 
 const components = new Map<string, Component>();
 const componentFor = (key: string) => {
@@ -525,6 +534,22 @@ onActivated(() => {
   fill: none;
   stroke: currentColor;
   stroke-width: 1.8;
+  stroke-linejoin: round;
+}
+
+.wb-settings-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.wb-settings-btn svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
   stroke-linejoin: round;
 }
 

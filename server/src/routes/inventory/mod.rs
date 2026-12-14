@@ -60,8 +60,8 @@ pub async fn capture_client_source(
     CLIENT_SOURCE.scope(source, next.run(request)).await
 }
 
-/// 动态说明的来源后缀（经桌面端本地接口写入时为“ · 经本地 AI”）。
-fn source_suffix() -> &'static str {
+/// 动态说明的来源后缀（经桌面端本地接口写入时为“ · 经本地 AI”）；阅读成长共用（v3.2.15）。
+pub(crate) fn source_suffix() -> &'static str {
     let local_api = CLIENT_SOURCE
         .try_with(|source| source.as_deref() == Some("local-api"))
         .unwrap_or(false);

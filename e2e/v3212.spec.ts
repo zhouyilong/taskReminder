@@ -114,12 +114,11 @@ test("物品收纳默认在独立窗口打开，可从卡片在主窗口内打�
   expect(await invokeCalls(page, "open_standalone")).toHaveLength(1);
 });
 
-test("设置里改为主窗口内打开后立即生效并记在本机", async ({ page }) => {
+test("工作台设置里改为主窗口内打开后立即生效并记在本机（v3.2.15 起从主设置移到工作台）", async ({ page }) => {
   const view = await openWorkbench(page);
-  await page.getByRole("button", { name: "设置", exact: true }).click();
-  const modal = page.locator(".modal", { has: page.locator(".modal-header", { hasText: "应用设置" }) });
-  await modal.getByRole("tab", { name: "通用" }).click();
-  const select = modal.getByLabel("物品收纳打开方式");
+  await view.getByRole("button", { name: "工作台设置" }).click();
+  const modal = page.locator(".modal", { has: page.locator(".modal-header", { hasText: "工作台设置" }) });
+  const select = modal.getByLabel("物品收纳的打开方式");
   await expect(select).toHaveValue("window");
   await select.selectOption("tab");
   expect(await page.evaluate(() => localStorage.getItem("workbench.openModes"))).toBe(JSON.stringify({ inventory: "tab" }));

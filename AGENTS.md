@@ -22,7 +22,7 @@
   - 设置分组：`SoftwareUpdateSettings.vue`（软件更新）、`LocalApiSettings.vue`（AI 与本地接口，v3.2.3，改动立即保存）。v3.2.6 起设置弹窗按 `src/settingsTabs.ts` 分页（上次分页存 `localStorage.settingsTab`），外部跳转用 `useSettings().openSettings(分页)`；模板里直接绑定点击事件时要写 `openSettings()`（否则事件对象会被当成分页参数）。
   - 云端与账号：`CloudAuthOverlay.vue`（云端登录拦截层，v3.2.7 起可切换“扫码登录”：`CloudQrLoginPanel.vue` + `QrCode.vue`）、`ModeSwitchModal.vue`（本地/云端切换与合并确认）、`AccountProfileModal.vue`（昵称与改密）、`AdminUsersModal.vue`（管理员账号管理）。
   - 聊天（v3.1.1）：`ChatThread.vue`、`ChatMessageContent.vue`、`ChatContactPicker.vue`、`ChatCreateGroupModal.vue`、`ChatGroupModal.vue`、`ChatSearchPanel.vue`（历史消息搜索，v3.2.4）、`ChatAttachmentView.vue`（图片 / 文件，v3.2.6）、`ChatEmojiPicker.vue`（表情，数据在 `src/emoji.ts`）；样式在 `src/chat.css`（由 `App.vue` 引入）；图片对象 URL 缓存在 `src/chatFileCache.ts`（按 SHA-256 复用，账号切换时清空）。
-  - 工作台（v3.2.8）：`components/workbench/AppIcon.vue`（圆角方块 + `--app-<色>-bg` 色板 + 内置线性图标）、`FavoritesManager.vue`（管理常用）。
+  - 工作台（v3.2.8）：`components/workbench/AppIcon.vue`（圆角方块 + `--app-<色>-bg` 色板 + 内置线性图标）、`FavoritesManager.vue`（管理常用）、`WorkbenchSettings.vue`（工作台设置：标签上限与所有应用的打开方式，v3.2.15）。
   - 更新日志：`ChangelogModal.vue`（v3.2.4，状态在 `useChangelog`，数据由 `src/changelog.ts` 在构建时打包 `docs/release-notes/v*.md`）。
   - 业务控件：`RecurringTodoField.vue`（循环提醒“到点生成便签待办”，v3.2.8）、`MarkdownNoteEditor.vue`（Milkdown Crepe，`card`/`ghost` 两种样式，200ms 防抖，提交前必须先调 `flush()`；`focus()` 将光标移至末尾）、`RecurringFields.vue`、`RecurringEndFields.vue`、`WeekdayPicker.vue`、`TaskBadges.vue`、`TagInput.vue`、`PriorityPicker.vue`、`SmartParseHint.vue`、`ChecklistProgress.vue`、`TaskBatchBar.vue`、`ListBatchBar.vue`、`Pagination.vue`、`StatsBarChart.vue`。
 - **工具与纯函数模块**（含同名 `*.spec.ts` 单测）：
@@ -30,7 +30,7 @@
   - 业务纯函数：`navigation.ts`（页签与侧边栏分组）、`settingsTabs.ts`（设置分页）、`emoji.ts`（聊天表情）、`timeline.ts`、`calendar.ts`、`tasks.ts`、`stickies.ts`、`stats.ts`、`recurring.ts`、`nlp.ts`、`search.ts`（多词为“且”，`#标签` / `@项目` 前缀匹配）、`due.ts`、`reorder.ts`、`selection.ts`、`records.ts`、`retention.ts`、`todoSticky.ts`、`pagination.ts`、`attentionEffect.ts`、`cloudMode.ts`、`syncStatus.ts`、`quietHours.ts`、`keyboard.ts`、`modalStack.ts`、`notificationSound.ts`、`chat.ts`、`quadrant.ts`、`focus.ts`、`review.ts`、`localApi.ts`（本地接口接入配置文本）、`changelog.ts`（更新日志）、`qrLogin.ts`（扫码登录：二维码矩阵转 SVG 路径、状态文案、按服务端时钟差算倒计时，v3.2.7）。
   - 编辑器与基础工具：`markdown.ts`、`markdownBaseline.ts`、`noteTextColor.ts`（便签文字颜色）、`stickyStrikeThrough.ts`（删除线移底）、`clipboard.ts`、`format.ts`、`weekdays.ts`、`shortcut.ts`、`safeStorage.ts`、`startupError.ts`、`update.ts`。
   - 工作台子应用（v3.2.8，`src/workbench/`）：`icons.ts`（图标库与色板，后台经 `admin-web/src/utils/workbenchIcons.ts` 复用，不得引用 Tauri）、`registry.ts`（key → 按需加载的组件）、`catalog.ts`（目录纯函数，单测与 core 清单比对）、`sdk.ts`（子应用只经这里与外部交互：`appStorage`、`copyText`、`workdayFlags`、`secureRandomInt`）、`apps/<key>/`（`XxxApp.vue` + `logic.ts` + 单测，共用样式 `apps/apps.css`，类名 `wba-*`）。
-  - 阅读成长（v3.2.14，`src/workbench/apps/reading/`）：`ReadingApp.vue`（门槛页 + 左栏读者 / 主区页签）、`store.ts`（读者列表、当前读者快照、按版本号整体重新拉取、离线快照存 `appStorage`）、`view.ts`（页签、弹窗、计时阅读、确认框）、`logic.ts`（周期、计划进度与超前落后、连续天数、月历、年度统计，配 `logic.spec.ts`）、`covers.ts`（封面压缩复用收纳 `compressPhoto`）、`panes/`、`components/`；样式 `reading.css`，类名 `rd-*`。
+  - 阅读成长（v3.2.14，`src/workbench/apps/reading/`）：`ReadingApp.vue`（门槛页 + 左栏读者 / 主区页签）、`store.ts`（读者列表、当前读者快照、按版本号整体重新拉取、离线快照存 `appStorage`）、`view.ts`（页签、弹窗、计时阅读、确认框）、`logic.ts`（周期、计划进度与超前落后、连续天数、月历、年度统计，配 `logic.spec.ts`；计划进度、连续天数、默认周期与 Rust `local_api/reading_query.rs` 共用 `testdata/progress-cases.json`，v3.2.15）、`covers.ts`（封面压缩复用收纳 `compressPhoto`）、`panes/`、`components/`；样式 `reading.css`，类名 `rd-*`。
   - 物品收纳（v3.2.9，`src/workbench/apps/inventory/`）：`InventoryApp.vue`（门槛页 + 左栏 / 主区 / 详情三栏）、`store.ts`（空间列表、当前空间快照与按 `seq` 增量合并 `mergeRows`、离线缓存、写操作）、`view.ts`（界面状态与派生查找表、提示、加入待办）、`logic.ts`（位置树、搜索、提醒分类、CSV、照片压缩参数，配 `logic.spec.ts`）、`photos.ts`（前端压缩上传与对象 URL 缓存）、`drag.ts`（鼠标事件实现的拖到位置树）、`icons.ts`（分类图标与 core `CATEGORY_ICONS` 单测比对）、`panes/`、`components/`；样式 `inventory.css`，类名 `inv-*`。
   - `src/styles.css`：全部窗口共用的全局样式表与主题设计令牌；组件私有样式写在 `.vue` 内。
 
@@ -49,6 +49,7 @@
 - 结构：`src/api/`（`client.ts` 统一请求、401 自动续期、`authorizedFetch` 读原始流；`endpoints.ts` 全部接口）、`src/composables/`（`useAuth` 令牌只存内存 + 刷新令牌存 `sessionStorage`、`usePagedList`、`useSelection`、`useBatchAction`、`useConfirm`、`useToast`、`useTheme`、`useChatConsole`）、`src/views/`（概览、账号、账号详情、角色、数据维护、更新包、审计、在线聊天（v3.2.5，以当前账号收发 + 事件调试面板）、聊天文件（v3.2.6，权限点 `chat_files.manage`）、工作台应用（v3.2.8，权限点 `workbench.manage`）、个人中心、登录、强制改密）、`src/components/data/`（待办、循环提醒、提醒记录、回收站面板）、`src/utils/`（纯函数 + `*.spec.ts`）。
 - 设计令牌维护在 `admin-web/src/styles/tokens.css`，命名与取值同 `src/styles.css`（改桌面端令牌时同步）。
 - 与桌面端共用的纯函数（v3.2.7）：`admin-web/src/utils/emoji.ts`、`utils/qrLogin.ts` 只是转出 `src/emoji.ts`、`src/qrLogin.ts`，构建时一起打包；这两个文件不得引用 Tauri 或桌面端其他模块。后台聊天图片 / 文件：`utils/chatFiles.ts`（类型预判、大小校验、`crypto.subtle` 不可用时跳过秒传）、`utils/chatMedia.ts`（图片按 SHA-256 缓存成 `data:` 地址）、`components/ChatAttachment.vue`、`ChatEmojiPicker.vue`、`QrLoginPanel.vue`。
+- 登录页（v3.2.15）：服务端声明 `auth.qr` 时默认显示“扫码登录”（每次打开都从扫码开始，不记住上次选择），可切换“账号密码”；健康接口返回前显示加载占位。
 - 构建时 `VITE_API_BASE_URL` 指定接口前缀（默认 `/api/v1`，由 Nginx 反向代理）；后台登录的设备 ID 以 `web-console-` 开头（服务端据此审计后台登录）。
 - **部署以 `docs/guide/admin-web-deploy.md` 为准**：线上挂在 Nginx 子路径 `/task-admin/`，打包必须用 `VITE_API_BASE_URL=./api/v1 pnpm admin:build`（默认的 `/api/v1` 会把请求发到站点根路径），包内容为 `dist/` 下的文件（`tar -czf … -C admin-web/dist .`）。事件流 `/task-admin/api/v1/sync/events` 须单独关闭 Nginx 缓冲（v3.2.5 在线聊天依赖）。部署的 CSP 为 `img-src 'self' data:`，后台显示接口取回的图片要转成 `data:` 地址（不要用 `blob:`）。改动部署方式时同步更新该指南。
 
@@ -62,7 +63,7 @@
 - **提醒、窗口与系统能力**：
   - `scheduler.rs`、`notification_queue.rs`、`attention.rs`、`recurrence/`（`mod.rs`、`extended.rs`、`todo.rs`：到点生成便签待办，v3.2.8）、`quiet_hours.rs`、`time.rs`。
   - `focus.rs`（专注计时，v3.2.2）、`review.rs`（下班时间触发回顾，v3.2.2）。
-  - `local_api/`（本地接口，v3.2.3）：`mod.rs`（服务启停、令牌、最近调用与 `logs/local-api.log`）、`http.rs`（前置校验、REST、MCP）、`tools.rs`（工具定义、权限与执行，`Backend` 抽象便于单测）、`backend.rs`（调用界面同款 Tauri 命令）、`query.rs`（搜索、筛选、日程等纯函数）。
+  - `local_api/`（本地接口，v3.2.3）：`mod.rs`（服务启停、令牌、最近调用与 `logs/local-api.log`）、`http.rs`（前置校验、REST、MCP）、`tools.rs`（工具定义、权限与执行，`Backend` 抽象便于单测）、`backend.rs`（调用界面同款 Tauri 命令）、`query.rs`（搜索、筛选、日程等纯函数）、`inventory*.rs`（物品收纳工具，v3.2.10）、`reading.rs` / `reading_query.rs`（阅读成长工具与纯函数，v3.2.15）。
   - `windows/`（`mod.rs`、`sticky.rs`、`placement.rs`、`todo_sticky.rs`）、`quick_add.rs`、`tray.rs`、`shortcuts.rs`、`autostart.rs`、`single_instance.rs`、`paths.rs`、`backup.rs`、`maintenance.rs`。
   - `holidays.rs` / `holiday_update.rs` 与 `src-tauri/data/holidays-cn.json`（法定节假日与调休）。
 - **打包与资源**：
@@ -235,7 +236,8 @@
 - **内置清单是唯一来源**：`crates/core/src/workbench.rs` 的 `BUILTIN_APPS` / `BUILTIN_CATEGORIES`。新增子应用要同时：在清单登记（`since_version` 写首发版本）、在 `src/workbench/registry.ts` 注册组件、图标只用 `WORKBENCH_ICONS` 里的（新增图标要同时改 core 与 `src/workbench/icons.ts`），单测会比对三者。
 - **服务端登记**：启动时 `bootstrap::ensure_workbench_catalog` 只插入 `workbench_seeds` 里没有的项——后台改过、删过的不会被写回；不要在迁移里写死应用数据。后台每次改动在同一事务里加 `workbench_meta.catalog_version`，提交后 `events.publish_all(ServerEvent::Workbench)`，并写审计。
 - **客户端**：目录 = 服务端已上架 ∩ 本机注册表 ∩ `minClientVersion` 满足；本地模式与旧服务端用 `WorkbenchCatalog::builtin()`。常用在云端模式（服务端声明 `workbench.prefs`）跟账号存服务端，`PUT` 整体覆盖；目录缓存、常用待推送、最近使用存前端本地存储，键带账号（`local` / `cloud:<用户 ID>`）。
-- **打开方式（v3.2.12）**：`openApp` 按 `resolveOpenMode`（`catalog.ts`）决定独立窗口或工作台内标签；可配置的应用在 `OPEN_MODE_APPS`，默认独立窗口的在 `DEFAULT_WINDOW_APPS`（目前都只有 `inventory`），本机存 `workbench.openModes`（不分账号），设置 → 通用里修改；独立窗口打不开时退回标签。
+- **打开方式（v3.2.12）**：`openApp` 按 `resolveOpenMode`（`catalog.ts`）决定独立窗口或工作台内标签；默认独立窗口的在 `DEFAULT_WINDOW_APPS`（目前只有 `inventory`），本机存 `workbench.openModes`（不分账号，与默认值相同时不保存）；独立窗口打不开时退回标签。
+- **工作台设置（v3.2.15）**：入口在工作台首页“设置”（`WorkbenchSettings.vue`，主设置里不再有打开方式），对所有应用通用（行由目录生成，新应用自动出现），改动立即生效、只存本机。标签上限 `workbench.maxTabs`（1–6，默认 3）：超出时经 `trimTabs` 关掉最久没用的（`tabUsage` 记切换顺序，只在本次运行中），调小上限立即收敛，当前标签不关。子应用需要专属设置时在 `registry.ts` 的 `WORKBENCH_APP_SETTINGS` 登记组件（显示在该应用那一行下方），不要再往主设置里加。
 - **子应用约束**：只经 `src/workbench/sdk.ts` 与外部交互，不直接 `invoke`；需要后端能力时在 `sdk.ts` 加白名单方法；本机数据只用 `appStorage`（不进业务库、不同步、不进备份）。
 
 ### 0.3 物品收纳（v3.2.9）
@@ -320,6 +322,7 @@
 - **图片与文件（v3.2.6）**：服务端表 `chat_files`（`sha256` 唯一，文件存 `<CHAT_FILES_STORAGE_DIR>/<前两位>/<哈希>`，同一内容只存一份），消息经 `chat_messages.file_id` 引用，`content` 为文件名；撤回时清空 `file_id`。图片由服务端按文件头判定（PNG / JPEG / GIF / WebP / BMP，SVG 一律按文件），下载只经 `…/messages/{msgId}/file`（须对本人可见、未撤回），非图片一律 `application/octet-stream` + `nosniff`。客户端先 `POST /chat/files/lookup` 秒传，404 再 multipart 上传（带 `sha256` 字段由服务端校验）；必须在健康接口声明 `chat.files` 时才显示入口（旧服务端会把文件名当文本发出去）。粘贴的截图经 `chat_upload_bytes` 以原始字节请求体传给后端，文件名放请求头 `x-file-name`（UTF-8 十六进制）。后台“聊天文件”页（权限点 `chat_files.manage`）可删除与一键清理未引用文件（上传超过 24 小时），删除后消息的 `attachment.available = false`。
 - **正在输入（v3.2.6）**：`POST /chat/conversations/{id}/typing` 不落库，经 SSE `typing` 事件发给其他成员（服务端 `TypingThrottle` 2 秒节流）；客户端输入时最多每 3 秒上报一次，显示 6 秒，收到对方消息即清除；不得触发任何提醒。
 - **复制图片（v3.2.14）**：右键与图片查看器的“复制图片”经 `chat_copy_image` 取原图（`chat_file_bytes`，非缩略图），`clipboard.rs` 用 `image` 解码后经 `arboard` 写剪贴板（Windows 同时写 `CF_DIBV5` 与 `PNG`），不要在前端用 `navigator.clipboard` 写图片。
+- **左栏收起（v3.2.15）**：`ChatView` 的 `chatAsideCollapsed`（本机，主窗口与独立聊天窗口经 `storage` 事件同步）；收起后为头像窄栏 `.chat-rail`（未读角标 `.chat-unread.is-corner`）。`Ctrl+B` 只在聊天页的监听里处理（不进全局快捷键，避免和编辑器加粗冲突）；`Ctrl+F` 先经视图级 `search` 事件让收起的左栏展开再聚焦（打开会话时 `Ctrl+F` 仍是 `ChatThread` 的搜索聊天记录）；容器宽度 ≤ 690px 的单栏布局不收起。
 - **Esc（v3.2.6）**：聊天页的 Esc 由 `ChatView` 处理视图级 `escape`：先关右键菜单，再交给 `ChatThread.handleEscape()`（图片预览 → 表情 → 搜索 → 引用），都没有时 `getCurrentWindow().hide()`。
 
 ### 6. 四象限、专注计时与回顾（v3.2.2）
@@ -336,7 +339,8 @@
 - **MCP**：无状态 Streamable HTTP 子集——`POST /mcp` 一次一条 JSON-RPC 消息，只回 JSON；通知回 202；`GET /mcp` 回 405；工具执行失败放在结果的 `isError`，未知工具 / 方法才用 JSON-RPC 错误。
 - **物品收纳工具（v3.2.10）**：`local_api/inventory.rs`（10 个 `inventory_*` 工具、内存镜像、`Remote` 抽象便于单测）+ `inventory_query.rs`（路径解析、搜索、需关注，纯函数）。另受本机设置 `local_api_inventory_scope`（`none` 默认 / `personal` / `all`）控制：为 `none` 时不列出也不执行；`personal` 只看个人空间。只在云端模式可用，经 `CloudSyncService::inventory_api_from(…, Some("local-api"))` 请求（服务端据请求头 `X-Client-Source` 在动态里标“ · 经本地 AI”，见 `routes/inventory::capture_client_source`），网络请求在工具的阻塞线程里经 `Handle::block_on` 等待（20 秒超时）。每次查询前按 `seq` 补拉增量，连不上时用镜像回答并带 `stale`，写入一律拒绝；写入后发 `inventory-changed` 让收纳界面刷新。搜索规则与前端 `logic.ts` 共用用例 `src/workbench/apps/inventory/testdata/search-cases.json`（两边单测都读），改规则时两边一起改。家庭管理、跨空间移动、永久删除不提供工具；调用记录只记物品名称，不记搜索词。
 - **收纳照片工具（v3.2.12）**：`inventory_add_photos` / `inventory_remove_photos`（访问级别 `Write`）与 `inventory_create_item.photos`；照片来源是本机图片路径（只读图片扩展名、≤ 30 MB）或 base64。`local_api/inventory_photo.rs` 用 `image` 库解码、按 EXIF 摆正、垫白底，统一编码为 JPEG（规格同前端 `photos.ts`：长边 1280 / 约 200 KB、不行缩到 1024，缩略图 240），全部编码成功后才经 `Remote::upload_photo`（`inventory_upload_photo` 秒传）上传，再 `PATCH` 整个 `photos` 列表；删除按 `inventory_get_item` 返回的序号（从 1 开始）。
-- **本机设置**：`settings.local_api_enabled` / `local_api_port` / `local_api_allow_write` / `local_api_allow_delete` / `local_api_inventory_scope`（v3.2.10）；令牌经 `secrets` 存凭据库（键 `local_api_token`，失败时存 `settings.local_api_token`）。权限与令牌即时生效，开关与端口变化才重启服务。
+- **阅读成长工具（v3.2.15）**：`local_api/reading.rs`（13 个 `reading_*` 工具，`ReadingRemote` 抽象便于单测）+ `reading_query.rs`（纯函数，与前端共用 `src/workbench/apps/reading/testdata/progress-cases.json`）。受本机设置 `local_api_reading_scope`（`none` 默认 / `self` 只有本人读者 / `all` 全部能管理的读者）控制；只在云端模式可用，经 `CloudSyncService::reading_api_from(…, Some("local-api"))` 请求，服务端阅读动态复用收纳的 `source_suffix` 标“ · 经本地 AI”。每次调用先取读者列表，读者 `version` 变了才重新拉快照，早于快照 `logsSince` 的记录按年份 `logs?year=` 补取；离线时读用镜像带 `stale`、写一律拒绝；写入后发 `reading-changed`。书按 `bookTitle` 匹配（忽略书名号，完全相同优先、其次唯一包含），找不到时报错列出相近的书、**不自动加入书架**；**只提供删除阅读记录**（书与计划在服务端直接删除，不开放）；读者、管理人、邀请、封面、每日提醒不提供工具。调用记录只记读者名与书名。REST 前缀 `/api/v1/reading/readers/{读者 ID 或 me}/…`。
+- **本机设置**：`settings.local_api_enabled` / `local_api_port` / `local_api_allow_write` / `local_api_allow_delete` / `local_api_inventory_scope`（v3.2.10）/ `local_api_reading_scope`（v3.2.15）；令牌经 `secrets` 存凭据库（键 `local_api_token`，失败时存 `settings.local_api_token`）。权限与令牌即时生效，开关与端口变化才重启服务。
 
 ### 8. 前端、托盘、快捷键与打包陷阱
 - **Vue Proxy 与 Tauri 插件实例**：凡是 Tauri 插件返回、带 JS 私有字段（`#field`）的类实例（如 `Channel`、`Update`），一律使用 `shallowRef` 而非 `ref` 存储。

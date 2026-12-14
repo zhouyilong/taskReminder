@@ -285,7 +285,7 @@ export const planProgress = (
   if (daily) {
     const deficit = daily * pastDays - minutes;
     if (deficit > 0) behindDays = Math.ceil(deficit / daily);
-    else aheadDays = Math.floor(-deficit / daily);
+    else aheadDays = Math.floor(Math.max(0, -deficit) / daily);
   }
   if (targetDays !== null) {
     const expected = weekly ? Math.floor((pastDays * weekly) / 7) : pastDays;

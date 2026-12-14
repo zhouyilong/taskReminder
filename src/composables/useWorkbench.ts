@@ -16,9 +16,13 @@ import {
   categoryTabs,
   nextActiveAfterClose,
   normalizeFavorites,
+  normalizeMaxTabs,
   normalizeOpenModes,
   openAppTab,
   resolveOpenMode,
+  touchTab,
+  trimTabs,
+  withOpenMode,
   type AppOpenMode,
   pushRecent,
   resolveFavorites,
@@ -210,17 +214,41 @@ const openStandalone = async (key: string) => {
   }
 };
 
-// 打开方式（v3.2.12）：本机设置，不分账号；物品收纳默认独立窗口。
+// 工作台设置（v3.2.12 起的打开方式；v3.2.15 移到工作台设置，所有应用都能设置，另加标签上限）：
+// 本机设置，不分账号；物品收纳默认独立窗口。
 const OPEN_MODES_KEY = "workbench.openModes";
+const MAX_TABS_KEY = "workbench.maxTabs";
 const openModes = ref<Record<string, AppOpenMode>>(normalizeOpenModes(readJson(OPEN_MODES_KEY)));
+const maxTabs = ref(normalizeMaxTabs(readJson(MAX_TABS_KEY)));
+/** 标签的使用顺序（最近切到的在前），超出上限时关掉最久没用的；只在本次运行中有效。 */
+const tabUsage = ref<string[]>([]);
+watch(activeApp, key => {
+  if (key) tabUsage.value = touchTab(tabUsage.value, key);
+});
+
 const openModeOf = (key: string) => resolveOpenMode(key, openModes.value);
 const setOpenMode = (key: string, mode: AppOpenMode) => {
-  openModes.value = normalizeOpenModes({ ...openModes.value, [key]: mode });
+  openModes.value = withOpenMode(openModes.value, key, mode);
   writeJson(OPEN_MODES_KEY, openModes.value);
 };
 
+/** 改标签上限：立即关掉多出来的（保留当前标签）。 */
+const setMaxTabs = (value: number) => {
+  maxTabs.value = normalizeMaxTabs(value);
+  writeJson(MAX_TABS_KEY, maxTabs.value);
+  openTabs.value = trimTabs(openTabs.value, maxTabs.value, tabUsage.value, activeApp.value);
+};
+
+const resetWorkbenchSettings = () => {
+  openModes.value = {};
+  maxTabs.value = normalizeMaxTabs(null);
+  openTabs.value = trimTabs(openTabs.value, maxTabs.value, tabUsage.value, activeApp.value);
+  safeStorage.removeItem(OPEN_MODES_KEY);
+  safeStorage.removeItem(MAX_TABS_KEY);
+};
+
 const openInTab = (key: string) => {
-  openTabs.value = openAppTab(openTabs.value, key);
+  openTabs.value = openAppTab(openTabs.value, key, maxTabs.value, tabUsage.value);
   activeApp.value = key;
   recordRecent(key);
 };
@@ -305,6 +333,9 @@ export const useWorkbench = () => ({
   openModes,
   openModeOf,
   setOpenMode,
+  maxTabs,
+  setMaxTabs,
+  resetWorkbenchSettings,
   closeApp,
   goHome,
 });

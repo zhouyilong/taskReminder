@@ -53,7 +53,20 @@ const TOOL_LABELS: Record<string, string> = {
   inventory_create_location: "收纳：新建位置",
   inventory_delete_items: "收纳：删除物品",
   inventory_add_photos: "收纳：添加照片",
-  inventory_remove_photos: "收纳：删除照片"
+  inventory_remove_photos: "收纳：删除照片",
+  reading_list_readers: "阅读：查看读者",
+  reading_overview: "阅读：查看概况",
+  reading_list_books: "阅读：查看书架",
+  reading_list_logs: "阅读：查看记录",
+  reading_list_plans: "阅读：查看计划",
+  reading_stats: "阅读：年度统计",
+  reading_add_log: "阅读：记一次阅读",
+  reading_update_log: "阅读：修改记录",
+  reading_delete_log: "阅读：删除记录",
+  reading_add_book: "阅读：加入书架",
+  reading_update_book: "阅读：修改书",
+  reading_create_plan: "阅读：新建计划",
+  reading_update_plan: "阅读：修改计划"
 };
 
 /** 物品收纳访问范围的选项（v3.2.10）。 */
@@ -74,6 +87,31 @@ export const inventoryScopeHint = (
   if (!availability) return what;
   if (!availability.cloud) return `${what}。当前为本地模式，收纳工具暂不可用`;
   if (availability.online && !availability.supported) return `${what}。当前服务端不支持物品收纳`;
+  return what;
+};
+
+/** 阅读成长访问范围的选项（v3.2.15）。 */
+export const READING_SCOPE_OPTIONS = [
+  { value: "none", label: "不允许" },
+  { value: "self", label: "仅我自己" },
+  { value: "all", label: "我管理的全部读者" }
+] as const;
+
+/** 阅读成长一行的说明：权限范围与当前是否可用。 */
+export const readingScopeHint = (
+  scope: string,
+  allowWrite: boolean,
+  allowDelete: boolean,
+  availability: { cloud: boolean; online: boolean; supported: boolean } | null
+) => {
+  if (scope === "none") return "AI 不能访问阅读成长";
+  const who = scope === "self" ? "我自己的" : "我管理的读者（含孩子等代管读者）的";
+  const what = allowWrite
+    ? `可以查看${who}阅读概况、书架、记录与计划进度，并记阅读、加书、建计划${allowDelete ? "、删除记错的阅读记录" : ""}`
+    : `只能查看${who}阅读概况、书架、记录与计划进度（未允许修改）`;
+  if (!availability) return what;
+  if (!availability.cloud) return `${what}。当前为本地模式，阅读工具暂不可用`;
+  if (availability.online && !availability.supported) return `${what}。当前服务端不支持阅读成长`;
   return what;
 };
 

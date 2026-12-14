@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  CATEGORY_LABELS,
+  STATUS_LABELS,
   addDays,
   coverTone,
   defaultPlanTitle,
@@ -18,7 +20,8 @@ import {
   timerMinutes,
   yearStats
 } from "./logic";
-import type { ReadingBook, ReadingLog, ReadingPlan } from "./types";
+import progressCases from "./testdata/progress-cases.json";
+import type { BookStatus, PlanPeriod, ReadingBook, ReadingLog, ReadingPlan, ReadingPlanBook } from "./types";
 
 const log = (readOn: string, minutes: number, extra: Partial<ReadingLog> = {}): ReadingLog => ({
   id: `${readOn}-${minutes}-${Math.random()}`,
@@ -215,5 +218,36 @@ describe("其他", () => {
       log("2026-12-12", 10, { bookId: "a" })
     ];
     expect(lastPage(b, logs)).toBe(55);
+  });
+});
+
+// v3.2.15：与 src-tauri/src/local_api/reading_query.rs 共用的用例（本地接口的计划进度、连续天数与默认周期）。
+describe("progress-cases.json", () => {
+  it("分类与状态名称一致", () => {
+    expect(progressCases.labels.categories).toEqual(CATEGORY_LABELS);
+    expect(progressCases.labels.statuses).toEqual(STATUS_LABELS);
+  });
+
+  it("连续天数", () => {
+    for (const item of progressCases.streak) {
+      expect(streakOf(item.days.map(day => log(day, 10)), item.today), item.name).toEqual(item.expect);
+    }
+  });
+
+  it("默认周期与名称", () => {
+    for (const item of progressCases.ranges) {
+      const range = defaultRange(item.period as PlanPeriod, item.today);
+      expect({ ...range, title: defaultPlanTitle(item.period as PlanPeriod, range.start, range.end) }).toEqual(item.expect);
+    }
+  });
+
+  it("计划进度", () => {
+    for (const item of progressCases.plans) {
+      const p = plan({ ...item.plan, period: item.plan.period as PlanPeriod, books: item.plan.books as ReadingPlanBook[] });
+      const books = item.books.map(([id, status]) => book(id, status as BookStatus));
+      const logs = item.logs.map(([day, minutes]) => log(day as string, minutes as number));
+      const progress = planProgress(p, logs, books, item.today);
+      expect({ ...progress, pace: paceText(progress) }, item.name).toEqual(item.expect);
+    }
   });
 });

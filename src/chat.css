@@ -56,6 +56,123 @@
   border-right: 1px solid var(--border);
 }
 
+/* v3.2.15：左栏收起为头像窄栏 */
+.chat-layout.is-aside-collapsed {
+  grid-template-columns: 64px minmax(0, 1fr);
+}
+
+.chat-aside-full {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.chat-rail {
+  flex: 1;
+  min-height: 0;
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 0 8px;
+}
+
+.chat-aside.is-collapsed .chat-rail {
+  display: flex;
+}
+
+.chat-aside.is-collapsed .chat-aside-full {
+  display: none;
+}
+
+.chat-rail-list {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding-top: 4px;
+  scrollbar-width: none;
+}
+
+.chat-rail-item {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  cursor: pointer;
+}
+
+.chat-rail-item:hover {
+  background: var(--bg-hover);
+}
+
+.chat-rail-item.active {
+  background: var(--primary-soft);
+  border-color: var(--primary-border);
+}
+
+.chat-unread.is-corner {
+  position: absolute;
+  top: -6px;
+  right: -8px;
+  min-width: 16px;
+  padding: 0 4px;
+  font-size: 10px;
+  line-height: 16px;
+  box-shadow: 0 0 0 2px var(--bg-subtle);
+}
+
+.chat-aside-toggle {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.chat-aside-toggle:hover {
+  background: var(--bg-hover);
+  color: var(--text-base);
+}
+
+.chat-aside-toggle svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.chat-aside-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.chat-aside-search .search-field {
+  flex: 1;
+  min-width: 0;
+  margin-bottom: 0;
+}
+
 .chat-aside-top {
   display: flex;
   flex-direction: column;
@@ -655,8 +772,19 @@ textarea.chat-input {
 }
 
 @container chat (max-width: 690px) {
-  .chat-layout {
+  .chat-layout,
+  .chat-layout.is-aside-collapsed {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* 单栏布局不收起：列表本来就和会话二选一。 */
+  .chat-aside.is-collapsed .chat-rail,
+  .chat-aside-search .chat-aside-toggle {
+    display: none;
+  }
+
+  .chat-aside.is-collapsed .chat-aside-full {
+    display: flex;
   }
 
   .chat-aside {

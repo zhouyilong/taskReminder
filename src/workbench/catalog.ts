@@ -5,8 +5,10 @@ import type { WorkbenchAppInfo, WorkbenchCategory } from "../types";
 export const MAX_FAVORITES = 16;
 /** 最近使用最多几个（只存本机）。 */
 export const MAX_RECENT = 6;
-/** 同时打开的应用标签最多几个，超过时关掉最早打开的。 */
-export const MAX_OPEN_APPS = 6;
+/** 同时保留的应用标签：默认与可选范围（v3.2.15 起在工作台设置里修改，超过时关掉最久没用的）。 */
+export const DEFAULT_MAX_TABS = 3;
+export const MIN_TABS = 1;
+export const MAX_TABS_LIMIT = 6;
 /** 不在分类表中的应用归到“其他”。 */
 export const OTHER_CATEGORY = "other";
 export const ALL_CATEGORY = "all";
@@ -115,12 +117,38 @@ export const moveFavorite = (favorites: string[], from: number, to: number) => {
 /** 记一次使用：放到最前，最多 {@link MAX_RECENT} 个。 */
 export const pushRecent = (recent: string[], key: string) => [key, ...recent.filter(item => item !== key)].slice(0, MAX_RECENT);
 
-/** 打开应用标签：已打开的不变；超过上限时关掉最早打开的（不关当前要打开的）。 */
-export const openAppTab = (open: string[], key: string) => {
-  if (open.includes(key)) return open;
-  const next = [...open, key];
-  while (next.length > MAX_OPEN_APPS) next.shift();
+/** 本机保存的标签上限：只认 1–6 的整数，其他用默认值。 */
+export const normalizeMaxTabs = (value: unknown): number =>
+  typeof value === "number" && Number.isInteger(value) && value >= MIN_TABS && value <= MAX_TABS_LIMIT
+    ? value
+    : DEFAULT_MAX_TABS;
+
+/** 记一次切到某个标签：放到最前（`usage` 按最近使用排在前面）。 */
+export const touchTab = (usage: string[], key: string) => [key, ...usage.filter(item => item !== key)];
+
+/**
+ * 把标签收敛到上限：超出时关掉最久没用的（在 `usage` 里最靠后的；不在 `usage` 里的视为更久，
+ * 同样久时关先打开的），`keep` 不关。保持原有的显示顺序。
+ */
+export const trimTabs = (open: string[], max: number, usage: string[], keep: string | null = null) => {
+  const next = [...open];
+  const rank = (key: string) => {
+    const index = usage.indexOf(key);
+    return index < 0 ? Number.MAX_SAFE_INTEGER : index;
+  };
+  while (next.length > Math.max(MIN_TABS, max)) {
+    const candidates = next.filter(key => key !== keep);
+    if (!candidates.length) break;
+    const victim = candidates.reduce((oldest, key) => (rank(key) > rank(oldest) ? key : oldest));
+    next.splice(next.indexOf(victim), 1);
+  }
   return next;
+};
+
+/** 打开应用标签：已打开的不变；超过上限时关掉最久没用的（不关当前要打开的）。 */
+export const openAppTab = (open: string[], key: string, max = DEFAULT_MAX_TABS, usage: string[] = []) => {
+  if (open.includes(key)) return open;
+  return trimTabs([...open, key], max, usage, key);
 };
 
 /** 关闭标签后应切到哪个：关的是当前标签时切到右边一个，没有右边就左边一个，都没有回到首页（null）。 */
@@ -138,18 +166,25 @@ export type AppOpenMode = "window" | "tab";
 /** 默认用独立窗口打开的应用；其他应用默认在工作台内打开。 */
 export const DEFAULT_WINDOW_APPS: readonly string[] = ["inventory"];
 
-/** 只有这些应用在设置里提供“打开方式”选项。 */
-export const OPEN_MODE_APPS: readonly string[] = ["inventory", "reading"];
-
-/** 本机保存的打开方式：只保留认识的值。 */
+/** 本机保存的打开方式：只保留认识的值（v3.2.15 起所有应用都能设置）。 */
 export const normalizeOpenModes = (value: unknown): Record<string, AppOpenMode> => {
   if (!value || typeof value !== "object" || Array.isArray(value)) return {};
   const out: Record<string, AppOpenMode> = {};
   for (const [key, mode] of Object.entries(value as Record<string, unknown>)) {
-    if (OPEN_MODE_APPS.includes(key) && (mode === "window" || mode === "tab")) out[key] = mode;
+    if (key.trim() && (mode === "window" || mode === "tab")) out[key] = mode;
   }
   return out;
 };
 
+export const defaultOpenMode = (key: string): AppOpenMode => (DEFAULT_WINDOW_APPS.includes(key) ? "window" : "tab");
+
 export const resolveOpenMode = (key: string, saved: Record<string, AppOpenMode>): AppOpenMode =>
-  saved[key] ?? (DEFAULT_WINDOW_APPS.includes(key) ? "window" : "tab");
+  saved[key] ?? defaultOpenMode(key);
+
+/** 设置打开方式：与默认值相同时不保存（以后默认值变了也跟着变）。 */
+export const withOpenMode = (saved: Record<string, AppOpenMode>, key: string, mode: AppOpenMode) => {
+  const next = { ...saved };
+  if (mode === defaultOpenMode(key)) delete next[key];
+  else next[key] = mode;
+  return next;
+};

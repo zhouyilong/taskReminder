@@ -210,7 +210,9 @@ pub(crate) async fn record_activity(
     summary: String,
 ) -> ServerResult<()> {
     let actor_name = user_display_name(conn, actor_id).await?;
-    let summary: String = summary.chars().take(480).collect();
+    let mut summary: String = summary.chars().take(480).collect();
+    // v3.2.15：经桌面端本地接口（AI）写入时标注来源。
+    summary.push_str(super::inventory::source_suffix());
     sqlx::query(
         "INSERT INTO reading_activities (reader_id, actor_id, actor_name, summary, created_at)
          VALUES (?, ?, ?, ?, ?)",
