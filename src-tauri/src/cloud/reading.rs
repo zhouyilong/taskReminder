@@ -88,9 +88,20 @@ impl CloudSyncService {
         path: &str,
         body: Option<serde_json::Value>,
     ) -> Result<InventoryApiResponse, AppError> {
+        self.reading_api_from(method, path, body, None).await
+    }
+
+    /// 同 [`Self::reading_api`]，可带来源（本地接口为 `local-api`，服务端在动态里标“经本地 AI”，v3.2.15）。
+    pub async fn reading_api_from(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<serde_json::Value>,
+        source: Option<&'static str>,
+    ) -> Result<InventoryApiResponse, AppError> {
         self.reading_session()?;
         let path = checked_path(path)?;
-        self.forward_api(&path, method, body, None).await
+        self.forward_api(&path, method, body, source).await
     }
 
     fn reading_cover_dir(&self) -> Result<PathBuf, AppError> {

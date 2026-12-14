@@ -13,7 +13,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, defineAsyncComponent, watch } from "vue";
+import { computed, defineAsyncComponent, nextTick, watch } from "vue";
 import { emit } from "@tauri-apps/api/event";
 import ChatView from "./views/ChatView.vue";
 import ChatCreateGroupModal from "./components/ChatCreateGroupModal.vue";
@@ -43,7 +43,10 @@ window.addEventListener("keydown", event => {
     if (!closeTopModal()) window.dispatchEvent(new CustomEvent(VIEW_SHORTCUT_EVENT, { detail: action }));
   } else if (action?.type === "search") {
     event.preventDefault();
-    document.querySelector<HTMLInputElement>(".chat-search-panel input, .chat-aside input")?.focus();
+    window.dispatchEvent(new CustomEvent(VIEW_SHORTCUT_EVENT, { detail: action }));
+    void nextTick(() =>
+      document.querySelector<HTMLInputElement>(".chat-search-panel input, .chat-aside-full input")?.focus()
+    );
   }
 });
 

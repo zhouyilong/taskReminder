@@ -376,6 +376,42 @@ pub struct LocalApiConfig {
     /// 能访问的物品收纳范围（v3.2.10，默认不允许）。
     #[serde(default)]
     pub inventory_scope: InventoryScope,
+    /// 能访问的阅读成长范围（v3.2.15，默认不允许）。
+    #[serde(default)]
+    pub reading_scope: ReadingScope,
+}
+
+/// 本地接口能访问的阅读成长范围（v3.2.15）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ReadingScope {
+    /// 不允许（默认）：不列出、不执行任何阅读工具。
+    #[default]
+    None,
+    /// 只能访问本人的读者（“我”）。
+    #[serde(rename = "self")]
+    SelfOnly,
+    /// 我管理的全部读者（含代管读者、为别人制定计划时对方的本人读者）。
+    All,
+}
+
+impl ReadingScope {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::SelfOnly => "self",
+            Self::All => "all",
+        }
+    }
+
+    /// 不认识的值按“不允许”处理。
+    pub fn parse(value: &str) -> Self {
+        match value {
+            "self" => Self::SelfOnly,
+            "all" => Self::All,
+            _ => Self::None,
+        }
+    }
 }
 
 /// 本地接口能访问的物品收纳范围（v3.2.10）。
@@ -422,6 +458,7 @@ impl Default for LocalApiConfig {
             allow_write: true,
             allow_delete: true,
             inventory_scope: InventoryScope::None,
+            reading_scope: ReadingScope::None,
         }
     }
 }

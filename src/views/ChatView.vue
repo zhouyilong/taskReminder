@@ -37,81 +37,113 @@
       </div>
     </div>
 
-    <div v-else class="chat-layout" :class="{ 'has-active': Boolean(activeConversation) }">
-      <aside class="chat-aside">
-        <div class="chat-aside-top">
-          <div class="search-field">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5" /><path d="M16 16l4 4" /></svg>
-            <input
-              ref="searchInput"
-              v-model="keyword"
-              class="input"
-              data-shortcut="search"
-              :placeholder="section === 'sessions' ? '搜索会话' : '搜索联系人'"
-              aria-label="搜索会话或联系人"
-            />
-          </div>
-          <div class="chat-aside-actions">
-            <button class="button secondary" type="button" :disabled="!online" @click="createGroupOpen = true">新建群聊</button>
-            <button class="button secondary" type="button" @click="startDirect">发起私聊</button>
-          </div>
-          <div class="segmented">
-            <button class="segmented-item" :class="{ active: section === 'sessions' }" type="button" @click="section = 'sessions'">会话</button>
-            <button class="segmented-item" :class="{ active: section === 'contacts' }" type="button" @click="section = 'contacts'">联系人</button>
+    <div v-else class="chat-layout" :class="{ 'has-active': Boolean(activeConversation), 'is-aside-collapsed': asideCollapsed }">
+      <aside class="chat-aside" :class="{ 'is-collapsed': asideCollapsed }">
+        <!-- v3.2.15：收起后只留会话头像窄栏（未读数为角标），宽度不足时（单栏布局）不生效。 -->
+        <div class="chat-rail">
+          <button type="button" class="chat-aside-toggle" title="展开会话列表（Ctrl+B）" aria-label="展开会话列表" @click="setAsideCollapsed(false)">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM9 5v14M13 10l2 2-2 2" /></svg>
+          </button>
+          <div class="chat-rail-list">
+            <button
+              v-for="item in conversations"
+              :key="item.id"
+              class="chat-rail-item"
+              :class="{ active: item.id === activeId }"
+              type="button"
+              :title="item.unreadCount ? `${item.name}（${formatUnread(item.unreadCount)} 条未读）` : item.name"
+              :aria-label="item.name"
+              @click="openConversation(item.id)"
+            >
+              <span class="chat-avatar" aria-hidden="true">
+                {{ item.kind === "channel" ? "#" : avatarText(item.name) }}
+                <span v-if="item.kind === 'direct'" class="chat-dot is-corner" :class="{ 'is-online': item.peer?.online }"></span>
+                <span v-if="item.unreadCount" class="chat-unread is-corner" :class="{ 'is-muted': item.muted }">{{ formatUnread(item.unreadCount) }}</span>
+              </span>
+            </button>
           </div>
         </div>
 
-        <div v-if="section === 'sessions'" class="chat-list">
-          <button
-            v-for="item in visibleConversations"
-            :key="item.id"
-            class="chat-item"
-            :class="{ active: item.id === activeId }"
-            type="button"
-            @click="openConversation(item.id)"
-          >
-            <span class="chat-avatar" aria-hidden="true">
-              {{ item.kind === "channel" ? "#" : avatarText(item.name) }}
-              <span v-if="item.kind === 'direct'" class="chat-dot is-corner" :class="{ 'is-online': item.peer?.online }"></span>
-            </span>
-            <span class="chat-item-body">
-              <span class="chat-item-line">
-                <span class="chat-item-name">{{ item.name }}</span>
-                <span class="chat-item-time">{{ formatListTime(item.lastMessageAt, now) }}</span>
+        <div class="chat-aside-full">
+          <div class="chat-aside-top">
+            <div class="chat-aside-search">
+              <button type="button" class="chat-aside-toggle" title="收起会话列表（Ctrl+B）" aria-label="收起会话列表" @click="setAsideCollapsed(true)">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM9 5v14M15 10l-2 2 2 2" /></svg>
+              </button>
+              <div class="search-field">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5" /><path d="M16 16l4 4" /></svg>
+                <input
+                  ref="searchInput"
+                  v-model="keyword"
+                  class="input"
+                  data-shortcut="search"
+                  :placeholder="section === 'sessions' ? '搜索会话' : '搜索联系人'"
+                  aria-label="搜索会话或联系人"
+                />
+              </div>
+            </div>
+            <div class="chat-aside-actions">
+              <button class="button secondary" type="button" :disabled="!online" @click="createGroupOpen = true">新建群聊</button>
+              <button class="button secondary" type="button" @click="startDirect">发起私聊</button>
+            </div>
+            <div class="segmented">
+              <button class="segmented-item" :class="{ active: section === 'sessions' }" type="button" @click="section = 'sessions'">会话</button>
+              <button class="segmented-item" :class="{ active: section === 'contacts' }" type="button" @click="section = 'contacts'">联系人</button>
+            </div>
+          </div>
+
+          <div v-if="section === 'sessions'" class="chat-list">
+            <button
+              v-for="item in visibleConversations"
+              :key="item.id"
+              class="chat-item"
+              :class="{ active: item.id === activeId }"
+              type="button"
+              @click="openConversation(item.id)"
+            >
+              <span class="chat-avatar" aria-hidden="true">
+                {{ item.kind === "channel" ? "#" : avatarText(item.name) }}
+                <span v-if="item.kind === 'direct'" class="chat-dot is-corner" :class="{ 'is-online': item.peer?.online }"></span>
               </span>
-              <span class="chat-item-line">
-                <span v-if="item.id !== activeId && (drafts[item.id]?.trim() || staged[item.id]?.length)" class="chat-item-preview">
-                  <strong class="chat-draft-label">[草稿]</strong>
-                  {{ drafts[item.id]?.trim() || staged[item.id]?.[0]?.name }}
+              <span class="chat-item-body">
+                <span class="chat-item-line">
+                  <span class="chat-item-name">{{ item.name }}</span>
+                  <span class="chat-item-time">{{ formatListTime(item.lastMessageAt, now) }}</span>
                 </span>
-                <span v-else class="chat-item-preview">{{ conversationPreview(item, currentUserId) }}</span>
-                <span v-if="item.muted" class="chat-item-muted">免打扰</span>
-                <span v-if="item.unreadCount" class="chat-unread" :class="{ 'is-muted': item.muted }">{{ formatUnread(item.unreadCount) }}</span>
+                <span class="chat-item-line">
+                  <span v-if="item.id !== activeId && (drafts[item.id]?.trim() || staged[item.id]?.length)" class="chat-item-preview">
+                    <strong class="chat-draft-label">[草稿]</strong>
+                    {{ drafts[item.id]?.trim() || staged[item.id]?.[0]?.name }}
+                  </span>
+                  <span v-else class="chat-item-preview">{{ conversationPreview(item, currentUserId) }}</span>
+                  <span v-if="item.muted" class="chat-item-muted">免打扰</span>
+                  <span v-if="item.unreadCount" class="chat-unread" :class="{ 'is-muted': item.muted }">{{ formatUnread(item.unreadCount) }}</span>
+                </span>
               </span>
-            </span>
-          </button>
-          <div v-if="!visibleConversations.length" class="chat-hint">{{ keyword ? "没有匹配的会话" : "还没有会话" }}</div>
-        </div>
+            </button>
+            <div v-if="!visibleConversations.length" class="chat-hint">{{ keyword ? "没有匹配的会话" : "还没有会话" }}</div>
+          </div>
 
-        <div v-else class="chat-list">
-          <button
-            v-for="person in visibleContacts"
-            :key="person.id"
-            class="chat-item"
-            type="button"
-            :disabled="!online"
-            @click="chatWith(person.id)"
-          >
-            <span class="chat-avatar" aria-hidden="true">
-              {{ avatarText(displayName(person)) }}
-              <span class="chat-dot is-corner" :class="{ 'is-online': person.online }"></span>
-            </span>
-            <span class="chat-item-body">
-              <span class="chat-item-name">{{ displayName(person) }}</span>
-              <span class="chat-item-preview">@{{ person.username }} · {{ person.online ? "在线" : "离线" }}</span>
-            </span>
-          </button>
-          <div v-if="!visibleContacts.length" class="chat-hint">{{ keyword ? "没有匹配的联系人" : "还没有其他账号" }}</div>
+          <div v-else class="chat-list">
+            <button
+              v-for="person in visibleContacts"
+              :key="person.id"
+              class="chat-item"
+              type="button"
+              :disabled="!online"
+              @click="chatWith(person.id)"
+            >
+              <span class="chat-avatar" aria-hidden="true">
+                {{ avatarText(displayName(person)) }}
+                <span class="chat-dot is-corner" :class="{ 'is-online': person.online }"></span>
+              </span>
+              <span class="chat-item-body">
+                <span class="chat-item-name">{{ displayName(person) }}</span>
+                <span class="chat-item-preview">@{{ person.username }} · {{ person.online ? "在线" : "离线" }}</span>
+              </span>
+            </button>
+            <div v-if="!visibleContacts.length" class="chat-hint">{{ keyword ? "没有匹配的联系人" : "还没有其他账号" }}</div>
+          </div>
         </div>
       </aside>
 
@@ -131,6 +163,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api } from "../api";
 import ChatThread from "../components/ChatThread.vue";
+import { safeStorage } from "../safeStorage";
 import { avatarText, conversationPreview, displayName, formatListTime, formatUnread, matchesKeyword } from "../chat";
 import { errorMessage } from "../format";
 import { VIEW_SHORTCUT_EVENT, type ShortcutAction } from "../keyboard";
@@ -214,11 +247,36 @@ const toggle = async (key: keyof ChatPreferences) => {
   }
 };
 
+// v3.2.15：左栏收起（本机记忆，主窗口与独立聊天窗口共用；另一个窗口改了也跟着变）。
+const ASIDE_KEY = "chatAsideCollapsed";
+const asideCollapsed = ref(safeStorage.getItem(ASIDE_KEY) === "1");
+const setAsideCollapsed = (value: boolean) => {
+  asideCollapsed.value = value;
+  safeStorage.setItem(ASIDE_KEY, value ? "1" : "0");
+};
+const handleStorage = (event: StorageEvent) => {
+  if (event.key === ASIDE_KEY) asideCollapsed.value = event.newValue === "1";
+};
+// Ctrl+B 切换；只在聊天页有效（不放进全局快捷键，避免和编辑器的加粗冲突）。
+const handleKeydown = (event: KeyboardEvent) => {
+  if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.isComposing) return;
+  if (event.key.toLowerCase() !== "b" || available.value !== true) return;
+  const target = event.target as HTMLElement | null;
+  if (target?.closest?.('[contenteditable=""], [contenteditable="true"], .modal')) return;
+  event.preventDefault();
+  setAsideCollapsed(!asideCollapsed.value);
+};
+
 // v3.2.6：聊天页按 Esc 先收起会话里的浮层（表情、引用、搜索、图片预览），都没有时隐藏主窗口到托盘。
 const threadRef = ref<InstanceType<typeof ChatThread> | null>(null);
 const { contextMenu, hideContextMenu } = useContextMenu();
 const handleViewShortcut = (event: Event) => {
   const action = (event as CustomEvent<ShortcutAction>).detail;
+  // Ctrl+F：收起时先展开，搜索框才能聚焦（v3.2.15）。
+  if (action?.type === "search") {
+    if (asideCollapsed.value) setAsideCollapsed(false);
+    return;
+  }
   if (action?.type !== "escape") return;
   if (contextMenu.visible) {
     hideContextMenu();
@@ -234,6 +292,8 @@ const handleViewShortcut = (event: Event) => {
 
 onMounted(() => {
   window.addEventListener(VIEW_SHORTCUT_EVENT, handleViewShortcut);
+  window.addEventListener("keydown", handleKeydown);
+  window.addEventListener("storage", handleStorage);
   setViewVisible(true);
   // 离开页面期间缓存可能已被丢弃，回来时补上当前会话。
   if (activeId.value && !threads[activeId.value]?.loaded) void openConversation(activeId.value);
@@ -242,6 +302,8 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   window.removeEventListener(VIEW_SHORTCUT_EVENT, handleViewShortcut);
+  window.removeEventListener("keydown", handleKeydown);
+  window.removeEventListener("storage", handleStorage);
   setViewVisible(false);
 });
 </script>

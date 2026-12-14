@@ -267,6 +267,11 @@ pub(super) fn migration_scripts() -> Vec<MigrationScript> {
             description: "add chat shortcut setting".to_string(),
             sql: include_str!("../../migrations/V3.2.14__add_chat_shortcut.sql"),
         },
+        MigrationScript {
+            version: "3.2.15".to_string(),
+            description: "add local api reading scope setting".to_string(),
+            sql: include_str!("../../migrations/V3.2.15__add_local_api_reading_scope.sql"),
+        },
     ]
 }
 

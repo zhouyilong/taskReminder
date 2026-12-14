@@ -8,6 +8,7 @@ use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager};
 
 use super::inventory::{InventoryTools, Remote, RemoteStatus, Reply};
+use super::reading::{ReadingRemote, ReadingTools};
 use super::tools::{Backend, ToolError, ToolResult};
 use crate::commands::{recurring, tasks, trash};
 use crate::models::{RecurringTask, Task};
@@ -18,12 +19,17 @@ use crate::windows::sticky::sticky_note_item_label;
 pub struct TauriBackend {
     app: AppHandle,
     inventory: InventoryTools,
+    reading: ReadingTools,
 }
 
 impl TauriBackend {
     pub fn new(app: AppHandle) -> Self {
         Self {
             inventory: InventoryTools::new(Box::new(TauriRemote {
+                app: app.clone(),
+                health: Mutex::new(None),
+            })),
+            reading: ReadingTools::new(Box::new(TauriReadingRemote {
                 app: app.clone(),
                 health: Mutex::new(None),
             })),
@@ -157,6 +163,10 @@ impl Backend for TauriBackend {
     fn inventory(&self) -> Option<&InventoryTools> {
         Some(&self.inventory)
     }
+
+    fn reading(&self) -> Option<&ReadingTools> {
+        Some(&self.reading)
+    }
 }
 
 /// 在工具的阻塞线程（`spawn_blocking`）里等待异步请求完成。
@@ -261,6 +271,85 @@ impl Remote for TauriRemote {
         let _ = self.app.emit(
             "inventory-changed",
             json!({ "spaceId": space_id, "seq": seq, "kind": "data" }),
+        );
+    }
+}
+
+/// 当前云端账号（云端模式且已登录时）。
+fn cloud_user(app: &AppHandle) -> Option<String> {
+    let settings = app.state::<AppState>().db.load_settings().ok()?;
+    (settings.app_mode == crate::kinds::AppMode::Cloud && !settings.cloud_user_id.trim().is_empty())
+        .then_some(settings.cloud_user_id)
+}
+
+/// 阅读成长工具访问云端的方式（v3.2.15）：与界面同一条通道（`CloudSyncService::reading_api`），
+/// 带 `X-Client-Source: local-api`。
+struct TauriReadingRemote {
+    app: AppHandle,
+    /// (账号, 服务端是否支持, 检查时间)
+    health: Mutex<Option<(String, bool, Instant)>>,
+}
+
+impl ReadingRemote for TauriReadingRemote {
+    fn status(&self) -> RemoteStatus {
+        let Some(user_id) = cloud_user(&self.app) else {
+            return RemoteStatus::default();
+        };
+        let cached = self
+            .health
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+            .filter(|(user, _, at)| *user == user_id && at.elapsed() < HEALTH_TTL);
+        let supported = match cached {
+            Some((_, supported, _)) => supported,
+            None => {
+                let sync = self.app.state::<AppState>().sync.clone();
+                let result = wait(async move {
+                    tokio::time::timeout(INVENTORY_TIMEOUT, sync.reading_status()).await
+                });
+                match result {
+                    Ok(Ok(status)) if status.online => {
+                        *self.health.lock().unwrap_or_else(|e| e.into_inner()) =
+                            Some((user_id.clone(), status.supported, Instant::now()));
+                        status.supported
+                    }
+                    // 连不上时先按支持处理，由后续请求报“离线”并用镜像回答。
+                    _ => true,
+                }
+            }
+        };
+        RemoteStatus {
+            cloud: true,
+            supported,
+            user_id,
+        }
+    }
+
+    fn request(&self, method: &str, path: &str, body: Option<Value>) -> Result<Reply, String> {
+        let sync = self.app.state::<AppState>().sync.clone();
+        let (method, path) = (method.to_string(), path.to_string());
+        let result = wait(async move {
+            tokio::time::timeout(
+                INVENTORY_TIMEOUT,
+                sync.reading_api_from(&method, &path, body, Some("local-api")),
+            )
+            .await
+        });
+        match result {
+            Ok(Ok(response)) => Ok(Reply {
+                status: response.status,
+                body: response.body,
+            }),
+            Ok(Err(err)) => Err(err.to_string()),
+            Err(_) => Err("请求超时".to_string()),
+        }
+    }
+
+    fn changed(&self, reader_id: &str, version: i64) {
+        let _ = self.app.emit(
+            "reading-changed",
+            json!({ "readerId": reader_id, "version": version, "kind": "data" }),
         );
     }
 }

@@ -17,3 +17,9 @@ export const WORKBENCH_APP_LOADERS: Record<string, AppLoader> = {
 };
 
 export const REGISTERED_APP_KEYS = Object.keys(WORKBENCH_APP_LOADERS);
+
+/**
+ * 子应用自己的设置项（v3.2.15，可选）：显示在“工作台设置”里该应用那一行的下方。
+ * 组件只经 `sdk.ts` 读写本机数据（如 `appStorage`），改动立即生效，不需要“保存”。
+ */
+export const WORKBENCH_APP_SETTINGS: Partial<Record<string, AppLoader>> = {};

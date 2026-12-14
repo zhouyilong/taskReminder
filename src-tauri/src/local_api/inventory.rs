@@ -169,7 +169,7 @@ struct Cache {
     data: HashMap<String, CachedSpace>,
 }
 
-fn http_error(reply: &Reply) -> ToolError {
+pub(super) fn http_error(reply: &Reply) -> ToolError {
     let message = reply
         .body
         .get("message")
@@ -190,7 +190,7 @@ fn offline(detail: &str) -> ToolError {
     ToolError::Unavailable(format!("连不上云端，暂时无法访问物品收纳（{}）", detail))
 }
 
-fn parse<T: serde::de::DeserializeOwned>(value: Value) -> ToolResult<T> {
+pub(super) fn parse<T: serde::de::DeserializeOwned>(value: Value) -> ToolResult<T> {
     serde_json::from_value(value)
         .map_err(|err| ToolError::Internal(format!("解析服务端响应失败：{}", err)))
 }
@@ -1356,7 +1356,7 @@ fn item_detail(
     out
 }
 
-fn with_staleness(mut value: Value, stale: bool, synced_at: &str) -> Value {
+pub(super) fn with_staleness(mut value: Value, stale: bool, synced_at: &str) -> Value {
     if stale {
         value["stale"] = json!(true);
         value["notice"] = json!("连不上云端，以下是本机上次同步的数据，可能不是最新");
@@ -1369,7 +1369,7 @@ fn with_staleness(mut value: Value, stale: bool, synced_at: &str) -> Value {
 
 // ---------- 参数 ----------
 
-fn str_arg<'a>(args: &'a Map<String, Value>, key: &str) -> ToolResult<Option<&'a str>> {
+pub(super) fn str_arg<'a>(args: &'a Map<String, Value>, key: &str) -> ToolResult<Option<&'a str>> {
     match args.get(key) {
         None | Some(Value::Null) => Ok(None),
         Some(Value::String(value)) => Ok(Some(value.as_str())),
@@ -1377,14 +1377,14 @@ fn str_arg<'a>(args: &'a Map<String, Value>, key: &str) -> ToolResult<Option<&'a
     }
 }
 
-fn required<'a>(args: &'a Map<String, Value>, key: &str) -> ToolResult<&'a str> {
+pub(super) fn required<'a>(args: &'a Map<String, Value>, key: &str) -> ToolResult<&'a str> {
     str_arg(args, key)?
         .map(str::trim)
         .filter(|v| !v.is_empty())
         .ok_or_else(|| ToolError::Invalid(format!("缺少参数 {}", key)))
 }
 
-fn bool_arg(args: &Map<String, Value>, key: &str) -> ToolResult<Option<bool>> {
+pub(super) fn bool_arg(args: &Map<String, Value>, key: &str) -> ToolResult<Option<bool>> {
     match args.get(key) {
         None | Some(Value::Null) => Ok(None),
         Some(Value::Bool(value)) => Ok(Some(*value)),
@@ -1394,7 +1394,7 @@ fn bool_arg(args: &Map<String, Value>, key: &str) -> ToolResult<Option<bool>> {
     }
 }
 
-fn int_arg(args: &Map<String, Value>, key: &str) -> ToolResult<Option<i64>> {
+pub(super) fn int_arg(args: &Map<String, Value>, key: &str) -> ToolResult<Option<i64>> {
     match args.get(key) {
         None | Some(Value::Null) => Ok(None),
         Some(value) => value

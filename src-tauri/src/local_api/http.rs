@@ -10,7 +10,7 @@ use axum::extract::{DefaultBodyLimit, Path, Query, Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{get, patch, post};
 use axum::Router;
 use serde_json::{json, Map, Value};
 use subtle::ConstantTimeEq;
@@ -119,6 +119,8 @@ impl HttpContext {
             tool: tool.to_string(),
             target: if tools::is_inventory_tool(tool) {
                 inventory_target(&target_args, result.as_ref().ok())
+            } else if tools::is_reading_tool(tool) {
+                super::reading::call_target(&target_args, result.as_ref().ok())
             } else {
                 call_target(&target_args, result.as_ref().ok())
             },
@@ -236,6 +238,37 @@ pub fn router(ctx: HttpContext) -> Router {
             "/api/v1/inventory/spaces/{space}/items/{id}/photos/remove",
             post(inventory_remove_photos),
         )
+        // 阅读成长（v3.2.15）；读者 ID 可写 `me` 表示本人
+        .route("/api/v1/reading/readers", get(reading_readers))
+        .route(
+            "/api/v1/reading/readers/{reader}/overview",
+            get(reading_overview),
+        )
+        .route("/api/v1/reading/readers/{reader}/stats", get(reading_stats))
+        .route(
+            "/api/v1/reading/readers/{reader}/books",
+            get(reading_books).post(reading_add_book),
+        )
+        .route(
+            "/api/v1/reading/readers/{reader}/books/{book}",
+            patch(reading_update_book),
+        )
+        .route(
+            "/api/v1/reading/readers/{reader}/logs",
+            get(reading_logs).post(reading_add_log),
+        )
+        .route(
+            "/api/v1/reading/readers/{reader}/logs/{log}",
+            patch(reading_update_log).delete(reading_delete_log),
+        )
+        .route(
+            "/api/v1/reading/readers/{reader}/plans",
+            get(reading_plans).post(reading_create_plan),
+        )
+        .route(
+            "/api/v1/reading/readers/{reader}/plans/{plan}",
+            patch(reading_update_plan),
+        )
         .route("/api/v1/labels", get(labels))
         .route(
             "/mcp",
@@ -316,8 +349,17 @@ async fn health(State(ctx): State<HttpContext>, headers: HeaderMap) -> Response 
         body["allowDelete"] = json!(config.allow_write && config.allow_delete);
         // v3.2.10：物品收纳的访问范围（none / personal / all）。
         body["inventoryScope"] = json!(config.inventory_scope.as_str());
+        // v3.2.15：阅读成长的访问范围（none / self / all）。
+        body["readingScope"] = json!(config.reading_scope.as_str());
+        let mut features = Vec::new();
         if config.inventory_scope != crate::models::InventoryScope::None {
-            body["features"] = json!(["inventory"]);
+            features.push("inventory");
+        }
+        if config.reading_scope != crate::models::ReadingScope::None {
+            features.push("reading");
+        }
+        if !features.is_empty() {
+            body["features"] = json!(features);
         }
     }
     axum::Json(body).into_response()
@@ -547,6 +589,175 @@ async fn inventory_item_action(
         Err(response) => return response,
     };
     rest(&ctx, tool, with_space(args, space), false).await
+}
+
+// ---- 阅读成长（v3.2.15） ----
+
+fn with_reader(mut args: Map<String, Value>, reader: String) -> Map<String, Value> {
+    args.insert("readerId".into(), Value::String(reader));
+    args
+}
+
+fn with_key(mut args: Map<String, Value>, key: &str, value: String) -> Map<String, Value> {
+    args.insert(key.into(), Value::String(value));
+    args
+}
+
+/// 请求体 + `Idempotency-Key`（新建时作为 `requestId`）。
+fn body_args(headers: &HeaderMap, body: &Bytes) -> Result<Map<String, Value>, Response> {
+    let mut args = parse_body(body)?;
+    if let Some(key) = header_str(headers, "idempotency-key") {
+        args.insert("requestId".into(), Value::String(key));
+    }
+    Ok(args)
+}
+
+async fn reading_readers(State(ctx): State<HttpContext>) -> Response {
+    rest(&ctx, "reading_list_readers", Map::new(), false).await
+}
+
+async fn reading_get(
+    ctx: &HttpContext,
+    tool: &str,
+    reader: String,
+    query: HashMap<String, String>,
+) -> Response {
+    rest(ctx, tool, with_reader(query_args(query), reader), false).await
+}
+
+async fn reading_overview(State(ctx): State<HttpContext>, Path(reader): Path<String>) -> Response {
+    reading_get(&ctx, "reading_overview", reader, HashMap::new()).await
+}
+
+async fn reading_stats(
+    State(ctx): State<HttpContext>,
+    Path(reader): Path<String>,
+    Query(query): Query<HashMap<String, String>>,
+) -> Response {
+    reading_get(&ctx, "reading_stats", reader, query).await
+}
+
+async fn reading_books(
+    State(ctx): State<HttpContext>,
+    Path(reader): Path<String>,
+    Query(query): Query<HashMap<String, String>>,
+) -> Response {
+    reading_get(&ctx, "reading_list_books", reader, query).await
+}
+
+async fn reading_logs(
+    State(ctx): State<HttpContext>,
+    Path(reader): Path<String>,
+    Query(query): Query<HashMap<String, String>>,
+) -> Response {
+    reading_get(&ctx, "reading_list_logs", reader, query).await
+}
+
+async fn reading_plans(
+    State(ctx): State<HttpContext>,
+    Path(reader): Path<String>,
+    Query(query): Query<HashMap<String, String>>,
+) -> Response {
+    reading_get(&ctx, "reading_list_plans", reader, query).await
+}
+
+async fn reading_create(
+    ctx: &HttpContext,
+    tool: &str,
+    reader: String,
+    headers: &HeaderMap,
+    body: &Bytes,
+) -> Response {
+    match body_args(headers, body) {
+        Ok(args) => rest(ctx, tool, with_reader(args, reader), true).await,
+        Err(response) => response,
+    }
+}
+
+async fn reading_add_book(
+    State(ctx): State<HttpContext>,
+    Path(reader): Path<String>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    reading_create(&ctx, "reading_add_book", reader, &headers, &body).await
+}
+
+async fn reading_add_log(
+    State(ctx): State<HttpContext>,
+    Path(reader): Path<String>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    reading_create(&ctx, "reading_add_log", reader, &headers, &body).await
+}
+
+async fn reading_create_plan(
+    State(ctx): State<HttpContext>,
+    Path(reader): Path<String>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    reading_create(&ctx, "reading_create_plan", reader, &headers, &body).await
+}
+
+async fn reading_patch(
+    ctx: &HttpContext,
+    tool: &str,
+    reader: String,
+    key: &str,
+    id: String,
+    body: &Bytes,
+) -> Response {
+    match parse_body(body) {
+        Ok(args) => {
+            rest(
+                ctx,
+                tool,
+                with_key(with_reader(args, reader), key, id),
+                false,
+            )
+            .await
+        }
+        Err(response) => response,
+    }
+}
+
+async fn reading_update_book(
+    State(ctx): State<HttpContext>,
+    Path((reader, book)): Path<(String, String)>,
+    body: Bytes,
+) -> Response {
+    reading_patch(&ctx, "reading_update_book", reader, "bookId", book, &body).await
+}
+
+async fn reading_update_log(
+    State(ctx): State<HttpContext>,
+    Path((reader, log)): Path<(String, String)>,
+    body: Bytes,
+) -> Response {
+    reading_patch(&ctx, "reading_update_log", reader, "logId", log, &body).await
+}
+
+async fn reading_update_plan(
+    State(ctx): State<HttpContext>,
+    Path((reader, plan)): Path<(String, String)>,
+    body: Bytes,
+) -> Response {
+    reading_patch(&ctx, "reading_update_plan", reader, "planId", plan, &body).await
+}
+
+async fn reading_delete_log(
+    State(ctx): State<HttpContext>,
+    Path((reader, log)): Path<(String, String)>,
+) -> Response {
+    rest(
+        &ctx,
+        "reading_delete_log",
+        with_key(with_reader(Map::new(), reader), "logId", log),
+        false,
+    )
+    .await
 }
 
 async fn list_tasks(
@@ -883,6 +1094,50 @@ mod tests {
         // 调用记录不写搜索词。
         let records = records.lock().unwrap();
         assert!(records.iter().all(|r| !r.target.contains("护照")));
+    }
+
+    #[tokio::test]
+    async fn reading_routes_follow_scope() {
+        let (router, _) = app(config());
+        let overview = || {
+            authed("GET", "/api/v1/reading/readers/me/overview")
+                .body(Body::empty())
+                .unwrap()
+        };
+        let (status, _) = send(&router, overview()).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        let (router, _) = app(LocalApiConfig {
+            inventory_scope: crate::models::InventoryScope::Personal,
+            reading_scope: crate::models::ReadingScope::All,
+            ..config()
+        });
+        let (_, health) = send(
+            &router,
+            authed("GET", "/api/v1/health").body(Body::empty()).unwrap(),
+        )
+        .await;
+        assert_eq!(health["readingScope"], "all");
+        assert_eq!(health["features"], json!(["inventory", "reading"]));
+        for (method, uri) in [
+            ("GET", "/api/v1/reading/readers"),
+            ("GET", "/api/v1/reading/readers/me/overview"),
+            ("GET", "/api/v1/reading/readers/r1/stats?year=2026"),
+            ("GET", "/api/v1/reading/readers/r1/books?status=reading"),
+            ("POST", "/api/v1/reading/readers/r1/books"),
+            ("PATCH", "/api/v1/reading/readers/r1/books/b1"),
+            ("GET", "/api/v1/reading/readers/r1/logs"),
+            ("POST", "/api/v1/reading/readers/r1/logs"),
+            ("PATCH", "/api/v1/reading/readers/r1/logs/l1"),
+            ("DELETE", "/api/v1/reading/readers/r1/logs/l1"),
+            ("GET", "/api/v1/reading/readers/r1/plans"),
+            ("POST", "/api/v1/reading/readers/r1/plans"),
+            ("PATCH", "/api/v1/reading/readers/r1/plans/p1"),
+        ] {
+            let (status, body) =
+                send(&router, authed(method, uri).body(Body::empty()).unwrap()).await;
+            assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{method} {uri}");
+            assert_eq!(body["code"], "unavailable");
+        }
     }
 
     #[tokio::test]

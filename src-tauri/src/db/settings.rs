@@ -535,7 +535,7 @@ impl DbManager {
         let conn = self.get_settings_conn()?;
         Ok(conn.query_row(
             "SELECT local_api_enabled, local_api_port, local_api_allow_write, local_api_allow_delete,
-                    local_api_inventory_scope
+                    local_api_inventory_scope, local_api_reading_scope
              FROM settings WHERE id = 1",
             [],
             |row| {
@@ -545,6 +545,7 @@ impl DbManager {
                     allow_write: row.get::<_, i64>(2)? != 0,
                     allow_delete: row.get::<_, i64>(3)? != 0,
                     inventory_scope: crate::models::InventoryScope::parse(&row.get::<_, String>(4)?),
+                    reading_scope: crate::models::ReadingScope::parse(&row.get::<_, String>(5)?),
                 })
             },
         )?)
@@ -555,14 +556,16 @@ impl DbManager {
         conn.execute(
             "UPDATE settings
              SET local_api_enabled = ?, local_api_port = ?, local_api_allow_write = ?,
-                 local_api_allow_delete = ?, local_api_inventory_scope = ?
+                 local_api_allow_delete = ?, local_api_inventory_scope = ?,
+                 local_api_reading_scope = ?
              WHERE id = 1",
             params![
                 config.enabled as i64,
                 i64::from(config.port),
                 config.allow_write as i64,
                 config.allow_delete as i64,
-                config.inventory_scope.as_str()
+                config.inventory_scope.as_str(),
+                config.reading_scope.as_str()
             ],
         )?;
         Ok(())

@@ -422,6 +422,37 @@ async fn reading_readers_plans_logs_and_sharing_flow() {
     assert_eq!(little_prince.finished_on.as_deref(), Some(today.as_str()));
     assert!(s.activities[0].summary.ends_with("，读完了《小王子》"));
 
+    // v3.2.15：经桌面端本地接口写入（X-Client-Source: local-api）时，动态里标注“经本地 AI”。
+    let req = Request::builder()
+        .method(Method::POST)
+        .uri(format!("/api/v1/reading/readers/{kid_id}/logs"))
+        .header(header::AUTHORIZATION, format!("Bearer {}", alice.token))
+        .header(header::CONTENT_TYPE, "application/json")
+        .header("X-Client-Source", "local-api")
+        .body(Body::from(
+            json!({ "id": uid(34), "readOn": today, "minutes": 5 }).to_string(),
+        ))
+        .unwrap();
+    let resp = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::CREATED);
+    let s = snap(&app, &kid_id, &alice).await;
+    assert!(
+        s.activities[0]
+            .summary
+            .ends_with("记录了自由阅读 5 分钟 · 经本地 AI"),
+        "{}",
+        s.activities[0].summary
+    );
+    assert!(!s.activities[1].summary.contains("经本地 AI"));
+    ok::<ReadingMutation>(
+        &app,
+        Method::DELETE,
+        &format!("/readers/{kid_id}/logs/{}", uid(34)),
+        &alice,
+        None,
+    )
+    .await;
+
     // 修改：只改提交的字段；null 清除评分。
     ok::<ReadingMutation>(
         &app,
