@@ -10,7 +10,7 @@ pub struct Frame {
 /// GDI 返回 BGRX（第四个字节没有意义），换成不透明的 RGBA。
 #[cfg_attr(not(windows), allow(dead_code))]
 fn bgrx_to_rgba(pixels: &mut [u8]) {
-    for pixel in pixels.chunks_exact_mut(4) {
+    for pixel in pixels.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
         pixel[3] = 255;
     }
@@ -222,8 +222,13 @@ mod tests {
         use crate::attention::PhysRect;
         let frame = capture(PhysRect::new(0, 0, 640, 480)).unwrap();
         assert_eq!(frame.pixels.len(), 640 * 480 * 4);
-        assert!(frame.pixels.chunks_exact(4).all(|p| p[3] == 255));
-        assert!(frame.pixels.chunks_exact(4).any(|p| p[..3] != [0, 0, 0]));
+        assert!(frame.pixels.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
+        assert!(frame
+            .pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|p| p[..3] != [0, 0, 0]));
         assert!(!visible_windows().is_empty());
     }
 }
