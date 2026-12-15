@@ -108,7 +108,7 @@ async fn load_summaries(
     ensure_lobby_member(&state.pool, user_id).await?;
     let mut qb = QueryBuilder::new(
         "SELECT c.id, c.kind, c.name, c.owner_id, c.last_message_id, c.last_message_at, c.created_at, c.avatar_sha256,
-                m.last_read_msg_id, m.muted, m.role, m.cleared_before_id,
+                m.last_read_msg_id, m.muted, m.pinned_at, m.role, m.cleared_before_id,
                 (SELECT COUNT(*) FROM chat_messages x
                   WHERE x.conversation_id = c.id AND x.id > m.last_read_msg_id
                     AND (x.sender_id IS NULL OR x.sender_id <> m.user_id)
@@ -199,6 +199,9 @@ async fn load_summaries(
                 my_role: ChatMemberRole::parse(&row.try_get::<String, _>("role")?),
                 created_at: format_time(row.try_get("created_at")?),
                 avatar: row.try_get("avatar_sha256")?,
+                pinned_at: row
+                    .try_get::<Option<NaiveDateTime>, _>("pinned_at")?
+                    .map(format_time),
                 id,
             })
         })
@@ -543,7 +546,7 @@ pub async fn create_group(
     Ok(Json(load_summary(&state, &auth.user_id, &id).await?))
 }
 
-/// 群主改群名；任意成员切换本人对本会话的免打扰。
+/// 群主改群名；任意成员切换本人对本会话的免打扰与列表置顶（v3.2.17）。
 pub async fn update_conversation(
     State(state): State<AppState>,
     ChatUser(auth): ChatUser,
@@ -568,6 +571,18 @@ pub async fn update_conversation(
             .bind(&auth.user_id)
             .execute(&state.pool)
             .await?;
+    }
+    if let Some(pinned) = payload.pinned {
+        sqlx::query(
+            "UPDATE chat_members SET pinned_at = ? WHERE conversation_id = ? AND user_id = ?",
+        )
+        .bind(pinned.then(now_utc))
+        .bind(&access.id)
+        .bind(&auth.user_id)
+        .execute(&state.pool)
+        .await?;
+    }
+    if payload.muted.is_some() || payload.pinned.is_some() {
         state.events.publish_chat(
             &auth.user_id,
             conversation_updated(&access.id, ChatConversationChange::Preferences),

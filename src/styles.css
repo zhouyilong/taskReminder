@@ -68,6 +68,9 @@
   --attention-missed-glow-soft: rgba(245, 165, 36, 0.24);
   /* 截图（v3.2.16）：选区外的遮罩。 */
   --shot-mask: rgba(0, 0, 0, 0.46);
+  --snow: #eef4ff;
+  --call-hang-up: #e0474c;
+  --call-accept: #1f9d62;
   --attention-banner-bg: rgba(18, 26, 42, 0.92);
   --attention-banner-border: rgba(143, 176, 255, 0.38);
   --attention-banner-shadow: 0 20px 52px rgba(0, 0, 0, 0.56), 0 0 36px rgba(79, 124, 255, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.1);
@@ -4446,6 +4449,9 @@ html.sticky-note-mode.is-linux .paper-note {
   --attention-missed-glow: rgba(232, 147, 12, 0.5);
   --attention-missed-glow-soft: rgba(232, 147, 12, 0.2);
   --shot-mask: rgba(12, 20, 38, 0.42);
+  --snow: #9dbbe8;
+  --call-hang-up: #d93a40;
+  --call-accept: #178a53;
   --attention-banner-bg: rgba(255, 255, 255, 0.95);
   --attention-banner-border: rgba(59, 108, 246, 0.28);
   --attention-banner-shadow: 0 20px 50px rgba(16, 24, 40, 0.2), 0 0 32px rgba(59, 108, 246, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.95);

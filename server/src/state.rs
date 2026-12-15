@@ -5,6 +5,7 @@ use std::sync::Arc;
 use chrono::{DateTime, Utc};
 use sqlx::MySqlPool;
 
+use crate::calls::CallHub;
 use crate::config::ServerConfig;
 use crate::events::EventHub;
 use crate::limiter::{LoginLimiter, SendLimiter, TypingThrottle};
@@ -20,6 +21,10 @@ pub struct AppState {
     /// 聊天文件上传的限流（v3.2.6），与发消息分开计数。
     pub chat_upload_limiter: SendLimiter,
     pub typing_throttle: TypingThrottle,
+    /// 语音通话状态（v3.2.17，只在内存）与按账号的呼叫、信令限流。
+    pub calls: CallHub,
+    pub call_start_limiter: SendLimiter,
+    pub call_signal_limiter: SendLimiter,
     /// 扫码登录会话（v3.2.7，只在内存）。
     pub qr_logins: QrLoginHub,
     /// 匿名创建扫码会话按 IP 限流。
@@ -46,6 +51,9 @@ impl AppState {
             chat_send_limiter: SendLimiter::default(),
             chat_upload_limiter: SendLimiter::default(),
             typing_throttle: TypingThrottle::default(),
+            calls: CallHub::default(),
+            call_start_limiter: SendLimiter::default(),
+            call_signal_limiter: SendLimiter::default(),
             qr_logins: QrLoginHub::default(),
             qr_create_limiter: SendLimiter::default(),
             qr_mobile_limiter: SendLimiter::default(),

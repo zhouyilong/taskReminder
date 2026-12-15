@@ -111,6 +111,52 @@ fn upload_body(bytes: Bytes, progress: impl Fn(usize) + Send + Sync + 'static) -
     reqwest::Body::wrap_stream(futures_util::stream::iter(chunks))
 }
 
+/// 文件从哪里取：会话里的消息，或本人的收藏（v3.2.17，原消息可能已看不到）。
+#[derive(Clone, Debug)]
+pub enum ChatFileSource {
+    Favorite {
+        favorite_id: i64,
+    },
+    Message {
+        conversation_id: String,
+        message_id: i64,
+    },
+}
+
+impl ChatFileSource {
+    /// 由命令参数得出来源：有收藏 ID 时取收藏，否则必须给出会话与消息。
+    pub fn from_args(
+        conversation_id: Option<String>,
+        message_id: Option<i64>,
+        favorite_id: Option<i64>,
+    ) -> Result<Self, AppError> {
+        match (favorite_id, conversation_id, message_id) {
+            (Some(favorite_id), ..) => Ok(Self::Favorite { favorite_id }),
+            (None, Some(conversation_id), Some(message_id)) => Ok(Self::Message {
+                conversation_id,
+                message_id,
+            }),
+            _ => Err(AppError::Invalid("没有指定文件来源".to_string())),
+        }
+    }
+
+    fn path(&self) -> Result<String, AppError> {
+        Ok(match self {
+            Self::Favorite { favorite_id } => {
+                format!("/api/v1/chat/favorites/{}/file", favorite_id)
+            }
+            Self::Message {
+                conversation_id,
+                message_id,
+            } => format!(
+                "/api/v1/chat/conversations/{}/messages/{}/file",
+                super::chat::path_id(conversation_id)?,
+                message_id
+            ),
+        })
+    }
+}
+
 impl CloudSyncService {
     fn chat_cache_dir(&self) -> Result<PathBuf, AppError> {
         Ok(paths::resolve_data_dir(&self.app)?
@@ -229,11 +275,10 @@ impl CloudSyncService {
         self.chat_upload(&name, bytes, upload_id).await
     }
 
-    /// 取得消息里的文件内容：先查本机缓存，没有再下载并校验哈希。
+    /// 取得消息或收藏里的文件内容：先查本机缓存，没有再下载并校验哈希。
     pub async fn chat_file_bytes(
         &self,
-        conversation_id: &str,
-        message_id: i64,
+        source: &ChatFileSource,
         sha256: &str,
         thumbnail: bool,
     ) -> Result<Vec<u8>, AppError> {
@@ -256,12 +301,10 @@ impl CloudSyncService {
             return Ok(bytes);
         }
 
-        let path = format!(
-            "/api/v1/chat/conversations/{}/messages/{}/file{}",
-            super::chat::path_id(conversation_id)?,
-            message_id,
-            if thumbnail { "?thumbnail=true" } else { "" }
-        );
+        let mut path = source.path()?;
+        if thumbnail {
+            path.push_str("?thumbnail=true");
+        }
         let resp = self
             .authed_send(|client, base, token| {
                 client
@@ -326,6 +369,19 @@ mod tests {
             assert_eq!(rx.try_recv().unwrap(), received.len());
         }
         assert_eq!(received, data);
+    }
+
+    #[test]
+    fn file_sources_map_to_their_own_endpoints() {
+        let message = |id: &str| ChatFileSource::from_args(Some(id.to_string()), Some(7), None);
+        assert_eq!(
+            message("c1").unwrap().path().unwrap(),
+            "/api/v1/chat/conversations/c1/messages/7/file"
+        );
+        assert!(message("../x").unwrap().path().is_err());
+        let favorite = ChatFileSource::from_args(None, None, Some(3)).unwrap();
+        assert_eq!(favorite.path().unwrap(), "/api/v1/chat/favorites/3/file");
+        assert!(ChatFileSource::from_args(Some("c1".to_string()), None, None).is_err());
     }
 
     #[test]

@@ -41,10 +41,11 @@ import { api } from "../api";
 import { fileExtension, formatFileSize } from "../chat";
 import { chatFileUrl } from "../chatFileCache";
 import { errorMessage } from "../format";
-import type { ChatAttachment } from "../types";
+import type { ChatAttachment, ChatFileSource } from "../types";
 
 const props = defineProps<{
-  conversationId: string;
+  source: ChatFileSource;
+  /** 打开预览时回传，收藏里为收藏 ID。 */
   messageId: number;
   msgType: "image" | "file";
   name: string;
@@ -69,7 +70,7 @@ const load = async (original = false) => {
   error.value = false;
   usingThumbnail = !original && Boolean(attachment.thumbnailSha256);
   try {
-    url.value = await chatFileUrl(props.conversationId, props.messageId, attachment, usingThumbnail);
+    url.value = await chatFileUrl(props.source, attachment, usingThumbnail);
   } catch (err) {
     if (usingThumbnail) {
       await load(true);
@@ -91,7 +92,7 @@ const save = async () => {
   if (!attachment) return;
   saving.value = true;
   try {
-    const path = await api.chatSaveFile(props.conversationId, props.messageId, attachment.sha256, props.name);
+    const path = await api.chatSaveFile(props.source, attachment.sha256, props.name);
     if (path) savedPath.value = path;
   } catch (err) {
     alert(`保存文件失败：${errorMessage(err)}`);

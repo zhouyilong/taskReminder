@@ -10,14 +10,14 @@
     @dblclick="onDoubleClick"
     @contextmenu.prevent="back"
   >
-    <canvas ref="baseCanvas" class="shot-layer"></canvas>
-    <canvas ref="annotationCanvas" class="shot-layer"></canvas>
-    <canvas ref="liveCanvas" class="shot-layer"></canvas>
+    <canvas v-show="!scrolling" ref="baseCanvas" class="shot-layer"></canvas>
+    <canvas v-show="!scrolling" ref="annotationCanvas" class="shot-layer"></canvas>
+    <canvas v-show="!scrolling" ref="liveCanvas" class="shot-layer"></canvas>
 
     <!-- 选区外变暗：用一圈很大的阴影盖住其余部分；还没有选区时高亮鼠标下的窗口。 -->
-    <div v-if="frame" class="shot-frame" :class="{ 'is-hint': phase === 'pick' }" :style="frameStyle">
-      <span class="shot-size" :class="{ 'is-inside': frameCss.y < 28 }">{{ frame.width }} × {{ frame.height }}</span>
-      <template v-if="phase === 'selected' && !tool">
+    <div v-if="frame" class="shot-frame" :class="{ 'is-hint': phase === 'pick', 'is-scrolling': scrolling }" :style="frameStyle">
+      <span v-if="!scrolling" class="shot-size" :class="{ 'is-inside': frameCss.y < 28 }">{{ frame.width }} × {{ frame.height }}</span>
+      <template v-if="phase === 'selected' && !tool && !scrolling">
         <span v-for="handle in HANDLES" :key="handle" class="shot-handle" :class="`is-${handle}`" :data-handle="handle"></span>
       </template>
     </div>
@@ -36,14 +36,14 @@
       @contextmenu.stop.prevent
     ></textarea>
 
-    <div v-if="magnifierVisible && pointer" class="shot-magnifier" :style="magnifierStyle" aria-hidden="true">
+    <div v-if="magnifierVisible && pointer && !scrolling" class="shot-magnifier" :style="magnifierStyle" aria-hidden="true">
       <canvas ref="magnifier" :width="MAGNIFIER.width" :height="MAGNIFIER.height"></canvas>
       <span>{{ Math.round(pointer.x) }}, {{ Math.round(pointer.y) }}</span>
       <span><i :style="{ background: pointerColor }"></i>{{ pointerColor }}</span>
     </div>
 
     <div
-      v-if="phase === 'selected' && mode === 'idle'"
+      v-if="phase === 'selected' && mode === 'idle' && !scrolling"
       ref="toolbar"
       class="shot-toolbar"
       role="toolbar"
@@ -72,6 +72,16 @@
         <i class="shot-sep"></i>
         <button type="button" class="shot-btn" title="撤销（Ctrl+Z）" aria-label="撤销" :disabled="!shapes.length" @click="undo">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3" /></svg>
+        </button>
+        <button
+          type="button"
+          class="shot-btn"
+          :title="scrollable ? '滚动截图：边滚动边拼成长图' : '滚动截图：选区太小'"
+          aria-label="滚动截图"
+          :disabled="busy || !scrollable"
+          @click="startScroll"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5h12v11H6zM12 7v12.5M8.5 16.5L12 20l3.5-3.5" /></svg>
         </button>
         <button type="button" class="shot-btn" title="另存为（Ctrl+S）" aria-label="另存为" :disabled="busy" @click="save">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 11l5 5 5-5M5 20h14" /></svg>
@@ -129,6 +139,7 @@ import {
   containsPoint,
   HANDLES,
   isMeaningful,
+  MIN_SCROLL_REGION,
   MIN_SIZE,
   MOSAIC_FACTOR,
   moveRect,
@@ -466,6 +477,31 @@ const run = async (task: (png: Uint8Array) => Promise<unknown>) => {
 };
 const finish = () => run(png => api.screenshotFinish(png));
 const save = () => run(png => api.screenshotSave(png));
+
+// ---------- 滚动截图（v3.2.17）：本窗口只留遮罩与边框，按钮在另开的面板里 ----------
+
+const scrolling = ref(false);
+const scrollable = computed(
+  () => selection.value !== null && selection.value.width >= MIN_SCROLL_REGION && selection.value.height >= MIN_SCROLL_REGION
+);
+const startScroll = async () => {
+  if (!selection.value || busy.value) return;
+  busy.value = true;
+  error.value = "";
+  scrolling.value = true;
+  // 等静止画面真正从屏幕上消失，后端才能截到下面的窗口。
+  await nextTick();
+  await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  try {
+    await api.screenshotScrollStart(selection.value);
+  } catch (caught) {
+    scrolling.value = false;
+    error.value = errorMessage(caught);
+  } finally {
+    busy.value = false;
+  }
+};
+
 const cancel = () => {
   api.screenshotCancel().catch(caught => console.warn("[screenshot] 取消失败", caught));
 };
@@ -478,6 +514,10 @@ const NUDGE: Record<string, [number, number]> = {
 };
 const onKeydown = (event: KeyboardEvent) => {
   if (event.isComposing) return;
+  if (scrolling.value) {
+    if (event.key === "Escape") cancel();
+    return;
+  }
   if (textEdit.value) {
     // 写文字时按键归输入框；Esc 只放弃这段文字。
     if (event.key === "Escape") textEdit.value = null;
@@ -583,6 +623,11 @@ html.screenshot-mode #screenshot {
 .shot-frame.is-hint {
   outline-width: 3px;
   outline-offset: -3px;
+}
+
+/* 边框离选区一个像素，不会被截进去。 */
+.shot-frame.is-scrolling {
+  outline-offset: 1px;
 }
 
 .shot-size {

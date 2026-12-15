@@ -4,9 +4,12 @@
 //! 聊天表的时间一律由服务端按 UTC 写入。
 
 pub(crate) mod avatars;
+mod calls;
 mod conversations;
+mod favorites;
 pub(crate) mod files;
 mod messages;
+mod pins;
 mod thumbnail;
 
 use axum::{extract::FromRequestParts, http::request::Parts};
@@ -22,15 +25,20 @@ pub use avatars::{
     download_avatar, my_avatar, remove_group_avatar, remove_my_avatar, set_group_avatar,
     set_my_avatar,
 };
+pub use calls::{
+    accept_call, hang_up_call, ping_call, ringing_call, signal_call, spawn_call_sweeper, start_call,
+};
 pub use conversations::{
     add_members, create_group, dissolve_group, get_conversation, list_contacts, list_conversations,
     open_direct, remove_member, update_conversation,
 };
+pub use favorites::{add_favorite, download_favorite_file, list_favorites, remove_favorite};
 pub use files::{download_file, lookup_file, typing, upload_file};
 pub use messages::{
     clear_conversation, hide_messages, list_messages, mark_read, purge_expired, recall_message,
     search_messages, send_message, spawn_retention_task,
 };
+pub use pins::{list_pins, pin_message, unpin_message};
 
 /// 已登录且聊天功能开启时的请求上下文。
 pub struct ChatUser(pub AuthUser);

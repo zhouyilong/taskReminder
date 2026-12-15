@@ -16,6 +16,7 @@ use crate::paths;
 use crate::quiet_hours;
 use crate::state::AppState;
 use crate::time::{self, format_datetime, parse_datetime_any};
+use crate::tray_flash;
 use crate::windows::sticky;
 
 const TRAY_ID: &str = "main-tray";
@@ -254,7 +255,7 @@ pub fn add_badge(rgba: &[u8], width: u32, height: u32) -> Vec<u8> {
 }
 
 /// 托盘图标：有待处理的提醒时在默认图标上加角标。
-fn tray_icon(app: &AppHandle, badged: bool) -> Option<Image<'static>> {
+pub(crate) fn app_icon(app: &AppHandle, badged: bool) -> Option<Image<'static>> {
     let icon = app.default_window_icon()?;
     let rgba = if badged {
         add_badge(icon.rgba(), icon.width(), icon.height())
@@ -264,28 +265,12 @@ fn tray_icon(app: &AppHandle, badged: bool) -> Option<Image<'static>> {
     Some(Image::new_owned(rgba, icon.width(), icon.height()))
 }
 
-/// 聊天新消息闪动（v3.2.4）：`visible` 为假时换成全透明图标。
-pub fn set_flash_frame(app: &AppHandle, visible: bool) {
+/// 闪动的一帧（见 `tray_flash`）。
+pub(crate) fn set_flash_frame(app: &AppHandle, icon: Image<'static>) {
     let Some(tray) = app.tray_by_id(TRAY_ID) else {
         return;
     };
-    let icon = if visible {
-        let pending = app
-            .try_state::<AppState>()
-            .is_some_and(|state| !state.scheduler.queue().snapshot().is_empty());
-        tray_icon(app, pending)
-    } else {
-        app.default_window_icon().map(|icon| {
-            Image::new_owned(
-                vec![0; (icon.width() * icon.height() * 4) as usize],
-                icon.width(),
-                icon.height(),
-            )
-        })
-    };
-    if let Some(icon) = icon {
-        let _ = tray.set_icon(Some(icon));
-    }
+    let _ = tray.set_icon(Some(icon));
     // 闪动期间图标已不是缓存记录的样子，停止后须重新设置。
     tray_cache()
         .lock()
@@ -368,9 +353,13 @@ fn refresh(app: &AppHandle) {
         }
     }
     let badged = pending > 0;
-    // 聊天新消息闪动期间由闪动线程设置图标。
-    if cache.badged != Some(badged) && chat_unseen == 0 {
-        if let Some(icon) = tray_icon(app, badged) {
+    tray_flash::update(
+        app,
+        tray_flash::choose(state.sync.chat_alerts().flash_source(), pending, quiet),
+    );
+    // 闪动期间由闪动线程设置图标。
+    if cache.badged != Some(badged) && !tray_flash::active() {
+        if let Some(icon) = app_icon(app, badged) {
             match tray.set_icon(Some(icon)) {
                 Ok(()) => cache.badged = Some(badged),
                 Err(err) => eprintln!("[tray] 更新托盘图标失败: {}", err),
@@ -409,6 +398,18 @@ pub(crate) fn toggle_main(app: &AppHandle) {
         }
     }
     show_main(app);
+}
+
+/// 显示待处理的提醒。弹窗可能还没创建（勿扰中积压），不在菜单与托盘事件所在的主线程中创建窗口。
+fn reveal_pending(app: &AppHandle) {
+    if let Some(state) = app.try_state::<AppState>() {
+        let scheduler = state.scheduler.clone();
+        std::thread::spawn(move || {
+            if let Err(err) = scheduler.reveal_pending() {
+                eprintln!("[tray] 显示待处理提醒失败: {}", err);
+            }
+        });
+    }
 }
 
 fn create_sticky_note(app: &AppHandle) {
@@ -465,17 +466,7 @@ pub fn setup_tray(app: &AppHandle) -> Result<(), tauri::Error> {
                     }
                 });
             }
-            "show_pending" => {
-                if let Some(state) = app.try_state::<AppState>() {
-                    // 弹窗可能还没创建（勿扰中积压），不在菜单事件所在的主线程中创建窗口。
-                    let scheduler = state.scheduler.clone();
-                    std::thread::spawn(move || {
-                        if let Err(err) = scheduler.reveal_pending() {
-                            eprintln!("[tray] 显示待处理提醒失败: {}", err);
-                        }
-                    });
-                }
-            }
+            "show_pending" => reveal_pending(app),
             "quick_add" => {
                 if let Err(err) = crate::quick_add::show_window(app) {
                     eprintln!("[tray] 打开快速添加失败: {}", err);
@@ -535,7 +526,13 @@ pub fn setup_tray(app: &AppHandle) -> Result<(), tauri::Error> {
                     Some(conversation_id) => {
                         crate::cloud::open_chat_from_alert(app, Some(conversation_id))
                     }
-                    None => show_main(app),
+                    None => {
+                        show_main(app);
+                        // 待处理的提醒在闪动：同时把提醒弹窗显示到最前面（v3.2.17）。
+                        if tray_flash::active() {
+                            reveal_pending(app);
+                        }
+                    }
                 }
             }
         });

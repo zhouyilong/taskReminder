@@ -78,6 +78,13 @@ pub struct ServerConfig {
     pub chat_image_max_bytes: u64,
     /// 单个文件上限（`CHAT_FILE_MAX_MB`，默认 50）。
     pub chat_file_max_bytes: u64,
+    /// 一对一语音通话（`CHAT_CALLS_ENABLED`，v3.2.17）：默认在配置了中继时开启；
+    /// 没有中继时也可显式开启，但只有双方在同一局域网等能直连的情况才能接通。
+    pub chat_calls_enabled: bool,
+    /// 中继（coturn）地址（`TURN_URLS`，逗号分隔），如 `turn:example.com:3478?transport=udp`。
+    pub turn_urls: Vec<String>,
+    /// 与 coturn `static-auth-secret` 相同的共享密钥（`TURN_SECRET`），用来签发限时凭据。
+    pub turn_secret: Option<String>,
     /// 物品收纳总开关（`INVENTORY_ENABLED`，默认开启，v3.2.9）。
     pub inventory_enabled: bool,
     /// 收纳照片存放目录（`INVENTORY_FILES_STORAGE_DIR`），同一内容按 SHA-256 只存一份。
@@ -174,6 +181,26 @@ impl ServerConfig {
             .unwrap_or_else(|| PathBuf::from("/var/lib/task-reminder/chat-files"));
         let chat_image_max_bytes = env_megabytes("CHAT_IMAGE_MAX_MB", DEFAULT_CHAT_IMAGE_MAX_MB)?;
         let chat_file_max_bytes = env_megabytes("CHAT_FILE_MAX_MB", DEFAULT_CHAT_FILE_MAX_MB)?;
+        let turn_urls: Vec<String> = env::var("TURN_URLS")
+            .unwrap_or_default()
+            .split(',')
+            .map(|url| url.trim().to_string())
+            .filter(|url| !url.is_empty())
+            .collect();
+        if turn_urls
+            .iter()
+            .any(|url| !url.starts_with("turn:") && !url.starts_with("turns:"))
+        {
+            return Err("TURN_URLS 的每一项都要以 turn: 或 turns: 开头".to_string());
+        }
+        let turn_secret = env::var("TURN_SECRET")
+            .ok()
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty());
+        if turn_urls.is_empty() != turn_secret.is_none() {
+            return Err("TURN_URLS 与 TURN_SECRET 需要同时配置".to_string());
+        }
+        let chat_calls_enabled = env_bool("CHAT_CALLS_ENABLED", turn_secret.is_some())?;
         let inventory_enabled = env_bool("INVENTORY_ENABLED", true)?;
         let inventory_files_storage_dir = env::var_os("INVENTORY_FILES_STORAGE_DIR")
             .filter(|value| !value.is_empty())
@@ -219,6 +246,9 @@ impl ServerConfig {
             chat_files_storage_dir,
             chat_image_max_bytes,
             chat_file_max_bytes,
+            chat_calls_enabled,
+            turn_urls,
+            turn_secret,
             inventory_enabled,
             inventory_files_storage_dir,
             inventory_photo_max_bytes,

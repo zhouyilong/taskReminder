@@ -3,6 +3,7 @@
 mod attention;
 mod autostart;
 mod backup;
+mod call;
 mod chat_alert;
 mod clipboard;
 mod cloud;
@@ -34,6 +35,7 @@ mod sync;
 mod sync_schema;
 mod time;
 mod tray;
+mod tray_flash;
 mod updater;
 mod windows;
 
@@ -212,6 +214,20 @@ fn main() {
             chat::chat_send_message,
             chat::chat_recall_message,
             chat::chat_mark_read,
+            chat::chat_list_pins,
+            chat::chat_set_pin,
+            chat::chat_list_favorites,
+            chat::chat_add_favorite,
+            chat::chat_remove_favorite,
+            crate::commands::call::call_supported,
+            crate::commands::call::call_start,
+            crate::commands::call::call_ready,
+            crate::commands::call::call_dial,
+            crate::commands::call::call_accept,
+            crate::commands::call::call_signal,
+            crate::commands::call::call_ping,
+            crate::commands::call::call_hang_up,
+            crate::commands::call::call_close,
             chat::chat_search_messages,
             chat::chat_hide_messages,
             chat::chat_clear_conversation,
@@ -245,6 +261,10 @@ fn main() {
             screenshot_cmd::screenshot_finish,
             screenshot_cmd::screenshot_save,
             screenshot_cmd::screenshot_take,
+            screenshot_cmd::screenshot_scroll_start,
+            screenshot_cmd::screenshot_scroll_auto,
+            screenshot_cmd::screenshot_scroll_preview,
+            screenshot_cmd::screenshot_scroll_finish,
             focus_cmd::get_focus_state,
             focus_cmd::focus_start,
             focus_cmd::focus_pause,
@@ -361,6 +381,7 @@ fn main() {
                     review,
                     updater: updater.clone(),
                     local_api: local_api.clone(),
+                    call: call::CallService::new(app_handle.clone()),
                     screenshot: screenshot::ScreenshotService::new(app_handle.clone()),
                     instance_lock: Arc::new(Mutex::new(Some(instance_lock))),
                     ui_state: Arc::new(Mutex::new(None)),

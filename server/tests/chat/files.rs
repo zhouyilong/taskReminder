@@ -12,7 +12,7 @@ use super::*;
 
 const BOUNDARY: &str = "chat-file-test-boundary";
 
-fn png(extra: usize) -> Vec<u8> {
+pub(super) fn png(extra: usize) -> Vec<u8> {
     let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
     bytes.extend((0..extra).map(|i| (i % 251) as u8));
     bytes
@@ -22,7 +22,7 @@ fn sha_hex(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
 }
 
-async fn raw(
+pub(super) async fn raw(
     app: &axum::Router,
     method: Method,
     uri: &str,
@@ -92,7 +92,12 @@ impl Chat {
         (status, bytes)
     }
 
-    async fn uploaded(&self, who: &Account, name: &str, bytes: &[u8]) -> ChatUploadedFile {
+    pub(super) async fn uploaded(
+        &self,
+        who: &Account,
+        name: &str,
+        bytes: &[u8],
+    ) -> ChatUploadedFile {
         let (status, body) = self.upload(who, name, bytes, Some(&sha_hex(bytes))).await;
         assert!(
             status == StatusCode::CREATED || status == StatusCode::OK,

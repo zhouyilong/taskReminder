@@ -3,15 +3,18 @@
 //! 聊天数据不落本地库，界面状态由前端维护；这里只负责转发请求与事件，
 //! 并在主窗口没盯着对应会话时按本机设置发系统通知。
 
+use std::collections::HashMap;
+
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
 use task_reminder_core::chat::{
-    AddChatMembersRequest, ChatAttachment, ChatContact, ChatConversationChange,
-    ChatConversationDetail, ChatConversationKind, ChatConversationSummary, ChatEventPayload,
-    ChatMessage, ChatMessagePage, ChatMessageType, ChatSearchPage, ClearChatResponse,
-    CreateGroupChatRequest, HideChatMessagesRequest, HideChatMessagesResponse, MarkChatReadRequest,
-    MarkChatReadResponse, OpenDirectChatRequest, SendChatMessageRequest,
-    UpdateChatConversationRequest,
+    AddChatFavoriteRequest, AddChatMembersRequest, ChatAttachment, ChatCall, ChatCallSession,
+    ChatCallSignalRequest, ChatContact, ChatConversationChange, ChatConversationDetail,
+    ChatConversationKind, ChatConversationSummary, ChatEventPayload, ChatFavorite,
+    ChatFavoritePage, ChatMessage, ChatMessagePage, ChatMessageType, ChatPinnedMessage,
+    ChatSearchPage, ClearChatResponse, CreateGroupChatRequest, HideChatMessagesRequest,
+    HideChatMessagesResponse, MarkChatReadRequest, MarkChatReadResponse, OpenDirectChatRequest,
+    SendChatMessageRequest, UpdateChatConversationRequest,
 };
 use task_reminder_core::kinds::AppMode;
 use tauri::{AppHandle, Emitter, Manager, UserAttentionType};
@@ -70,6 +73,8 @@ pub(super) struct ChatRuntime {
     /// 前端当前打开的会话。
     active_conversation: Option<String>,
     standalone_conversation: Option<String>,
+    /// 各会话的头像（私聊为对方、群聊为群头像），随会话列表更新，托盘闪动时用（v3.2.17）。
+    avatars: HashMap<String, Option<String>>,
 }
 
 /// 判断是否提醒所需的本机状态。
@@ -105,7 +110,11 @@ fn alert_for(payload: &ChatEventPayload, ctx: &AlertContext<'_>) -> Option<ChatA
     else {
         return None;
     };
+    // 通话记录（v3.2.17）：来电已有专门的窗口，只有没接到的才提醒。
+    let answered_call = message.msg_type == ChatMessageType::Call
+        && !message.call.is_some_and(|c| c.result.unanswered());
     if message.msg_type == ChatMessageType::System
+        || answered_call
         || message.sender_id.as_deref() == Some(ctx.current_user_id)
         || *muted
         || ctx.quiet
@@ -284,6 +293,52 @@ fn search_path(
     ))
 }
 
+/// 收藏列表的筛选条件（v3.2.17）。
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FavoriteQuery {
+    pub keyword: Option<String>,
+    /// 消息类型：`text` / `image` / `file`。
+    pub kind: Option<String>,
+    pub before_id: Option<i64>,
+    pub limit: Option<i64>,
+}
+
+fn favorites_path(query: &FavoriteQuery) -> Result<String, AppError> {
+    let mut url =
+        reqwest::Url::parse("http://localhost/").map_err(|e| AppError::System(e.to_string()))?;
+    for (key, value) in [
+        ("q", query.keyword.clone().filter(|q| !q.trim().is_empty())),
+        ("kind", query.kind.clone().filter(|k| !k.is_empty())),
+        ("beforeId", query.before_id.map(|id| id.to_string())),
+        ("limit", query.limit.map(|limit| limit.to_string())),
+    ] {
+        if let Some(value) = value {
+            url.query_pairs_mut().append_pair(key, &value);
+        }
+    }
+    Ok(match url.query() {
+        Some(query) => format!("/api/v1/chat/favorites?{query}"),
+        None => "/api/v1/chat/favorites".to_string(),
+    })
+}
+
+fn call_path(call_id: &str, action: &str) -> Result<String, AppError> {
+    Ok(format!(
+        "/api/v1/chat/calls/{}/{}",
+        path_id(call_id)?,
+        action
+    ))
+}
+
+/// 会话显示的头像：私聊为对方，群聊为群头像。
+fn conversation_avatar(item: &ChatConversationSummary) -> Option<String> {
+    match &item.peer {
+        Some(peer) => peer.avatar.clone(),
+        None => item.avatar.clone(),
+    }
+}
+
 impl CloudSyncService {
     pub(super) fn ensure_chat_session(&self) -> Result<(), AppError> {
         let settings = self.db.load_settings()?;
@@ -350,7 +405,14 @@ impl CloudSyncService {
     }
 
     pub async fn chat_conversations(&self) -> Result<Vec<ChatConversationSummary>, AppError> {
-        self.chat_get("/api/v1/chat/conversations").await
+        let list: Vec<ChatConversationSummary> =
+            self.chat_get("/api/v1/chat/conversations").await?;
+        let avatars = list
+            .iter()
+            .map(|item| (item.id.clone(), conversation_avatar(item)))
+            .collect();
+        self.chat.lock().unwrap_or_else(|e| e.into_inner()).avatars = avatars;
+        Ok(list)
     }
 
     pub async fn chat_conversation(&self, id: &str) -> Result<ChatConversationDetail, AppError> {
@@ -475,6 +537,106 @@ impl CloudSyncService {
             .await
     }
 
+    /// 会话内置顶的消息，最近置顶的在前（v3.2.17）。
+    pub async fn chat_pins(&self, id: &str) -> Result<Vec<ChatPinnedMessage>, AppError> {
+        self.chat_get(&conversation_path(id, "/pins")?).await
+    }
+
+    /// 置顶或取消置顶一条消息（v3.2.17）。
+    pub async fn chat_set_pin(
+        &self,
+        id: &str,
+        message_id: i64,
+        pinned: bool,
+    ) -> Result<(), AppError> {
+        self.ensure_chat_session()?;
+        let path = conversation_path(id, &format!("/messages/{}/pin", message_id))?;
+        let method = if pinned { Method::PUT } else { Method::DELETE };
+        self.authed_empty(method, &path).await
+    }
+
+    /// 收藏列表（v3.2.17），最近收藏的在前。
+    pub async fn chat_favorites(
+        &self,
+        query: &FavoriteQuery,
+    ) -> Result<ChatFavoritePage, AppError> {
+        self.chat_get(&favorites_path(query)?).await
+    }
+
+    pub async fn chat_add_favorite(
+        &self,
+        request: &AddChatFavoriteRequest,
+    ) -> Result<ChatFavorite, AppError> {
+        self.chat_json(Method::POST, "/api/v1/chat/favorites", Some(request))
+            .await
+    }
+
+    pub async fn chat_remove_favorite(&self, favorite_id: i64) -> Result<(), AppError> {
+        self.chat_delete(&format!("/api/v1/chat/favorites/{}", favorite_id))
+            .await
+    }
+
+    /// 发起语音通话（v3.2.17）。重发会再呼叫一次，不重试。
+    pub async fn chat_start_call(&self, id: &str) -> Result<ChatCallSession, AppError> {
+        self.chat_json_once(Method::POST, &conversation_path(id, "/calls")?, None::<&()>)
+            .await
+    }
+
+    /// 正在呼叫本人、还没接听的通话；没有时为空。
+    pub async fn chat_ringing_call(&self) -> Result<Option<ChatCall>, AppError> {
+        self.chat_get("/api/v1/chat/calls/ringing").await
+    }
+
+    pub async fn chat_accept_call(&self, call_id: &str) -> Result<ChatCallSession, AppError> {
+        self.chat_json_once(Method::POST, &call_path(call_id, "accept")?, None::<&()>)
+            .await
+    }
+
+    pub async fn chat_signal_call(
+        &self,
+        call_id: &str,
+        request: &ChatCallSignalRequest,
+    ) -> Result<(), AppError> {
+        self.ensure_chat_session()?;
+        let path = call_path(call_id, "signal")?;
+        let resp = self
+            .authed_send(|client, base, token| {
+                client
+                    .post(format!("{}{}", base, path))
+                    .bearer_auth(token)
+                    .json(request)
+            })
+            .await?;
+        if resp.status().is_success() {
+            Ok(())
+        } else {
+            Err(super::status_to_error(resp).await)
+        }
+    }
+
+    /// 通话心跳；返回 `false` 表示服务端已经结束了这通电话。
+    pub async fn chat_ping_call(&self, call_id: &str) -> Result<bool, AppError> {
+        self.ensure_chat_session()?;
+        let path = call_path(call_id, "ping")?;
+        let resp = self
+            .authed_send(|client, base, token| {
+                client.post(format!("{}{}", base, path)).bearer_auth(token)
+            })
+            .await?;
+        match resp.status() {
+            status if status.is_success() => Ok(true),
+            reqwest::StatusCode::NOT_FOUND => Ok(false),
+            _ => Err(super::status_to_error(resp).await),
+        }
+    }
+
+    /// 挂断、拒绝或取消呼叫，重复调用没有影响。
+    pub async fn chat_hang_up(&self, call_id: &str) -> Result<(), AppError> {
+        self.ensure_chat_session()?;
+        self.authed_empty(Method::POST, &call_path(call_id, "hangup")?)
+            .await
+    }
+
     pub async fn chat_mark_read(
         &self,
         id: &str,
@@ -550,15 +712,50 @@ impl CloudSyncService {
         }
     }
 
+    /// 会话头像。新建的会话还不在缓存里时返回空，并在后台更新，供之后的提醒使用。
+    fn conversation_avatar(&self, conversation_id: &str) -> Option<String> {
+        let known = self
+            .chat
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .avatars
+            .get(conversation_id)
+            .cloned();
+        known.unwrap_or_else(|| {
+            let sync = self.clone();
+            let id = conversation_id.to_string();
+            tauri::async_runtime::spawn(async move {
+                let Ok(list) = sync.chat_conversations().await else {
+                    return;
+                };
+                let avatar = list
+                    .iter()
+                    .find(|item| item.id == id)
+                    .and_then(conversation_avatar);
+                if avatar.is_some() && sync.chat_alerts.set_avatar(&id, avatar) {
+                    sync.chat_alerts.publish(&sync.app);
+                }
+            });
+            None
+        })
+    }
+
     /// 账号或运行模式变化时丢弃聊天的内存状态。
     pub(super) fn reset_chat_runtime(&self) {
         *self.chat.lock().unwrap_or_else(|e| e.into_inner()) = ChatRuntime::default();
+        if let Some(state) = self.app.try_state::<AppState>() {
+            state.call.reset();
+        }
         self.chat_alerts.reset();
         self.chat_alerts.publish(&self.app);
     }
 
     pub(super) fn emit_chat_resync(&self) {
         let _ = self.app.emit(CHAT_RESYNC_EVENT, ());
+        // 断线期间可能错过来电（v3.2.17）。
+        if let Some(state) = self.app.try_state::<AppState>() {
+            state.call.check_ringing();
+        }
     }
 
     /// 处理一条 SSE `event: chat`。解析不了的载荷（更新版本的事件类型）直接忽略。
@@ -566,6 +763,13 @@ impl CloudSyncService {
         let Ok(payload) = serde_json::from_str::<ChatEventPayload>(data) else {
             return;
         };
+        // 通话事件（v3.2.17）只交给通话窗口。
+        if crate::call::is_call_event(&payload) {
+            if let Some(state) = self.app.try_state::<AppState>() {
+                state.call.handle_event(payload);
+            }
+            return;
+        }
         let _ = self.app.emit(CHAT_EVENT, &payload);
         match &payload {
             // 在其他设备上读过或清空了：这些消息不再提醒。
@@ -642,6 +846,7 @@ impl CloudSyncService {
                 preview: &alert.preview,
                 message_id: alert.message_id,
                 image: alert.image.as_ref(),
+                avatar: self.conversation_avatar(&alert.conversation_id).as_deref(),
             },
             PlanInput {
                 window_focused,
@@ -686,6 +891,7 @@ impl CloudSyncService {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use task_reminder_core::chat::{ChatCallRecord, ChatCallResult};
 
     fn message_from(sender: &str, content: &str) -> ChatMessage {
         ChatMessage {
@@ -702,6 +908,7 @@ mod tests {
             created_at: "2026-12-03T01:00:00.000Z".to_string(),
             recalled_at: None,
             recalled_by: None,
+            call: None,
         }
     }
 
@@ -788,6 +995,47 @@ mod tests {
         };
         assert!(alert_for(&incoming, &quiet).is_none());
         assert!(alert_for(&incoming, &context()).is_some());
+    }
+
+    #[test]
+    fn only_unanswered_calls_alert() {
+        let call = |result| {
+            let mut message = message_from("u2", "语音通话 未接听");
+            message.msg_type = ChatMessageType::Call;
+            message.call = Some(ChatCallRecord {
+                result,
+                duration_seconds: 0,
+            });
+            created(ChatConversationKind::Direct, false, message)
+        };
+        let missed = alert_for(&call(ChatCallResult::Missed), &context()).unwrap();
+        assert_eq!(missed.preview, "[语音通话 未接听]");
+        assert!(alert_for(&call(ChatCallResult::Cancelled), &context()).is_some());
+        assert!(alert_for(&call(ChatCallResult::Completed), &context()).is_none());
+        assert!(alert_for(&call(ChatCallResult::Declined), &context()).is_none());
+    }
+
+    #[test]
+    fn favorite_and_call_paths_are_encoded() {
+        let query = FavoriteQuery {
+            keyword: Some("a&b".to_string()),
+            kind: Some("image".to_string()),
+            before_id: Some(3),
+            limit: None,
+        };
+        assert_eq!(
+            favorites_path(&query).unwrap(),
+            "/api/v1/chat/favorites?q=a%26b&kind=image&beforeId=3"
+        );
+        assert_eq!(
+            favorites_path(&FavoriteQuery::default()).unwrap(),
+            "/api/v1/chat/favorites"
+        );
+        assert_eq!(
+            call_path("a-1", "ping").unwrap(),
+            "/api/v1/chat/calls/a-1/ping"
+        );
+        assert!(call_path("../x", "ping").is_err());
     }
 
     #[test]

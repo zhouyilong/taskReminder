@@ -500,7 +500,15 @@ export interface UpdaterSnapshot {
 
 export type ChatConversationKind = "direct" | "group" | "channel" | "unknown";
 
-export type ChatMessageType = "text" | "system" | "image" | "file" | "unknown";
+export type ChatMessageType = "text" | "system" | "image" | "file" | "call" | "unknown";
+
+/** 通话结果（v3.2.17）。 */
+export type ChatCallResult = "completed" | "declined" | "cancelled" | "missed";
+
+export interface ChatCallRecord {
+  result: ChatCallResult;
+  durationSeconds: number;
+}
 
 /** 图片 / 文件消息的附件（v3.2.6）。 */
 export interface ChatAttachment {
@@ -584,7 +592,67 @@ export interface ChatMessage {
   recalledBy?: string | null;
   /** v3.2.6：图片 / 文件消息的附件，撤回后为空。 */
   attachment?: ChatAttachment | null;
+  /** v3.2.17：通话记录的结果。 */
+  call?: ChatCallRecord | null;
 }
+
+/** 会话内置顶的一条消息（v3.2.17）。 */
+export interface ChatPinnedMessage {
+  message: ChatMessage;
+  pinnedBy?: string | null;
+  pinnedByName: string;
+  pinnedAt: string;
+  canUnpin: boolean;
+}
+
+/** 收藏的一条消息（v3.2.17），内容是收藏时的快照。 */
+export interface ChatFavorite {
+  id: number;
+  messageId: number;
+  conversationId: string;
+  conversationKind: ChatConversationKind;
+  conversationName: string;
+  senderId?: string | null;
+  senderName: string;
+  msgType: ChatMessageType;
+  content: string;
+  attachment?: ChatAttachment | null;
+  messageAt: string;
+  favoritedAt: string;
+}
+
+export interface ChatFavoritePage {
+  items: ChatFavorite[];
+  hasMore: boolean;
+}
+
+/** 图片或文件从哪里取：会话里的消息，或本人的收藏（v3.2.17）。 */
+export type ChatFileSource = { conversationId: string; messageId: number } | { favoriteId: number };
+
+/** 一通语音通话（v3.2.17）。 */
+export interface ChatCall {
+  id: string;
+  conversationId: string;
+  callerId: string;
+  callerName: string;
+  callerAvatar?: string | null;
+  calleeId: string;
+  calleeName: string;
+  calleeAvatar?: string | null;
+  state: "ringing" | "active" | "ended";
+  ringSeconds: number;
+}
+
+export interface ChatCallSession {
+  call: ChatCall;
+  iceServers: { urls: string[]; username?: string; credential?: string }[];
+}
+
+/** 通话窗口收到的事件（v3.2.17）。 */
+export type ChatCallEvent =
+  | { type: "call_accepted"; callId: string }
+  | { type: "call_signal"; callId: string; kind: string; data: string }
+  | { type: "call_ended"; callId: string; result: ChatCallResult; durationSeconds: number };
 
 export interface ChatConversation {
   id: string;
@@ -602,6 +670,8 @@ export interface ChatConversation {
   createdAt: string;
   /** v3.2.16：群头像；私聊看 `peer.avatar`。 */
   avatar?: string | null;
+  /** v3.2.17：本人在会话列表里置顶的时间，没有置顶时为空。 */
+  pinnedAt?: string | null;
 }
 
 export interface ChatConversationDetail {
@@ -625,7 +695,7 @@ export interface ChatSearchPage {
 /** 服务端的聊天能力（v3.2.4）。 */
 export interface ChatServerInfo {
   enabled: boolean;
-  /** `chat.hide`（删除、清空）、`chat.search`（历史搜索与上下文定位）、`chat.files`、`chat.typing`、`chat.avatars`。 */
+  /** `chat.hide`（删除、清空）、`chat.search`（历史搜索与上下文定位）、`chat.files`、`chat.typing`、`chat.avatars`，v3.2.17 起另有置顶、收藏与通话。 */
   features: string[];
   /** v3.2.6：图片与文件的大小上限；旧服务端为空。 */
   fileLimits?: ChatFileLimits | null;
@@ -689,7 +759,9 @@ export type ChatEvent =
   | { type: "messages_hidden"; conversationId: string; messageIds: number[] }
   | { type: "conversation_cleared"; conversationId: string; clearedBeforeId: number }
   | { type: "typing"; conversationId: string; userId: string; userName: string }
-  | { type: "user_avatar_changed"; userId: string; avatar?: string | null };
+  | { type: "user_avatar_changed"; userId: string; avatar?: string | null }
+  | { type: "pins_changed"; conversationId: string }
+  | { type: "favorites_changed"; messageId: number; favorited: boolean };
 
 /** 计时记录（v3.2.2）：一个已结束的番茄钟专注段或正计时。 */
 export type TimeSessionKind = "POMODORO" | "STOPWATCH" | string;

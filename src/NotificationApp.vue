@@ -254,7 +254,7 @@ const loadChatImages = async (view: ChatDigestView | null) => {
     items.map(async item => {
       const { conversationId, messageId, image } = item;
       try {
-        return [conversationId, await chatFileUrl(conversationId, messageId, image!, Boolean(image!.thumbnailSha256))] as const;
+        return [conversationId, await chatFileUrl({ conversationId, messageId }, image!, Boolean(image!.thumbnailSha256))] as const;
       } catch (error) {
         console.warn("[notification] 加载聊天缩略图失败", error);
         return null;

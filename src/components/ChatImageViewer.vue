@@ -19,18 +19,18 @@ const viewerImages = computed<ViewerImage[]>(() => {
   if (props.initial.messageId == null) {
     return [{ key: "draft", name: props.initial.name, load: async () => props.initial.url }];
   }
-  return props.images.flatMap(({ id, conversationId, content, attachment }) =>
-    attachment
-      ? [
-          {
-            key: String(id),
-            name: content,
-            load: () => chatFileUrl(conversationId, id, attachment),
-            copy: () => api.chatCopyImage(conversationId, id, attachment.sha256),
-            save: () => api.chatSaveFile(conversationId, id, attachment.sha256, content)
-          }
-        ]
-      : []
-  );
+  return props.images.flatMap(({ id, conversationId, content, attachment }) => {
+    if (!attachment) return [];
+    const source = { conversationId, messageId: id };
+    return [
+      {
+        key: String(id),
+        name: content,
+        load: () => chatFileUrl(source, attachment),
+        copy: () => api.chatCopyImage(source, attachment.sha256),
+        save: () => api.chatSaveFile(source, attachment.sha256, content)
+      }
+    ];
+  });
 });
 </script>

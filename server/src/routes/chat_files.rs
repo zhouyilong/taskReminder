@@ -46,7 +46,9 @@ fn grace_cutoff() -> NaiveDateTime {
     Utc::now().naive_utc() - Duration::hours(ORPHAN_GRACE_HOURS)
 }
 
-const REF_COUNT: &str = "(SELECT COUNT(*) FROM chat_messages m WHERE m.file_id = f.id)";
+/// 引用数：消息与收藏（v3.2.17）都算，原消息被清理后收藏里的文件仍然保留。
+const REF_COUNT: &str = "((SELECT COUNT(*) FROM chat_messages m WHERE m.file_id = f.id)
+    + (SELECT COUNT(*) FROM chat_favorites v WHERE v.file_id = f.id))";
 
 pub async fn stats(
     State(state): State<AppState>,
@@ -369,7 +371,7 @@ pub async fn batch_delete(
     Ok(Json(result))
 }
 
-/// 一键清理：没有任何消息引用、且上传超过 24 小时的文件。
+/// 一键清理：没有任何消息或收藏引用、且上传超过 24 小时的文件。
 pub async fn cleanup(
     State(state): State<AppState>,
     auth: AuthUser,
@@ -386,12 +388,13 @@ pub async fn cleanup(
     let mut result = ChatFileDeleteResponse::default();
     let mut names = Vec::new();
     for id in ids {
-        let referenced = sqlx::query("SELECT 1 FROM chat_messages WHERE file_id = ? LIMIT 1")
-            .bind(&id)
-            .fetch_optional(&state.pool)
-            .await?
-            .is_some();
-        if referenced {
+        let references: Option<i64> = sqlx::query_scalar(&format!(
+            "SELECT {REF_COUNT} FROM chat_files f WHERE f.id = ?"
+        ))
+        .bind(&id)
+        .fetch_optional(&state.pool)
+        .await?;
+        if references != Some(0) {
             continue;
         }
         if let Some((name, size)) = delete_one(&state, &id).await? {

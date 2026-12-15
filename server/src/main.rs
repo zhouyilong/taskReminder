@@ -72,6 +72,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 config.audit_retention_days,
             );
             let state = AppState::new(pool, config);
+            task_reminder_server::routes::chat::spawn_call_sweeper(state.clone());
             let app = build_router(state);
             let listener = tokio::net::TcpListener::bind(&addr).await?;
             tracing::info!(addr = %addr, version = env!("CARGO_PKG_VERSION"), "TaskReminder 云端服务已启动");

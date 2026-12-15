@@ -45,7 +45,32 @@ pub const CHAT_FEATURES: &[&str] = &[
     CHAT_FEATURE_FILES,
     CHAT_FEATURE_TYPING,
     CHAT_FEATURE_AVATARS,
+    CHAT_FEATURE_PINS,
+    CHAT_FEATURE_CONVERSATION_PIN,
+    CHAT_FEATURE_FAVORITES,
 ];
+/// v3.2.17：会话内置顶消息（会话成员都能看到）。
+pub const CHAT_FEATURE_PINS: &str = "chat.pins";
+/// v3.2.17：会话列表置顶（只对自己）。
+pub const CHAT_FEATURE_CONVERSATION_PIN: &str = "chat.conversation_pin";
+/// v3.2.17：消息收藏（只对自己）。
+pub const CHAT_FEATURE_FAVORITES: &str = "chat.favorites";
+/// v3.2.17：一对一语音通话。不在 [`CHAT_FEATURES`] 中：服务端配置了中继（或显式开启）才声明。
+pub const CHAT_FEATURE_CALLS: &str = "chat.calls";
+/// 每个会话最多置顶的消息条数。
+pub const MAX_CHAT_PINS: i64 = 20;
+/// 收藏列表每页默认条数与上限。
+pub const DEFAULT_FAVORITE_PAGE: i64 = 30;
+pub const MAX_FAVORITE_PAGE: i64 = 100;
+/// 每个账号最多收藏的消息条数。
+pub const MAX_FAVORITES: i64 = 5000;
+/// 呼叫多久没人接听算未接（秒）。
+pub const CALL_RING_SECONDS: i64 = 45;
+/// 通话双方上报心跳的间隔，以及多久没有心跳视为掉线（秒）。
+pub const CALL_PING_SECONDS: i64 = 15;
+pub const CALL_PING_TIMEOUT_SECONDS: i64 = 60;
+/// 一条通话信令（SDP 或一批 ICE 候选）的最大字节数。
+pub const MAX_CALL_SIGNAL_BYTES: usize = 64 * 1024;
 /// v3.2.16：个人头像与群头像。
 pub const CHAT_FEATURE_AVATARS: &str = "chat.avatars";
 /// 头像大小上限（字节）。客户端裁成 256 × 256 后上传，通常只有十几 KB。
@@ -95,6 +120,8 @@ pub enum ChatMessageType {
     Image,
     /// v3.2.6：文件消息，`content` 为文件名。
     File,
+    /// v3.2.17：通话记录，由服务端在通话结束时写入，结果见 `ChatMessage::call`，`content` 为一行说明。
+    Call,
     /// 更新版本引入的消息类型（预留任务卡片）。
     #[serde(other)]
     Unknown,
@@ -107,6 +134,7 @@ impl ChatMessageType {
             Self::System => "system",
             Self::Image => "image",
             Self::File => "file",
+            Self::Call => "call",
             Self::Unknown => "unknown",
         }
     }
@@ -117,6 +145,7 @@ impl ChatMessageType {
             "system" => Self::System,
             "image" => Self::Image,
             "file" => Self::File,
+            "call" => Self::Call,
             _ => Self::Unknown,
         }
     }
@@ -206,6 +235,9 @@ pub struct ChatMessage {
     /// v3.2.6：图片 / 文件消息的附件；撤回后为空。旧客户端忽略该字段。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attachment: Option<ChatAttachment>,
+    /// v3.2.17：通话记录的结果；其他消息为空。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub call: Option<ChatCallRecord>,
 }
 
 /// 消息引用的文件（v3.2.6）。同一内容（SHA-256）在服务端只存一份。
@@ -278,6 +310,181 @@ pub struct ChatConversationSummary {
     /// v3.2.16：群头像的 SHA-256；私聊用 `peer.avatar`。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub avatar: Option<String>,
+    /// v3.2.17：本人在会话列表里置顶的时间，没有置顶时为空。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pinned_at: Option<String>,
+}
+
+/// 会话内置顶的一条消息（v3.2.17）。
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatPinnedMessage {
+    pub message: ChatMessage,
+    /// 置顶人；账号被删除后为空。
+    pub pinned_by: Option<String>,
+    pub pinned_by_name: String,
+    pub pinned_at: String,
+    /// 当前账号能否取消（置顶人、群主；私聊双方都可以；公共大厅另含管理员）。
+    pub can_unpin: bool,
+}
+
+/// 收藏的一条消息（v3.2.17）：内容是收藏时的快照，原消息被清理或本人删除后仍可查看；撤回时一并移除。
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatFavorite {
+    pub id: i64,
+    pub message_id: i64,
+    pub conversation_id: String,
+    pub conversation_kind: ChatConversationKind,
+    pub conversation_name: String,
+    pub sender_id: Option<String>,
+    pub sender_name: String,
+    pub msg_type: ChatMessageType,
+    pub content: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attachment: Option<ChatAttachment>,
+    /// 原消息的发送时间。
+    pub message_at: String,
+    pub favorited_at: String,
+}
+
+/// 一页收藏，最近收藏的在前；下一页用最后一条的 `id` 作 `beforeId`。
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatFavoritePage {
+    pub items: Vec<ChatFavorite>,
+    pub has_more: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AddChatFavoriteRequest {
+    pub conversation_id: String,
+    pub message_id: i64,
+}
+
+/// 通话结果（v3.2.17）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChatCallResult {
+    /// 接通过，带时长。
+    Completed,
+    /// 对方拒绝。
+    Declined,
+    /// 呼叫方在接听前取消。
+    Cancelled,
+    /// 响铃超时无人接听。
+    #[serde(other)]
+    Missed,
+}
+
+impl ChatCallResult {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Completed => "completed",
+            Self::Declined => "declined",
+            Self::Cancelled => "cancelled",
+            Self::Missed => "missed",
+        }
+    }
+
+    pub fn parse(value: &str) -> Self {
+        match value {
+            "completed" => Self::Completed,
+            "declined" => Self::Declined,
+            "cancelled" => Self::Cancelled,
+            _ => Self::Missed,
+        }
+    }
+
+    /// 被叫方没有接到（未接或对方先取消）：提醒与未读按普通消息处理。
+    pub fn unanswered(&self) -> bool {
+        matches!(self, Self::Missed | Self::Cancelled)
+    }
+
+    /// 不分主叫被叫的一行说明，作为通话记录消息的 `content`。
+    pub fn describe(&self, duration_seconds: i64) -> String {
+        match self {
+            Self::Completed => format!("语音通话 {}", format_call_duration(duration_seconds)),
+            Self::Declined => "语音通话 已拒绝".to_string(),
+            Self::Cancelled => "语音通话 已取消".to_string(),
+            Self::Missed => "语音通话 未接听".to_string(),
+        }
+    }
+}
+
+/// 通话时长：`02:05`，超过一小时为 `1:02:05`。
+pub fn format_call_duration(seconds: i64) -> String {
+    let seconds = seconds.max(0);
+    let (hours, minutes, rest) = (seconds / 3600, seconds % 3600 / 60, seconds % 60);
+    if hours > 0 {
+        format!("{hours}:{minutes:02}:{rest:02}")
+    } else {
+        format!("{minutes:02}:{rest:02}")
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatCallRecord {
+    pub result: ChatCallResult,
+    pub duration_seconds: i64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChatCallState {
+    Ringing,
+    Active,
+    #[serde(other)]
+    Ended,
+}
+
+/// 一通语音通话（v3.2.17，只在服务端内存里）。
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatCall {
+    pub id: String,
+    pub conversation_id: String,
+    pub caller_id: String,
+    pub caller_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caller_avatar: Option<String>,
+    pub callee_id: String,
+    pub callee_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub callee_avatar: Option<String>,
+    pub state: ChatCallState,
+    /// 响铃还剩多少秒（按服务端时间算好，避免两端时钟差）。
+    pub ring_seconds: i64,
+}
+
+/// WebRTC 的 ICE 服务器（对应浏览器的 `RTCIceServer`）。
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatIceServer {
+    pub urls: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub username: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub credential: Option<String>,
+}
+
+/// 发起或接听后的通话与连接参数。
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatCallSession {
+    pub call: ChatCall,
+    pub ice_servers: Vec<ChatIceServer>,
+}
+
+/// 转发给对方的信令；`data` 由两端页面解释，服务端不解析。
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatCallSignalRequest {
+    /// `offer` / `answer` / `candidates`。
+    pub kind: String,
+    pub data: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -354,6 +561,9 @@ pub struct UpdateChatConversationRequest {
     /// 本人对本会话的免打扰。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub muted: Option<bool>,
+    /// v3.2.17：本人是否把本会话置顶在列表最上面。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pinned: Option<bool>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -466,6 +676,37 @@ pub enum ChatEventPayload {
         user_id: String,
         avatar: Option<String>,
     },
+    /// v3.2.17：会话内置顶消息有变化，客户端重新拉取置顶列表。
+    PinsChanged {
+        conversation_id: String,
+    },
+    /// v3.2.17：本人的收藏有变化（只发给本人）。
+    FavoritesChanged {
+        message_id: i64,
+        favorited: bool,
+    },
+    /// v3.2.17：有人呼叫本人（发给被叫的全部设备）。
+    CallIncoming {
+        call: Box<ChatCall>,
+        /// 本人对该会话开启了免打扰：只显示来电窗口，不响铃。
+        muted: bool,
+    },
+    /// v3.2.17：通话已被接听。发给双方全部设备：主叫开始建立连接，被叫的其他设备停止响铃。
+    CallAccepted {
+        call_id: String,
+    },
+    /// v3.2.17：对方发来的信令。
+    CallSignal {
+        call_id: String,
+        kind: String,
+        data: String,
+    },
+    /// v3.2.17：通话结束（发给双方全部设备）。
+    CallEnded {
+        call_id: String,
+        result: ChatCallResult,
+        duration_seconds: i64,
+    },
 }
 
 /// 私聊唯一键：两个账号 ID 排序后拼接。
@@ -540,6 +781,8 @@ pub fn attachment_summary(msg_type: ChatMessageType, name: &str) -> Option<Strin
     match msg_type {
         ChatMessageType::Image => Some("[图片]".to_string()),
         ChatMessageType::File => Some(format!("[文件] {}", name)),
+        // 通话记录的正文就是一行说明（如“语音通话 02:05”）。
+        ChatMessageType::Call => Some(format!("[{}]", name)),
         _ => None,
     }
 }
@@ -747,6 +990,42 @@ mod tests {
             Some("[文件] a.zip")
         );
         assert_eq!(attachment_summary(ChatMessageType::Text, "x"), None);
+    }
+
+    #[test]
+    fn call_records_describe_result_and_duration() {
+        assert_eq!(format_call_duration(5), "00:05");
+        assert_eq!(format_call_duration(3725), "1:02:05");
+        assert_eq!(ChatCallResult::Completed.describe(125), "语音通话 02:05");
+        assert!(ChatCallResult::Missed.unanswered() && ChatCallResult::Cancelled.unanswered());
+        assert!(!ChatCallResult::Declined.unanswered());
+        assert_eq!(ChatCallResult::parse("declined"), ChatCallResult::Declined);
+        assert_eq!(
+            attachment_summary(ChatMessageType::Call, "语音通话 02:05").as_deref(),
+            Some("[语音通话 02:05]")
+        );
+    }
+
+    #[test]
+    fn messages_from_older_servers_parse_without_new_fields() {
+        let message: ChatMessage = serde_json::from_value(serde_json::json!({
+            "id": 1, "conversationId": "c", "senderId": null, "senderName": "", "msgType": "call",
+            "content": "语音通话 未接听", "replyToId": null, "replyTo": null, "clientMsgId": null,
+            "createdAt": "", "recalledAt": null, "recalledBy": null
+        }))
+        .unwrap();
+        assert_eq!(message.msg_type, ChatMessageType::Call);
+        assert!(message.call.is_none());
+        let event = ChatEventPayload::CallSignal {
+            call_id: "x".into(),
+            kind: "offer".into(),
+            data: "{}".into(),
+        };
+        let json = serde_json::to_value(&event).unwrap();
+        assert_eq!(
+            (&json["type"], &json["callId"]),
+            (&"call_signal".into(), &"x".into())
+        );
     }
 
     #[test]

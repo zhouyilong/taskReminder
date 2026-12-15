@@ -5,7 +5,6 @@
 //! - 提示音全局 [`SOUND_THROTTLE`]、系统通知全局 [`NATIVE_THROTTLE`] 最多一次；
 //! - 不播全屏效果、不写提醒记录、不参与“再次提醒”。
 
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -13,6 +12,8 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 
 use task_reminder_core::chat::{ChatAttachment, ChatConversationKind};
+
+use crate::tray_flash::FlashSource;
 
 /// 推送给提醒弹窗与主窗口的合并摘要。
 pub const CHAT_DIGEST_EVENT: &str = "chat-digest";
@@ -29,8 +30,6 @@ pub const NATIVE_THROTTLE: Duration = Duration::from_secs(60);
 pub const DIGEST_VISIBLE_ITEMS: usize = 3;
 /// 最后一条消息被撤回后卡片上显示的文字。
 const RECALLED_PREVIEW: &str = "撤回了一条消息";
-/// 托盘图标闪动的半周期。
-const FLASH_INTERVAL: Duration = Duration::from_millis(500);
 
 /// 一个会话里未查看的新消息。
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -48,6 +47,9 @@ pub struct ChatDigestItem {
     /// v3.2.16：最后一条是图片时的附件，卡片据此显示缩略图。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub image: Option<ChatAttachment>,
+    /// v3.2.17：私聊发送人或群的头像，托盘闪动时显示；没有时画名称首字。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub avatar: Option<String>,
 }
 
 /// 发给前端的摘要视图。
@@ -96,6 +98,7 @@ impl ChatDigest {
                 preview: alert.preview.to_string(),
                 message_id: alert.message_id,
                 image: alert.image.cloned(),
+                avatar: alert.avatar.map(str::to_string),
             },
         );
     }
@@ -238,8 +241,6 @@ struct Inner {
 #[derive(Clone, Default)]
 pub struct ChatAlertCenter {
     inner: Arc<Mutex<Inner>>,
-    /// 当前闪动线程的代号；0 表示没有在闪动。
-    flash_generation: Arc<AtomicU64>,
 }
 
 /// 一条新消息的展示信息。
@@ -250,6 +251,7 @@ pub struct IncomingAlert<'a> {
     pub preview: &'a str,
     pub message_id: i64,
     pub image: Option<&'a ChatAttachment>,
+    pub avatar: Option<&'a str>,
 }
 
 impl ChatAlertCenter {
@@ -303,12 +305,43 @@ impl ChatAlertCenter {
         inner.popup && !inner.digest.is_empty()
     }
 
-    pub fn has_unseen(&self) -> bool {
-        !self.lock().digest.is_empty()
-    }
-
     pub fn total_unseen(&self) -> u32 {
         self.lock().digest.total_messages()
+    }
+
+    /// 托盘要闪动的头像：最近一条新消息的发送人或群（v3.2.17）。
+    pub fn flash_source(&self) -> Option<FlashSource> {
+        self.lock()
+            .digest
+            .items
+            .first()
+            .map(|item| FlashSource::Chat {
+                letter: match item.kind {
+                    ChatConversationKind::Channel => "#".to_string(),
+                    _ => item
+                        .name
+                        .trim()
+                        .chars()
+                        .next()
+                        .map_or_else(|| "?".to_string(), |c| c.to_uppercase().to_string()),
+                },
+                avatar: item.avatar.clone(),
+            })
+    }
+
+    /// 补上会话头像（收到消息时还不知道），返回该会话是否仍有未查看的消息。
+    pub fn set_avatar(&self, conversation_id: &str, avatar: Option<String>) -> bool {
+        let mut inner = self.lock();
+        let Some(item) = inner
+            .digest
+            .items
+            .iter_mut()
+            .find(|item| item.conversation_id == conversation_id)
+        else {
+            return false;
+        };
+        item.avatar = avatar;
+        true
     }
 
     pub fn latest_conversation(&self) -> Option<String> {
@@ -365,43 +398,8 @@ impl ChatAlertCenter {
             }
         }
         crate::scheduler::fit_popup(app);
-        self.sync_flash(app);
+        // 托盘刷新时按最新摘要开始或停止闪动（`tray_flash`）。
         crate::tray::request_refresh(app);
-    }
-
-    /// 有未查看的新消息时让托盘图标闪动，否则停止并恢复正常图标。
-    fn sync_flash(&self, app: &AppHandle) {
-        if !self.has_unseen() {
-            // 闪动线程退出时会恢复正常图标。
-            self.flash_generation.store(0, Ordering::SeqCst);
-            return;
-        }
-        if self.flash_generation.load(Ordering::SeqCst) != 0 {
-            return;
-        }
-        static NEXT: AtomicU64 = AtomicU64::new(1);
-        let generation = NEXT.fetch_add(1, Ordering::SeqCst);
-        if self
-            .flash_generation
-            .compare_exchange(0, generation, Ordering::SeqCst, Ordering::SeqCst)
-            .is_err()
-        {
-            return;
-        }
-        let center = self.clone();
-        let app = app.clone();
-        // 托盘接口会等主线程执行完，放在独立线程里，不占用异步运行时。
-        std::thread::spawn(move || {
-            let mut visible = false;
-            while center.flash_generation.load(Ordering::SeqCst) == generation {
-                crate::tray::set_flash_frame(&app, visible);
-                visible = !visible;
-                std::thread::sleep(FLASH_INTERVAL);
-            }
-            // 停止信号可能在画出空白帧之后才到：退出前再恢复一次，保证最后留下的是正常图标
-            // （又开始了新一轮闪动时，托盘刷新不会改图标）。
-            crate::tray::restore_icon(&app);
-        });
     }
 }
 
@@ -435,6 +433,7 @@ mod tests {
             preview,
             message_id: 1,
             image: None,
+            avatar: None,
         }
     }
 
@@ -597,22 +596,30 @@ mod tests {
             preview: "在吗",
             message_id: 1,
             image: None,
+            avatar: Some("a1"),
         };
         let (plan, native) = center.record(&alert, input());
         assert!(plan.show_popup && plan.sound);
         assert_eq!(native.unwrap().0, "张三");
         assert!(center.popup_active());
         assert_eq!(center.latest_conversation().as_deref(), Some("a"));
+        assert_eq!(
+            center.flash_source(),
+            Some(FlashSource::Chat {
+                letter: "张".to_string(),
+                avatar: Some("a1".to_string())
+            })
+        );
 
         assert!(center.mark_seen("a"));
-        assert!(!center.popup_active() && !center.has_unseen());
+        assert!(!center.popup_active() && center.total_unseen() == 0);
 
         let (second, _) = center.record(&alert, input());
         assert!(!second.sound, "提示音 10 秒内只响一次");
         center.dismiss();
         let (plan, _) = center.record(&alert, input());
         assert!(plan.record && !plan.show_popup, "忽略后冷却期内不再弹出");
-        assert!(center.has_unseen() && !center.popup_active());
+        assert!(center.total_unseen() > 0 && !center.popup_active());
         assert_eq!(center.total_unseen(), 1);
     }
 }

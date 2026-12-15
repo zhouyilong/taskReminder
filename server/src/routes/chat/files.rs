@@ -424,7 +424,7 @@ pub(crate) async fn stream_file(
 #[derive(serde::Deserialize)]
 pub struct DownloadQuery {
     #[serde(default)]
-    thumbnail: bool,
+    pub(super) thumbnail: bool,
 }
 
 /// 下载消息里的图片或文件：须为会话成员，消息对本人可见且未撤回。
@@ -446,14 +446,24 @@ pub async fn download_file(
     let attachment = message
         .attachment
         .ok_or_else(|| ServerError::NotFound("这条消息没有文件".to_string()))?;
+    serve_attachment(&state, &attachment.id, &attachment.name, query.thumbnail).await
+}
+
+/// 返回一个聊天文件（或它的缩略图）；调用方已校验访问权限。
+pub(super) async fn serve_attachment(
+    state: &AppState,
+    file_id: &str,
+    name: &str,
+    thumbnail: bool,
+) -> ServerResult<Response> {
     let row =
         sqlx::query("SELECT storage_relpath, size, mime, sha256, thumbnail_sha256, thumbnail_size FROM chat_files WHERE id = ?")
-            .bind(&attachment.id)
+            .bind(file_id)
             .fetch_optional(&state.pool)
             .await?
             .ok_or_else(|| ServerError::NotFound("文件已被清理".to_string()))?;
     let path: String = row.try_get("storage_relpath")?;
-    if query.thumbnail {
+    if thumbnail {
         let hash: Option<String> = row.try_get("thumbnail_sha256")?;
         let hash = hash.ok_or_else(|| ServerError::NotFound("没有缩略图".to_string()))?;
         return stream_file(
@@ -472,7 +482,7 @@ pub async fn download_file(
         row.try_get("size")?,
         &row.try_get::<String, _>("mime")?,
         &row.try_get::<String, _>("sha256")?,
-        &attachment.name,
+        name,
     )
     .await
 }

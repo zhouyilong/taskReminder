@@ -2,7 +2,7 @@
 
 use axum::{extract::State, Json};
 use chrono::Utc;
-use task_reminder_core::chat::CHAT_FEATURES;
+use task_reminder_core::chat::{CHAT_FEATURES, CHAT_FEATURE_CALLS};
 use task_reminder_core::inventory::INVENTORY_FEATURES;
 use task_reminder_core::protocol::{
     HealthResponse, ServerTimeResponse, SCHEMA_VERSION, SYNC_FEATURES,
@@ -20,7 +20,17 @@ pub async fn health(State(state): State<AppState>) -> Json<HealthResponse> {
         schema_version: SCHEMA_VERSION.to_string(),
         chat_enabled: state.config.chat_enabled,
         sync_features: SYNC_FEATURES.iter().map(|f| f.to_string()).collect(),
-        chat_features: CHAT_FEATURES.iter().map(|f| f.to_string()).collect(),
+        chat_features: CHAT_FEATURES
+            .iter()
+            .copied()
+            .chain(
+                state
+                    .config
+                    .chat_calls_enabled
+                    .then_some(CHAT_FEATURE_CALLS),
+            )
+            .map(str::to_string)
+            .collect(),
         chat_file_limits: Some(super::chat::files::file_limits(&state.config)),
         auth_features: AUTH_FEATURES.iter().map(|f| f.to_string()).collect(),
         workbench_features: WORKBENCH_FEATURES.iter().map(|f| f.to_string()).collect(),

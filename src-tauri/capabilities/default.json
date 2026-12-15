@@ -5,6 +5,7 @@
   "windows": [
     "main",
     "chat",
+    "call",
     "workbench-*",
     "notification",
     "attention-*",

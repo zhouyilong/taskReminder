@@ -10,8 +10,11 @@ const light = stored ? stored === "light" : window.matchMedia?.("(prefers-color-
 document.body.classList.toggle("light-theme", Boolean(light));
 
 const bootstrap = async () => {
-  const { default: ScreenshotApp } = await import("./ScreenshotApp.vue");
-  createApp(ScreenshotApp).mount("#screenshot");
+  // 滚动截图的控制面板（v3.2.17）与截图窗口共用这个入口。
+  const { default: App } = (window as { __SCREENSHOT_SCROLL__?: boolean }).__SCREENSHOT_SCROLL__
+    ? await import("./ScreenshotScrollPanel.vue")
+    : await import("./ScreenshotApp.vue");
+  createApp(App).mount("#screenshot");
 };
 
 // 截图窗口铺满屏幕，出错时不能留在那里挡住桌面：直接取消。

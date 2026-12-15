@@ -22,6 +22,11 @@ pub fn handle_window_event(window: &Window, event: &WindowEvent) {
     {
         crate::screenshot::handle_close_requested(tauri::Manager::app_handle(window));
     }
+    if window.label() == crate::call::CALL_LABEL
+        && matches!(event, WindowEvent::CloseRequested { .. })
+    {
+        crate::call::handle_close_requested(tauri::Manager::app_handle(window));
+    }
     if window.label().starts_with(sticky::STICKY_NOTE_ITEM_PREFIX) {
         sticky::handle_window_event(window, event);
     }
