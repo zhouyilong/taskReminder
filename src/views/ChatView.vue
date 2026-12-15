@@ -55,11 +55,10 @@
               :aria-label="item.name"
               @click="openConversation(item.id)"
             >
-              <span class="chat-avatar" aria-hidden="true">
-                {{ item.kind === "channel" ? "#" : avatarText(item.name) }}
+              <ChatAvatar :name="item.name" :avatar="conversationAvatar(item)" :channel="item.kind === 'channel'">
                 <span v-if="item.kind === 'direct'" class="chat-dot is-corner" :class="{ 'is-online': item.peer?.online }"></span>
                 <span v-if="item.unreadCount" class="chat-unread is-corner" :class="{ 'is-muted': item.muted }">{{ formatUnread(item.unreadCount) }}</span>
-              </span>
+              </ChatAvatar>
             </button>
           </div>
         </div>
@@ -67,6 +66,9 @@
         <div class="chat-aside-full">
           <div class="chat-aside-top">
             <div class="chat-aside-search">
+              <button v-if="canAvatar" type="button" class="chat-me" title="我的头像，点击更换" aria-label="更换我的头像" @click="editMyAvatar">
+                <ChatAvatar class="is-small" :name="myName" :avatar="myAvatar" />
+              </button>
               <button type="button" class="chat-aside-toggle" title="收起会话列表（Ctrl+B）" aria-label="收起会话列表" @click="setAsideCollapsed(true)">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM9 5v14M15 10l-2 2 2 2" /></svg>
               </button>
@@ -101,10 +103,9 @@
               type="button"
               @click="openConversation(item.id)"
             >
-              <span class="chat-avatar" aria-hidden="true">
-                {{ item.kind === "channel" ? "#" : avatarText(item.name) }}
+              <ChatAvatar :name="item.name" :avatar="conversationAvatar(item)" :channel="item.kind === 'channel'">
                 <span v-if="item.kind === 'direct'" class="chat-dot is-corner" :class="{ 'is-online': item.peer?.online }"></span>
-              </span>
+              </ChatAvatar>
               <span class="chat-item-body">
                 <span class="chat-item-line">
                   <span class="chat-item-name">{{ item.name }}</span>
@@ -133,10 +134,9 @@
               :disabled="!online"
               @click="chatWith(person.id)"
             >
-              <span class="chat-avatar" aria-hidden="true">
-                {{ avatarText(displayName(person)) }}
+              <ChatAvatar :name="displayName(person)" :avatar="person.avatar">
                 <span class="chat-dot is-corner" :class="{ 'is-online': person.online }"></span>
-              </span>
+              </ChatAvatar>
               <span class="chat-item-body">
                 <span class="chat-item-name">{{ displayName(person) }}</span>
                 <span class="chat-item-preview">@{{ person.username }} · {{ person.online ? "在线" : "离线" }}</span>
@@ -162,13 +162,15 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api } from "../api";
+import ChatAvatar from "../components/ChatAvatar.vue";
 import ChatThread from "../components/ChatThread.vue";
 import { safeStorage } from "../safeStorage";
-import { avatarText, conversationPreview, displayName, formatListTime, formatUnread, matchesKeyword } from "../chat";
+import { conversationPreview, displayName, formatListTime, formatUnread, matchesKeyword } from "../chat";
 import { errorMessage } from "../format";
 import { VIEW_SHORTCUT_EVENT, type ShortcutAction } from "../keyboard";
 import { useContextMenu } from "../composables/useContextMenu";
 import { useChat } from "../composables/useChat";
+import { useCloud } from "../composables/useCloud";
 import { useNow } from "../composables/useNow";
 import type { ChatPreferences } from "../types";
 
@@ -195,8 +197,14 @@ const {
   openConversation,
   setViewVisible,
   openDirect,
-  savePreferences
+  savePreferences,
+  canAvatar,
+  myAvatar,
+  editMyAvatar,
+  conversationAvatar
 } = useChat();
+const { cloudStatus } = useCloud();
+const myName = computed(() => cloudStatus.value?.nickname || cloudStatus.value?.username || "我");
 
 const popout = async () => {
   try {

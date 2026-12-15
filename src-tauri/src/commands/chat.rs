@@ -2,10 +2,10 @@
 
 use serde::Serialize;
 use task_reminder_core::chat::{
-    AddChatMembersRequest, ChatContact, ChatConversationDetail, ChatConversationSummary,
-    ChatMessage, ChatMessagePage, ChatSearchPage, ChatUploadedFile, ClearChatResponse,
-    CreateGroupChatRequest, HideChatMessagesRequest, HideChatMessagesResponse, MarkChatReadRequest,
-    MarkChatReadResponse, OpenDirectChatRequest, SendChatMessageRequest,
+    AddChatMembersRequest, AvatarState, ChatContact, ChatConversationDetail,
+    ChatConversationSummary, ChatMessage, ChatMessagePage, ChatSearchPage, ChatUploadedFile,
+    ClearChatResponse, CreateGroupChatRequest, HideChatMessagesRequest, HideChatMessagesResponse,
+    MarkChatReadRequest, MarkChatReadResponse, OpenDirectChatRequest, SendChatMessageRequest,
     UpdateChatConversationRequest,
 };
 use tauri::{AppHandle, State};
@@ -430,10 +430,7 @@ pub async fn chat_copy_image(
             .chat_file_bytes(&conversation_id, message_id, &sha256, false)
             .await,
     )?;
-    let copied = tauri::async_runtime::spawn_blocking(move || crate::clipboard::copy_image(&bytes))
-        .await
-        .map_err(|e| format!("复制图片失败：{}", e))?;
-    into_api(copied)
+    super::copy_image(bytes).await
 }
 
 /// 在系统文件管理器中显示已保存的文件。
@@ -459,6 +456,61 @@ pub fn chat_reveal_file(path: String) -> ApiResult<()> {
     };
     result.map_err(|e| format!("打开文件夹失败：{}", e))?;
     Ok(())
+}
+
+/// 本人头像（v3.2.16）。
+#[tauri::command]
+pub async fn chat_my_avatar(state: State<'_, AppState>) -> ApiResult<AvatarState> {
+    into_api(state.sync.chat_my_avatar().await)
+}
+
+/// 上传头像：请求体为裁剪好的图片字节；带 `x-conversation-id` 请求头时设置群头像，否则为本人头像。
+#[tauri::command]
+pub async fn chat_set_avatar(
+    state: State<'_, AppState>,
+    request: tauri::ipc::Request<'_>,
+) -> ApiResult<AvatarState> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("头像内容格式无效".to_string());
+    };
+    let conversation_id = request
+        .headers()
+        .get("x-conversation-id")
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_string);
+    save_avatar(&state, conversation_id, Some(bytes.clone())).await
+}
+
+/// 移除头像，恢复成名称首字；`conversation_id` 为空时是本人头像。
+#[tauri::command]
+pub async fn chat_remove_avatar(
+    state: State<'_, AppState>,
+    conversation_id: Option<String>,
+) -> ApiResult<AvatarState> {
+    save_avatar(&state, conversation_id, None).await
+}
+
+async fn save_avatar(
+    state: &State<'_, AppState>,
+    conversation_id: Option<String>,
+    bytes: Option<Vec<u8>>,
+) -> ApiResult<AvatarState> {
+    match conversation_id {
+        Some(id) => into_api(state.sync.chat_save_group_avatar(&id, bytes).await).map(|summary| {
+            AvatarState {
+                avatar: summary.avatar,
+            }
+        }),
+        None => into_api(state.sync.chat_save_my_avatar(bytes).await),
+    }
+}
+
+#[tauri::command]
+pub async fn chat_avatar_bytes(
+    state: State<'_, AppState>,
+    sha256: String,
+) -> ApiResult<tauri::ipc::Response> {
+    into_api(state.sync.chat_avatar_bytes(&sha256).await).map(tauri::ipc::Response::new)
 }
 
 /// 上报“正在输入”（v3.2.6）。

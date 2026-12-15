@@ -17,6 +17,11 @@ pub fn handle_window_event(window: &Window, event: &WindowEvent) {
             let _ = window.hide();
         }
     }
+    if window.label().starts_with(crate::screenshot::LABEL_PREFIX)
+        && matches!(event, WindowEvent::CloseRequested { .. })
+    {
+        crate::screenshot::handle_close_requested(tauri::Manager::app_handle(window));
+    }
     if window.label().starts_with(sticky::STICKY_NOTE_ITEM_PREFIX) {
         sticky::handle_window_event(window, event);
     }

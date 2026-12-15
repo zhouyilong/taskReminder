@@ -29,7 +29,7 @@ use crate::state::AppState;
 /// 单个会话的未读数上限（界面超过 99 即显示 `99+`）。
 const UNREAD_CAP: i64 = 999;
 
-const CONTACT_COLS: &str = "u.id, u.username, u.nickname,
+const CONTACT_COLS: &str = "u.id, u.username, u.nickname, u.avatar_sha256,
     (SELECT MAX(s.last_used_at) FROM user_sessions s WHERE s.user_id = u.id) AS last_active_at";
 
 fn contact_from_row(
@@ -44,6 +44,7 @@ fn contact_from_row(
         last_active_at: row
             .try_get::<Option<NaiveDateTime>, _>("last_active_at")?
             .map(format_time),
+        avatar: row.try_get("avatar_sha256")?,
         id,
     })
 }
@@ -106,7 +107,7 @@ async fn load_summaries(
 ) -> ServerResult<Vec<ChatConversationSummary>> {
     ensure_lobby_member(&state.pool, user_id).await?;
     let mut qb = QueryBuilder::new(
-        "SELECT c.id, c.kind, c.name, c.owner_id, c.last_message_id, c.last_message_at, c.created_at,
+        "SELECT c.id, c.kind, c.name, c.owner_id, c.last_message_id, c.last_message_at, c.created_at, c.avatar_sha256,
                 m.last_read_msg_id, m.muted, m.role, m.cleared_before_id,
                 (SELECT COUNT(*) FROM chat_messages x
                   WHERE x.conversation_id = c.id AND x.id > m.last_read_msg_id
@@ -197,6 +198,7 @@ async fn load_summaries(
                 muted: row.try_get::<i8, _>("muted")? != 0,
                 my_role: ChatMemberRole::parse(&row.try_get::<String, _>("role")?),
                 created_at: format_time(row.try_get("created_at")?),
+                avatar: row.try_get("avatar_sha256")?,
                 id,
             })
         })
@@ -252,7 +254,7 @@ async fn previous_visible(
     Ok(row.map(|row| row.try_get("id")).transpose()?)
 }
 
-async fn load_summary(
+pub(super) async fn load_summary(
     state: &AppState,
     user_id: &str,
     conversation_id: &str,
@@ -271,14 +273,14 @@ async fn load_detail(
     let conversation = load_summary(state, user_id, &access.id).await?;
     let rows = if access.kind == ChatConversationKind::Channel {
         sqlx::query(
-            "SELECT u.id, u.username, u.nickname, u.status, 'member' AS role
+            "SELECT u.id, u.username, u.nickname, u.status, u.avatar_sha256, 'member' AS role
              FROM users u WHERE u.status = 1 ORDER BY u.username",
         )
         .fetch_all(&state.pool)
         .await?
     } else {
         sqlx::query(
-            "SELECT u.id, u.username, u.nickname, u.status, m.role AS role
+            "SELECT u.id, u.username, u.nickname, u.status, u.avatar_sha256, m.role AS role
              FROM chat_members m INNER JOIN users u ON u.id = m.user_id
              WHERE m.conversation_id = ?
              ORDER BY m.role = 'owner' DESC, m.joined_at, u.username",
@@ -297,6 +299,7 @@ async fn load_detail(
                 nickname: row.try_get("nickname")?,
                 role: ChatMemberRole::parse(&row.try_get::<String, _>("role")?),
                 enabled: row.try_get::<i8, _>("status")? == 1,
+                avatar: row.try_get("avatar_sha256")?,
                 user_id,
             })
         })
@@ -456,7 +459,7 @@ fn group_full() -> ServerError {
 }
 
 /// 写一条群系统消息（以操作人为发送者，对其他成员计入未读）。
-async fn system_message(
+pub(super) async fn system_message(
     conn: &mut MySqlConnection,
     conversation_id: &str,
     actor_id: &str,
@@ -480,7 +483,7 @@ async fn system_message(
 }
 
 /// 成员变动后通知现有成员刷新会话并推送系统消息。
-async fn announce_group_change(
+pub(super) async fn announce_group_change(
     state: &AppState,
     conversation_id: &str,
     change: ChatConversationChange,

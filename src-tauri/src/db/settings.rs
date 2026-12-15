@@ -291,7 +291,8 @@ impl DbManager {
                    auto_backup_keep, app_mode, cloud_server_url, cloud_user_id,
                    cloud_username, cloud_nickname, cloud_user_role, cloud_must_change_password,
                    last_merged_account_id, last_merged_username, auto_update_enabled,
-                   attention_repeat_limit, main_window_shortcut, chat_shortcut
+                   attention_repeat_limit, main_window_shortcut, chat_shortcut,
+                   screenshot_shortcut
                    FROM settings WHERE id = 1";
         let mut stmt = conn.prepare(sql)?;
         let settings = stmt.query_row([], |row| {
@@ -394,6 +395,10 @@ impl DbManager {
                     .get::<_, Option<String>>(43)?
                     .map(|value| value.trim().to_string())
                     .unwrap_or_else(default_chat_shortcut),
+                screenshot_shortcut: row
+                    .get::<_, Option<String>>(44)?
+                    .map(|value| value.trim().to_string())
+                    .unwrap_or_else(default_screenshot_shortcut),
             })
         })?;
         Ok(settings)
@@ -415,7 +420,7 @@ impl DbManager {
                  attention_effect = ?, attention_until_handled = ?, attention_repeat_minutes = ?,
                  notification_screen = ?, attention_intensity = ?, attention_color = ?,
                  auto_backup_keep = ?, auto_update_enabled = ?, attention_repeat_limit = ?,
-                 main_window_shortcut = ?, chat_shortcut = ?
+                 main_window_shortcut = ?, chat_shortcut = ?, screenshot_shortcut = ?
              WHERE id = 1",
             params![
                 if settings.auto_start_enabled { 1 } else { 0 },
@@ -451,6 +456,7 @@ impl DbManager {
                 normalize_attention_repeat_limit(settings.attention_repeat_limit),
                 settings.main_window_shortcut.trim(),
                 settings.chat_shortcut.trim(),
+                settings.screenshot_shortcut.trim(),
             ],
         )?;
         Ok(())

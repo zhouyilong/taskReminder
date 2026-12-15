@@ -73,6 +73,8 @@ export const inventory = {
   },
   uploadPhoto: (bytes: Uint8Array) => api.inventoryUploadPhoto(bytes),
   photoBytes: (spaceId: string, sha256: string) => api.inventoryPhoto(spaceId, sha256),
+  copyPhoto: (spaceId: string, sha256: string) => api.inventoryCopyPhoto(spaceId, sha256),
+  savePhoto: (spaceId: string, sha256: string, name: string) => api.inventorySavePhoto(spaceId, sha256, name),
   readImage: (path: string) => api.inventoryReadImage(path),
   cacheLoad: (key: string) => api.inventoryCacheLoad(key),
   cacheSave: (key: string, json: string) => api.inventoryCacheSave(key, json),

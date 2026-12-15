@@ -145,10 +145,10 @@ test("聊天：发送文件与图片，图片可放大，Esc 先关预览再隐�
   await expect(image).toBeVisible();
   expect((await invokeCalls(page, "chat_send_message")).at(-1)!.args.payload).toMatchObject({ msgType: "image" });
   await image.click();
-  await expect(page.locator(".chat-image-preview")).toBeVisible();
+  await expect(page.locator(".image-viewer")).toBeVisible();
 
   await page.keyboard.press("Escape");
-  await expect(page.locator(".chat-image-preview")).toHaveCount(0);
+  await expect(page.locator(".image-viewer")).toHaveCount(0);
   expect(await invokeCalls(page, "plugin:window|hide")).toHaveLength(0);
   await page.keyboard.press("Escape");
   await expect.poll(async () => (await invokeCalls(page, "plugin:window|hide")).length).toBe(1);

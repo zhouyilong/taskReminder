@@ -169,6 +169,17 @@
             <span v-if="statusChip(item)" class="chip" :class="statusChip(item)!.cls">{{ statusChip(item)!.text }}</span>
           </span>
         </button>
+        <button
+          v-if="item.photos.length"
+          type="button"
+          class="inv-card-zoom"
+          title="查看大图"
+          :aria-label="`查看 ${item.name} 的照片`"
+          @pointerdown.stop
+          @click="openPhotos(item.name, item.photos)"
+        >
+          <Ico :d="UI_ICONS.zoom" :size="14" />
+        </button>
         <label class="inv-card-check" :title="selected.has(item.id) ? '取消选择' : '选择'">
           <input type="checkbox" :checked="selected.has(item.id)" :aria-label="`选择 ${item.name}`" @change="toggleSelect(item.id)" />
         </label>
@@ -277,6 +288,7 @@ import {
   openEditor,
   openLocationEditor,
   openMover,
+  openPhotos,
   ownerName,
   persistUi,
   run,

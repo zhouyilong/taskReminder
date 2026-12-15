@@ -125,7 +125,7 @@
     // 网络代理（v3.2.5）。
     network: { proxyMode: "none", effectiveProxy: null, serverUrl: "https://cloud.example.test", ...(seed.network ?? {}) },
     updater: {
-      revision: 0, phase: "idle", release: null, currentVersion: "3.2.15",
+      revision: 0, phase: "idle", release: null, currentVersion: "3.2.16",
       serverUrl: "https://updates.example.test", secureTransport: true, platformSupported: true,
       lastCheckAt: null, downloadedBytes: 0, error: null, ...(seed.updater ?? {})
     },
@@ -178,6 +178,7 @@
       stickyToggleShortcut: "",
       mainWindowShortcut: "CommandOrControl+Alt+T",
       chatShortcut: "CommandOrControl+Alt+C",
+      screenshotShortcut: "CommandOrControl+Alt+X",
       stickySnapEnabled: true,
       holidayAutoUpdate: true,
       autoUpdateEnabled: true,
@@ -268,7 +269,7 @@
     });
     return {
       enabled: true,
-      features: ["chat.hide", "chat.search", "chat.files", "chat.typing"],
+      features: ["chat.hide", "chat.search", "chat.files", "chat.typing", "chat.avatars"],
       fileLimits: { imageMaxBytes: 10 * 1024 * 1024, fileMaxBytes: 50 * 1024 * 1024 },
       // v3.2.6：选择文件对话框返回的文件与已上传的文件。
       pickFiles: [],
@@ -309,6 +310,25 @@
     };
     chat.files[id] = file;
     return file;
+  };
+  const saveMockAvatar = (conversationId, avatar) => {
+    if (conversationId) findChat(conversationId).avatar = avatar;
+    else chat.myAvatar = avatar;
+    return { avatar };
+  };
+  const mockShotFrame = () => {
+    const { width, height } = window.__SCREENSHOT__;
+    const pixels = new Uint8ClampedArray(width * height * 4);
+    for (let y = 0; y < height; y += 1) {
+      for (let x = 0; x < width; x += 1) {
+        const i = (y * width + x) * 4;
+        pixels[i] = (x * 255) / width;
+        pixels[i + 1] = (y * 255) / height;
+        pixels[i + 2] = (x ^ y) & 64 ? 200 : 60;
+        pixels[i + 3] = 255;
+      }
+    }
+    return pixels.buffer;
   };
   const myChatName = () => state.cloud.nickname || state.cloud.username;
   const findChat = id => {
@@ -1422,7 +1442,7 @@
     }),
     cloud_test_connection: () => ({
       status: "ok",
-      version: "3.2.15",
+      version: "3.2.16",
       schemaVersion: "3.0.0",
       syncFeatures: ["task.reminderOffsets", "recurring.repeatOptions", "time.sessions", "task.note"],
       authFeatures: ["auth.qr"]
@@ -1667,8 +1687,10 @@
     inventory_status: () => inventory.status(),
     inventory_api: args => inventory.api(args),
     inventory_upload_photo: () => ({ sha256: "a".repeat(64), size: 1024, mime: "image/webp", deduplicated: false }),
-    inventory_photo: () => new ArrayBuffer(0),
+    inventory_photo: () => Uint8Array.from(atob(window.__TAURI_MOCK__.inventoryPhoto ?? ""), char => char.charCodeAt(0)).buffer,
     inventory_read_image: () => new ArrayBuffer(0),
+    inventory_copy_photo: () => null,
+    inventory_save_photo: ({ name }) => `C:/Users/test/${name}.webp`,
     inventory_cache_load: ({ key }) => inventory.db.cache?.[key] ?? null,
     inventory_cache_save: ({ key, json }) => {
       inventory.db.cache = { ...(inventory.db.cache ?? {}), [key]: json };
@@ -1695,7 +1717,7 @@
     list_backups: () => ({ backups: [], dir: "" }),
     create_backup_now: () => null,
     open_backup_dir: () => null,
-    "plugin:app|version": () => "3.2.15",
+    "plugin:app|version": () => "3.2.16",
     "plugin:app|name": () => "任务提醒",
     "plugin:event|listen": ({ event, handler }) => {
       const list = listeners.get(event) ?? [];
@@ -1724,7 +1746,7 @@
     admin_list_releases: () => state.releases,
     admin_pick_release_file: () => ({
       path: "/mock/任务提醒_3.2.5_x64_zh-CN.msi",
-      fileName: "任务提醒_3.2.15_x64_zh-CN.msi", fileSize: 2048, guessedVersion: "3.2.15"
+      fileName: "任务提醒_3.2.16_x64_zh-CN.msi", fileSize: 2048, guessedVersion: "3.2.16"
     }),
     admin_upload_release: ({ upload }) => {
       const release = {
@@ -1765,6 +1787,23 @@
     chat_save_file: ({ name }) => `C:/Users/me/Downloads/${name}`,
     chat_copy_image: () => null,
     chat_reveal_file: () => null,
+    // 头像（v3.2.16）。`chat_set_avatar` 的请求体是原始字节，群聊 ID 在请求头里。
+    chat_my_avatar: () => ({ avatar: chat.myAvatar ?? null }),
+    chat_set_avatar: (_bytes, options) => saveMockAvatar(options?.headers?.["x-conversation-id"] ?? null, "e".repeat(64)),
+    chat_remove_avatar: ({ conversationId }) => saveMockAvatar(conversationId, null),
+    chat_avatar_bytes: () => Uint8Array.from(atob(PNG_BASE64), char => char.charCodeAt(0)).buffer,
+    // 截图（v3.2.16）。画面由 `__TAURI_MOCK__.shot` 给出（RGBA），缺省是一张渐变图。
+    screenshot_supported: () => chat.screenshotSupported ?? true,
+    screenshot_start: () => null,
+    screenshot_frame: () => mockShotFrame(),
+    screenshot_ready: () => null,
+    screenshot_cancel: () => null,
+    screenshot_finish: png => {
+      chat.lastShot = png;
+      return null;
+    },
+    screenshot_save: () => "C:/Users/me/Pictures/截图.png",
+    screenshot_take: () => Uint8Array.from(atob(PNG_BASE64), char => char.charCodeAt(0)).buffer,
     chat_list_contacts: () => chat.contacts,
     chat_list_conversations: () => chat.conversations.map(chatSummary),
     chat_get_conversation: ({ conversationId }) => chatDetail(conversationId),
@@ -1935,14 +1974,15 @@
       callbacks.delete(id);
     },
     convertFileSrc: path => path,
-    async invoke(cmd, args = {}) {
-      calls.push({ cmd, args: JSON.parse(JSON.stringify(args ?? {})) });
+    async invoke(cmd, args = {}, options) {
+      const raw = args instanceof Uint8Array;
+      calls.push({ cmd, args: raw ? { bytes: args.length, headers: options?.headers ?? null } : JSON.parse(JSON.stringify(args ?? {})) });
       const handler = commands[cmd];
       if (!handler) {
         // 窗口、托盘等其他插件命令在浏览器中没有意义，返回空值。
         return null;
       }
-      const result = await handler(args);
+      const result = await handler(args, options);
       if (MUTATIONS.has(cmd)) dataChanged();
       // 原始字节（如聊天图片）按原样返回。
       if (result instanceof ArrayBuffer) return result;

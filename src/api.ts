@@ -654,6 +654,49 @@ export const api = {
   async chatCopyImage(conversationId: string, messageId: number, sha256: string): Promise<void> {
     return invoke("chat_copy_image", { conversationId, messageId, sha256 });
   },
+  /** 本人头像（v3.2.16）。 */
+  async chatMyAvatar(): Promise<{ avatar: string | null }> {
+    return invoke("chat_my_avatar");
+  },
+  /** 设置头像：`conversationId` 为空时是本人头像，否则是群头像。 */
+  async chatSetAvatar(bytes: Uint8Array, conversationId: string | null = null): Promise<{ avatar: string | null }> {
+    return invoke("chat_set_avatar", bytes, conversationId ? { headers: { "x-conversation-id": conversationId } } : undefined);
+  },
+  async chatRemoveAvatar(conversationId: string | null = null): Promise<{ avatar: string | null }> {
+    return invoke("chat_remove_avatar", { conversationId });
+  },
+  async chatAvatarBytes(sha256: string): Promise<ArrayBuffer> {
+    return invoke("chat_avatar_bytes", { sha256 });
+  },
+  // ---------- 截图（v3.2.16） ----------
+  async screenshotSupported(): Promise<boolean> {
+    return invoke("screenshot_supported");
+  },
+  /** 从聊天窗口开始截图；完成后收到 `screenshot-finished`，再用 `screenshotTake` 取图。 */
+  async screenshotStart(hideWindow: boolean): Promise<void> {
+    return invoke("screenshot_start", { hideWindow });
+  },
+  /** 取走刚完成的截图（PNG），没有时长度为 0。 */
+  async screenshotTake(): Promise<ArrayBuffer> {
+    return invoke("screenshot_take");
+  },
+  /** 以下只由截图窗口调用。画面为 RGBA 原始像素。 */
+  async screenshotFrame(): Promise<ArrayBuffer> {
+    return invoke("screenshot_frame");
+  },
+  async screenshotReady(): Promise<void> {
+    return invoke("screenshot_ready");
+  },
+  async screenshotCancel(): Promise<void> {
+    return invoke("screenshot_cancel");
+  },
+  async screenshotFinish(png: Uint8Array): Promise<void> {
+    return invoke("screenshot_finish", png);
+  },
+  /** 取消保存时返回 null，截图继续。 */
+  async screenshotSave(png: Uint8Array): Promise<string | null> {
+    return invoke("screenshot_save", png);
+  },
   async chatRevealFile(path: string): Promise<void> {
     return invoke("chat_reveal_file", { path });
   },
@@ -780,6 +823,12 @@ export const api = {
   },
   async inventoryPhoto(spaceId: string, sha256: string): Promise<ArrayBuffer> {
     return invoke("inventory_photo", { spaceId, sha256 });
+  },
+  async inventoryCopyPhoto(spaceId: string, sha256: string): Promise<void> {
+    return invoke("inventory_copy_photo", { spaceId, sha256 });
+  },
+  async inventorySavePhoto(spaceId: string, sha256: string, name: string): Promise<string | null> {
+    return invoke("inventory_save_photo", { spaceId, sha256, name });
   },
   async inventoryReadImage(path: string): Promise<ArrayBuffer> {
     return invoke("inventory_read_image", { path });

@@ -1,0 +1,114 @@
+//! 截图命令（v3.2.16），流程见 `screenshot/mod.rs`。
+
+use tauri::{State, WebviewWindow};
+
+use super::{into_api, ApiResult};
+use crate::screenshot::{self, LABEL_PREFIX};
+use crate::state::AppState;
+use crate::time;
+
+/// 当前系统是否支持截图（不支持时不显示入口）。
+#[tauri::command]
+pub fn screenshot_supported() -> bool {
+    screenshot::supported()
+}
+
+/// 从聊天窗口发起截图，完成后放进它的输入框草稿。
+#[tauri::command]
+pub async fn screenshot_start(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    hide_window: bool,
+) -> ApiResult<()> {
+    let service = state.screenshot.clone();
+    let label = window.label().to_string();
+    let started =
+        tauri::async_runtime::spawn_blocking(move || service.start(Some(label), hide_window))
+            .await
+            .map_err(|e| format!("截图失败：{e}"))?;
+    into_api(started)
+}
+
+#[tauri::command]
+pub async fn screenshot_frame(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+) -> ApiResult<tauri::ipc::Response> {
+    into_api(state.screenshot.frame(window.label())).map(tauri::ipc::Response::new)
+}
+
+#[tauri::command]
+pub async fn screenshot_ready(window: WebviewWindow, state: State<'_, AppState>) -> ApiResult<()> {
+    state.screenshot.window_ready(window.label());
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn screenshot_cancel(state: State<'_, AppState>) -> ApiResult<()> {
+    state.screenshot.close();
+    Ok(())
+}
+
+/// 截图窗口传来的 PNG 原始字节。
+fn png_body(window: &WebviewWindow, request: &tauri::ipc::Request<'_>) -> ApiResult<Vec<u8>> {
+    if !window.label().starts_with(LABEL_PREFIX) {
+        return Err("只能从截图窗口调用".to_string());
+    }
+    match request.body() {
+        tauri::ipc::InvokeBody::Raw(bytes) if !bytes.is_empty() => Ok(bytes.clone()),
+        _ => Err("截图内容无效".to_string()),
+    }
+}
+
+/// 完成截图：复制到剪贴板，从聊天发起的同时通知聊天窗口来取。
+#[tauri::command]
+pub async fn screenshot_finish(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    request: tauri::ipc::Request<'_>,
+) -> ApiResult<()> {
+    let png = png_body(&window, &request)?;
+    let service = state.screenshot.clone();
+    let finished = tauri::async_runtime::spawn_blocking(move || service.finish(png))
+        .await
+        .map_err(|e| format!("截图失败：{e}"))?;
+    into_api(finished)
+}
+
+/// 把截图另存为文件并结束截图；取消保存时返回 `None`，留在截图界面。
+#[tauri::command]
+pub async fn screenshot_save(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    request: tauri::ipc::Request<'_>,
+) -> ApiResult<Option<String>> {
+    let png = png_body(&window, &request)?;
+    let name = format!("截图-{}.png", time::now().format("%Y%m%d-%H%M%S"));
+    let Some(target) = super::chat::window_dialog(&window)
+        .set_title("保存截图")
+        .set_file_name(&name)
+        .add_filter("PNG 图片", &["png"])
+        .blocking_save_file()
+    else {
+        return Ok(None);
+    };
+    let target = target.into_path().map_err(|e| e.to_string())?;
+    tokio::fs::write(&target, png)
+        .await
+        .map_err(|e| format!("保存截图失败：{e}"))?;
+    state.screenshot.close();
+    Ok(Some(target.to_string_lossy().to_string()))
+}
+
+/// 取走刚完成的截图；没有时返回空内容。
+#[tauri::command]
+pub async fn screenshot_take(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+) -> ApiResult<tauri::ipc::Response> {
+    let png = state
+        .screenshot
+        .take_result(window.label())
+        .unwrap_or_default();
+    Ok(tauri::ipc::Response::new(png))
+}

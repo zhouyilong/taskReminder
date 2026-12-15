@@ -45,6 +45,8 @@ pub const ATTENTION_QUEUE_EVENT: &str = "attention-queue";
 /// 提醒弹窗的逻辑尺寸与距工作区边缘的距离（v3.2.12 起为紧凑卡片，原为 392 × 248）。
 const NOTIFICATION_WIDTH: f64 = 340.0;
 const NOTIFICATION_HEIGHT: f64 = 154.0;
+/// 聊天“新消息”卡片带图片缩略图时的高度（v3.2.16）。
+const CHAT_IMAGE_HEIGHT: f64 = 244.0;
 const NOTIFICATION_MARGIN: f64 = 16.0;
 
 #[derive(Clone)]
@@ -870,7 +872,60 @@ pub fn publish_queue(app: &AppHandle, queue: &[NotificationPayload]) {
         .is_some_and(|state| state.sync.chat_alerts().popup_active());
     if queue.is_empty() && !chat_popup {
         window.hide().ok();
+    } else {
+        fit_popup(app);
     }
+}
+
+/// 弹窗现在应有的高度：有提醒时用提醒卡片的高度，只有聊天卡片且带大缩略图时加高。
+fn popup_height(reminders_pending: bool, chat: &crate::chat_alert::ChatDigestView) -> f64 {
+    if !reminders_pending && chat.popup && chat.wants_tall_card() {
+        CHAT_IMAGE_HEIGHT
+    } else {
+        NOTIFICATION_HEIGHT
+    }
+}
+
+fn current_popup_height(app: &AppHandle) -> f64 {
+    app.try_state::<AppState>()
+        .map(|state| {
+            popup_height(
+                !state.scheduler.queue().snapshot().is_empty(),
+                &state.sync.chat_alerts().view(),
+            )
+        })
+        .unwrap_or(NOTIFICATION_HEIGHT)
+}
+
+/// 已显示的弹窗在提醒卡片与聊天卡片之间切换时调整高度（v3.2.16）：底边不动，不换屏幕、不抢焦点。
+/// 读取窗口尺寸要等主线程，放在独立线程里。
+pub fn fit_popup(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let Some(window) = app.get_webview_window("notification") else {
+            return;
+        };
+        if !window.is_visible().unwrap_or(false) {
+            return;
+        }
+        let (Ok(size), Ok(position), Ok(scale)) = (
+            window.inner_size(),
+            window.outer_position(),
+            window.scale_factor(),
+        ) else {
+            return;
+        };
+        let height = (current_popup_height(&app) * scale).round() as i32;
+        let delta = height - size.height as i32;
+        // 缩放取整可能差 1 像素，不必调整。
+        if delta.abs() <= 1 {
+            return;
+        }
+        let target = tauri::PhysicalPosition::new(position.x, position.y - delta);
+        let resized = tauri::PhysicalSize::new(size.width, height as u32);
+        let _ = window.set_position(target);
+        let _ = window.set_size(resized);
+    });
 }
 
 /// 显示聊天“新消息”卡片（v3.2.4）：复用提醒弹窗窗口。窗口已在显示（有提醒或卡片）时只推送内容，
@@ -885,6 +940,7 @@ pub fn show_chat_popup(app: &AppHandle) -> Result<(), AppError> {
             window
                 .emit(crate::chat_alert::CHAT_DIGEST_EVENT, &view)
                 .ok();
+            fit_popup(app);
             return Ok(());
         }
     }
@@ -900,10 +956,6 @@ pub fn show_chat_popup(app: &AppHandle) -> Result<(), AppError> {
     window.show().ok();
     window.set_always_on_top(true).ok();
     Ok(())
-}
-
-fn notification_height() -> f64 {
-    NOTIFICATION_HEIGHT
 }
 
 /// 显示提醒弹窗：按设置放在鼠标所在屏幕或主屏幕工作区的右下角，返回所在屏幕。
@@ -929,7 +981,7 @@ fn popup_window(
     app: &AppHandle,
     screen_setting: &str,
 ) -> Result<(tauri::WebviewWindow, Option<Screen>), AppError> {
-    let notification_height = notification_height();
+    let notification_height = current_popup_height(app);
     let window = if let Some(existing) = app.get_webview_window("notification") {
         existing
     } else {

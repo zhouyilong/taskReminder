@@ -4,7 +4,9 @@
     <div class="chat-picker-list">
       <label v-for="person in visible" :key="person.id" class="chat-picker-item">
         <input v-model="selected" type="checkbox" :value="person.id" />
-        <span class="chat-dot" :class="{ 'is-online': person.online }"></span>
+        <ChatAvatar class="is-small" :name="displayName(person)" :avatar="person.avatar">
+          <span class="chat-dot is-corner" :class="{ 'is-online': person.online }"></span>
+        </ChatAvatar>
         <span class="chat-picker-name">{{ displayName(person) }}</span>
         <span class="cell-muted">@{{ person.username }}</span>
       </label>
@@ -16,6 +18,7 @@
 
 <script setup lang="ts">
 import { computed, ref } from "vue";
+import ChatAvatar from "./ChatAvatar.vue";
 import { displayName, matchesKeyword } from "../chat";
 import type { ChatContact } from "../types";
 

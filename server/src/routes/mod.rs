@@ -115,6 +115,18 @@ pub fn build_router(state: AppState) -> Router {
             post(chat::upload_file).layer(chat_upload_limit),
         )
         .route("/chat/conversations/{id}/typing", post(chat::typing))
+        // v3.2.16：个人头像与群头像（请求体为图片原始字节）
+        .route(
+            "/chat/avatar",
+            get(chat::my_avatar)
+                .put(chat::set_my_avatar)
+                .delete(chat::remove_my_avatar),
+        )
+        .route("/chat/avatars/{sha256}", get(chat::download_avatar))
+        .route(
+            "/chat/conversations/{id}/avatar",
+            put(chat::set_group_avatar).delete(chat::remove_group_avatar),
+        )
         // 管理员账号管理
         .route(
             "/admin/users",

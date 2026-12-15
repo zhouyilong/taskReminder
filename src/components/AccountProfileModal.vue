@@ -6,6 +6,11 @@
     @close="profileModalOpen = false"
   >
     <div class="modal-section">
+      <div v-if="canAvatar" class="profile-avatar">
+        <ChatAvatar :name="cloudStatus?.nickname || cloudStatus?.username || '我'" :avatar="myAvatar" />
+        <button type="button" class="button secondary" @click="editMyAvatar">{{ myAvatar ? "更换头像" : "上传头像" }}</button>
+        <span class="cell-muted">在聊天中显示</span>
+      </div>
       <div class="cloud-field">
         <label>用户名（不可修改）</label>
         <input class="input" :value="cloudStatus?.username || ''" disabled />
@@ -50,12 +55,15 @@
 
 <script setup lang="ts">
 import { ref, watch } from "vue";
+import ChatAvatar from "./ChatAvatar.vue";
 import Modal from "./Modal.vue";
 import { api } from "../api";
 import { errorMessage } from "../format";
+import { useChat } from "../composables/useChat";
 import { useCloud } from "../composables/useCloud";
 
 const { profileModalOpen, cloudStatus, refreshCloudStatus } = useCloud();
+const { canAvatar, myAvatar, editMyAvatar } = useChat();
 
 const nicknameDraft = ref("");
 const currentPassword = ref("");
@@ -125,3 +133,12 @@ const handleChangePassword = async () => {
   }
 };
 </script>
+
+<style scoped>
+.profile-avatar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+</style>

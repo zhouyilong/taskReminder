@@ -4,7 +4,19 @@
       <!-- 照片 -->
       <div class="inv-photo-row">
         <div v-for="(photo, index) in form.photos" :key="photo.sha256" class="inv-photo-slot">
-          <ItemCover v-if="previewItem" :item="previewItem" :index="index" :icon-size="22" />
+          <ItemCover
+            v-if="previewItem"
+            class="is-zoomable"
+            :item="previewItem"
+            :index="index"
+            :icon-size="22"
+            role="button"
+            tabindex="0"
+            title="点击查看大图"
+            :aria-label="`查看第 ${index + 1} 张照片`"
+            @click="openPhotos(form.name, form.photos, index)"
+            @keydown.enter.prevent.stop="openPhotos(form.name, form.photos, index)"
+          />
           <span v-if="index === 0" class="inv-photo-cover">封面</span>
           <div class="inv-photo-tools">
             <button v-if="index > 0" type="button" title="设为封面" aria-label="设为封面" @click="makeCover(index)"><Ico :d="UI_ICONS.image" :size="13" /></button>
@@ -158,7 +170,7 @@ import { MAX_PHOTOS, newId, parseNameQuantity, STATUS_LABELS, STATUS_ORDER } fro
 import { uploadPhoto } from "../photos";
 import { errorText, useInventoryStore } from "../store";
 import type { InventoryItem, InventoryPhoto, ItemDraft, ItemStatus } from "../types";
-import { derived, locationPath, ownerName, toast, ui } from "../view";
+import { derived, locationPath, openPhotos, ownerName, toast, ui } from "../view";
 import Ico from "./Ico.vue";
 import ItemCover from "./ItemCover.vue";
 import LocationPicker from "./LocationPicker.vue";

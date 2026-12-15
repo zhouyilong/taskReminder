@@ -44,7 +44,12 @@ pub const CHAT_FEATURES: &[&str] = &[
     CHAT_FEATURE_SEARCH,
     CHAT_FEATURE_FILES,
     CHAT_FEATURE_TYPING,
+    CHAT_FEATURE_AVATARS,
 ];
+/// v3.2.16：个人头像与群头像。
+pub const CHAT_FEATURE_AVATARS: &str = "chat.avatars";
+/// 头像大小上限（字节）。客户端裁成 256 × 256 后上传，通常只有十几 KB。
+pub const AVATAR_MAX_BYTES: usize = 256 * 1024;
 /// 文件名（消息显示名）的最大字符数。
 pub const MAX_FILE_NAME_CHARS: usize = 255;
 /// 图片 / 文件的默认大小上限（MB），服务端可用环境变量调整。
@@ -143,6 +148,9 @@ pub struct ChatContact {
     pub nickname: String,
     pub online: bool,
     pub last_active_at: Option<String>,
+    /// v3.2.16：头像的 SHA-256，没有设置时为空。旧客户端忽略该字段。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -154,6 +162,15 @@ pub struct ChatMember {
     pub role: ChatMemberRole,
     pub online: bool,
     pub enabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar: Option<String>,
+}
+
+/// 设置或移除头像后的结果（v3.2.16）；`avatar` 为空表示没有头像。
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AvatarState {
+    pub avatar: Option<String>,
 }
 
 /// 被引用消息的摘要。
@@ -258,6 +275,9 @@ pub struct ChatConversationSummary {
     pub muted: bool,
     pub my_role: ChatMemberRole,
     pub created_at: String,
+    /// v3.2.16：群头像的 SHA-256；私聊用 `peer.avatar`。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -383,6 +403,8 @@ pub enum ChatConversationChange {
     Dissolved,
     /// 接收者本人的会话偏好变化（免打扰）。
     Preferences,
+    /// v3.2.16：群头像变化。旧客户端按未知变化刷新会话。
+    AvatarChanged,
     #[serde(other)]
     Unknown,
 }
@@ -438,6 +460,11 @@ pub enum ChatEventPayload {
         conversation_id: String,
         user_id: String,
         user_name: String,
+    },
+    /// v3.2.16：某个账号换了头像（发给全部在线账号，含本人的其他设备）。旧客户端解析失败会忽略。
+    UserAvatarChanged {
+        user_id: String,
+        avatar: Option<String>,
     },
 }
 
@@ -733,6 +760,30 @@ mod tests {
         assert_eq!(json["type"], "typing");
         assert_eq!(json["conversationId"], "c");
         assert_eq!(json["userName"], "张三");
+    }
+
+    #[test]
+    fn avatar_fields_are_optional_for_older_peers() {
+        let contact: ChatContact = serde_json::from_str(
+            r#"{"id":"u","username":"a","nickname":"","online":true,"lastActiveAt":null}"#,
+        )
+        .unwrap();
+        assert_eq!(contact.avatar, None);
+        assert!(serde_json::to_value(&contact)
+            .unwrap()
+            .get("avatar")
+            .is_none());
+        let event = ChatEventPayload::UserAvatarChanged {
+            user_id: "u".into(),
+            avatar: None,
+        };
+        let json = serde_json::to_value(&event).unwrap();
+        assert_eq!(json["type"], "user_avatar_changed");
+        assert_eq!(json["userId"], "u");
+        assert_eq!(
+            serde_json::to_value(ChatConversationChange::AvatarChanged).unwrap(),
+            "avatar_changed"
+        );
     }
 
     #[test]

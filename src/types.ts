@@ -183,6 +183,8 @@ export interface AppSettings {
   mainWindowShortcut: string;
   /** v3.2.14：呼出聊天的全局快捷键，空字符串为不使用。 */
   chatShortcut: string;
+  /** 截图的全局快捷键（v3.2.16），空字符串为不启用。 */
+  screenshotShortcut: string;
   /** 拖动便签后贴边吸附（屏幕边缘与其他便签，仅 Windows）。 */
   stickySnapEnabled: boolean;
   /** 每天从项目仓库检查节假日数据更新（本机设置）。 */
@@ -543,6 +545,8 @@ export interface ChatContact {
   nickname: string;
   online: boolean;
   lastActiveAt?: string | null;
+  /** v3.2.16：头像的 SHA-256，没有设置时为空。 */
+  avatar?: string | null;
 }
 
 export interface ChatMember {
@@ -552,6 +556,7 @@ export interface ChatMember {
   role: ChatMemberRole;
   online: boolean;
   enabled: boolean;
+  avatar?: string | null;
 }
 
 export interface ChatReplyPreview {
@@ -595,6 +600,8 @@ export interface ChatConversation {
   muted: boolean;
   myRole: ChatMemberRole;
   createdAt: string;
+  /** v3.2.16：群头像；私聊看 `peer.avatar`。 */
+  avatar?: string | null;
 }
 
 export interface ChatConversationDetail {
@@ -618,7 +625,7 @@ export interface ChatSearchPage {
 /** 服务端的聊天能力（v3.2.4）。 */
 export interface ChatServerInfo {
   enabled: boolean;
-  /** `chat.hide`（删除、清空）、`chat.search`（历史搜索与上下文定位）、`chat.files`、`chat.typing`。 */
+  /** `chat.hide`（删除、清空）、`chat.search`（历史搜索与上下文定位）、`chat.files`、`chat.typing`、`chat.avatars`。 */
   features: string[];
   /** v3.2.6：图片与文件的大小上限；旧服务端为空。 */
   fileLimits?: ChatFileLimits | null;
@@ -631,6 +638,10 @@ export interface ChatDigestItem {
   kind: ChatConversationKind;
   count: number;
   preview: string;
+  /** 最后一条消息的 ID。 */
+  messageId: number;
+  /** v3.2.16：最后一条是图片时的附件，用来显示缩略图。 */
+  image?: ChatAttachment | null;
 }
 
 export interface ChatDigestView {
@@ -659,6 +670,7 @@ export type ChatConversationChange =
   | "removed"
   | "dissolved"
   | "preferences"
+  | "avatar_changed"
   | "unknown";
 
 export type ChatEvent =
@@ -676,7 +688,8 @@ export type ChatEvent =
   | { type: "presence_changed"; userId: string; online: boolean }
   | { type: "messages_hidden"; conversationId: string; messageIds: number[] }
   | { type: "conversation_cleared"; conversationId: string; clearedBeforeId: number }
-  | { type: "typing"; conversationId: string; userId: string; userName: string };
+  | { type: "typing"; conversationId: string; userId: string; userName: string }
+  | { type: "user_avatar_changed"; userId: string; avatar?: string | null };
 
 /** 计时记录（v3.2.2）：一个已结束的番茄钟专注段或正计时。 */
 export type TimeSessionKind = "POMODORO" | "STOPWATCH" | string;

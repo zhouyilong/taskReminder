@@ -1,6 +1,11 @@
 <template>
   <Modal :open="Boolean(groupInfoId)" title="群设置" hide-footer @close="close">
     <template v-if="detail">
+      <div v-if="canAvatar" class="chat-group-head">
+        <ChatAvatar :name="detail.conversation.name" :avatar="groupAvatar" />
+        <button v-if="isOwner" class="button secondary" type="button" @click="editAvatar">{{ groupAvatar ? "更换群头像" : "上传群头像" }}</button>
+        <span v-else class="cell-muted">群主可以更换群头像</span>
+      </div>
       <div class="form-row compact">
         <span class="form-row-label">群名称</span>
         <input
@@ -17,7 +22,9 @@
       <div class="chat-section-title">成员（{{ detail.members.length }}）</div>
       <ul class="chat-member-list">
         <li v-for="member in detail.members" :key="member.userId" class="chat-member">
-          <span class="chat-dot" :class="{ 'is-online': member.online }"></span>
+          <ChatAvatar class="is-small" :name="displayName(member)" :avatar="member.avatar">
+            <span class="chat-dot is-corner" :class="{ 'is-online': member.online }"></span>
+          </ChatAvatar>
           <span class="chat-picker-name">{{ displayName(member) }}</span>
           <span class="cell-muted">@{{ member.username }}</span>
           <span v-if="member.role === 'owner'" class="chip">群主</span>
@@ -56,6 +63,7 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
+import ChatAvatar from "./ChatAvatar.vue";
 import ChatContactPicker from "./ChatContactPicker.vue";
 import Modal from "./Modal.vue";
 import { displayName, MAX_GROUP_NAME_CHARS } from "../chat";
@@ -64,8 +72,21 @@ import { useChat } from "../composables/useChat";
 import { useDialogs } from "../composables/useDialogs";
 import type { ChatMember } from "../types";
 
-const { groupInfoId, details, contacts, currentUserId, loadDetail, renameGroup, addMembers, removeMember, leaveGroup, dissolveGroup } =
-  useChat();
+const {
+  groupInfoId,
+  details,
+  contacts,
+  conversations,
+  currentUserId,
+  canAvatar,
+  avatarTarget,
+  loadDetail,
+  renameGroup,
+  addMembers,
+  removeMember,
+  leaveGroup,
+  dissolveGroup
+} = useChat();
 const { confirmAction } = useDialogs();
 
 const name = ref("");
@@ -75,6 +96,11 @@ const busy = ref(false);
 
 const detail = computed(() => (groupInfoId.value ? details[groupInfoId.value] : undefined));
 const isOwner = computed(() => detail.value?.conversation.myRole === "owner");
+// 会话列表随事件更新，比详情里的快照新。
+const groupAvatar = computed(() => conversations.value.find(item => item.id === groupInfoId.value)?.avatar);
+const editAvatar = () => {
+  if (detail.value) avatarTarget.value = { conversationId: detail.value.conversation.id, name: detail.value.conversation.name };
+};
 const candidates = computed(() => {
   const members = new Set(detail.value?.members.map(item => item.userId));
   return contacts.value.filter(item => !members.has(item.id));

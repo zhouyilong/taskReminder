@@ -8,7 +8,20 @@
         </button>
       </div>
 
-      <ItemCover :item="item" :index="photoIndex" large class="inv-detail-cover" :icon-size="46">
+      <ItemCover
+        :item="item"
+        :index="photoIndex"
+        large
+        class="inv-detail-cover"
+        :class="{ 'is-zoomable': item.photos.length }"
+        :icon-size="46"
+        :role="item.photos.length ? 'button' : undefined"
+        :tabindex="item.photos.length ? 0 : undefined"
+        :title="item.photos.length ? '点击查看大图' : undefined"
+        :aria-label="item.photos.length ? `查看 ${item.name} 的照片` : undefined"
+        @click="openPhotos(item.name, item.photos, photoIndex)"
+        @keydown.enter.self="openPhotos(item.name, item.photos, photoIndex)"
+      >
         <div v-if="item.photos.length > 1" class="inv-dots">
           <button
             v-for="(photo, index) in item.photos"
@@ -17,7 +30,7 @@
             class="inv-dot-btn"
             :class="{ 'is-active': index === photoIndex }"
             :aria-label="`第 ${index + 1} 张照片`"
-            @click="photoIndex = index"
+            @click.stop="photoIndex = index"
           ></button>
         </div>
       </ItemCover>
@@ -110,6 +123,7 @@ import {
   locationPath,
   openEditor,
   openMover,
+  openPhotos,
   ownerName,
   run,
   toast,
