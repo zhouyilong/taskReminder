@@ -91,7 +91,11 @@ fn run(app: &AppHandle) {
                 state().running = false;
                 break;
             };
-            let blank = Image::new_owned(vec![0; icon.rgba().len()], icon.width(), icon.height());
+            let blank = Image::new_owned(
+                blank_pixels(icon.width(), icon.height()),
+                icon.width(),
+                icon.height(),
+            );
             current = Some((desired, icon, blank));
             visible = true;
         }
@@ -102,6 +106,14 @@ fn run(app: &AppHandle) {
         std::thread::sleep(INTERVAL);
     }
     tray::restore_icon(app);
+}
+
+/// “空白”帧：看不见，但透明度不能全为 0。
+///
+/// Windows 遇到透明度全为 0 的图标会当成没有透明通道，改用黑白掩码绘制；而 `tray-icon` 生成的掩码
+/// 按每像素一字节排列（系统要求一位），画出来是两条黑色竖块。每个像素都留 1/255，缩放后也不会归零。
+fn blank_pixels(width: u32, height: u32) -> Vec<u8> {
+    [0, 0, 0, 1].repeat((width * height) as usize)
 }
 
 fn render(app: &AppHandle, source: &FlashSource) -> Option<Image<'static>> {
@@ -293,6 +305,95 @@ mod tests {
         assert_eq!(alpha(16, 16), 255);
         assert_eq!(alpha(16, 1), 255);
         assert!(alpha(4, 5) > 0 && alpha(4, 5) < 255, "边缘抗锯齿");
+    }
+
+    #[test]
+    fn blank_frame_keeps_an_alpha_channel() {
+        let pixels = blank_pixels(16, 16);
+        assert_eq!(pixels.len(), 16 * 16 * 4);
+        assert!(pixels.as_chunks::<4>().0.iter().all(|p| p[3] == 1));
+    }
+
+    /// 按 `tray-icon` 的方式创建图标并画到白底上，返回最暗的通道值（255 为完全看不见）。
+    #[cfg(windows)]
+    fn darkest_when_drawn(rgba: &[u8], size: i32, drawn: i32) -> u8 {
+        use windows::Win32::Foundation::HANDLE;
+        use windows::Win32::Graphics::Gdi::{
+            CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GdiFlush, SelectObject,
+            BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HBRUSH,
+        };
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreateIcon, DestroyIcon, DrawIconEx, DI_NORMAL,
+        };
+
+        let mask: Vec<u8> = rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|p| p[3].wrapping_sub(u8::MAX))
+            .collect();
+        let info = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: drawn,
+                biHeight: -drawn,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        unsafe {
+            let icon =
+                CreateIcon(None, size, size, 1, 32, mask.as_ptr(), rgba.as_ptr()).expect("图标");
+            let dc = CreateCompatibleDC(None);
+            let mut bits = std::ptr::null_mut();
+            let bitmap =
+                CreateDIBSection(dc, &info, DIB_RGB_COLORS, &mut bits, HANDLE::default(), 0)
+                    .expect("画布");
+            let old = SelectObject(dc, bitmap);
+            let bytes = (drawn * drawn * 4) as usize;
+            std::ptr::write_bytes(bits as *mut u8, 255, bytes);
+            DrawIconEx(
+                dc,
+                0,
+                0,
+                icon,
+                drawn,
+                drawn,
+                0,
+                HBRUSH::default(),
+                DI_NORMAL,
+            )
+            .expect("绘制");
+            let _ = GdiFlush();
+            let darkest = std::slice::from_raw_parts(bits as *const u8, bytes)
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .flat_map(|p| &p[..3])
+                .min()
+                .copied()
+                .unwrap();
+            SelectObject(dc, old);
+            let _ = DeleteObject(bitmap);
+            let _ = DeleteDC(dc);
+            let _ = DestroyIcon(icon);
+            darkest
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn blank_frame_is_invisible_on_windows() {
+        for (size, drawn) in [(16, 16), (20, 20), (24, 24), (32, 32), (128, 16), (256, 24)] {
+            let pixels = blank_pixels(size as u32, size as u32);
+            let darkest = darkest_when_drawn(&pixels, size, drawn);
+            assert!(darkest >= 253, "{size} → {drawn}：{darkest}");
+        }
+        // 透明度全为 0 时会画出黑块（v3.2.17 的问题），说明上面的检查确实有效。
+        assert_eq!(darkest_when_drawn(&[0; 16 * 16 * 4], 16, 16), 0);
     }
 
     #[cfg(windows)]
