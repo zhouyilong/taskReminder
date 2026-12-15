@@ -420,6 +420,35 @@
               </button>
               <span class="field-hint">打开聊天（有新消息时直接打开对应会话），已打开独立聊天窗口时呼出它；聊天在最前面时按下隐藏</span>
             </div>
+            <div v-if="screenshotAvailable" class="form-row compact">
+              <label>截图</label>
+              <input
+                class="input shortcut-input"
+                :class="{ 'is-recording': shortcutRecording === 'screenshot' }"
+                readonly
+                :value="
+                  shortcutRecording === 'screenshot'
+                    ? '请按下组合键…'
+                    : settingsDraft.screenshotShortcut
+                      ? formatAccelerator(settingsDraft.screenshotShortcut)
+                      : '未设置'
+                "
+                title="点击后按下新的组合键，Esc 取消"
+                aria-label="截图快捷键"
+                @focus="shortcutRecording = 'screenshot'"
+                @blur="shortcutRecording = null"
+                @keydown.prevent="handleShortcutKeydown($event, 'screenshot')"
+              />
+              <button
+                v-if="settingsDraft.screenshotShortcut"
+                class="button secondary"
+                type="button"
+                @click="settingsDraft.screenshotShortcut = ''"
+              >
+                清除
+              </button>
+              <span class="field-hint">在任何程序中截图并标注，完成后复制到剪贴板；正在聊天时同时放进输入框</span>
+            </div>
             <div v-if="quickAddShortcutError" class="form-row compact">
               <span class="field-hint is-error">{{ quickAddShortcutError }}</span>
             </div>
@@ -727,7 +756,13 @@ const handleRestoreDefaultServer = async () => {
 const { uiScale, windowOpacity } = useUiPrefs();
 const { adminReleasesOpen } = useUpdater();
 
-type ShortcutField = "quickAdd" | "stickyToggle" | "mainWindow" | "chat";
+type ShortcutField = "quickAdd" | "stickyToggle" | "mainWindow" | "chat" | "screenshot";
+// 不支持截图的系统不显示它的快捷键（v3.2.16）。
+const screenshotAvailable = ref(false);
+api
+  .screenshotSupported()
+  .then(value => (screenshotAvailable.value = value))
+  .catch(error => console.warn("[settings] 检查截图支持失败", error));
 const shortcutRecording = ref<ShortcutField | null>(null);
 const uiScalePercent = computed(() => Math.round(uiScale.value * 100));
 const windowOpacityPercent = computed(() => Math.round(windowOpacity.value * 100));
@@ -830,6 +865,8 @@ const handleShortcutKeydown = (event: KeyboardEvent, field: ShortcutField) => {
     settingsDraft.stickyToggleShortcut = accelerator;
   } else if (field === "chat") {
     settingsDraft.chatShortcut = accelerator;
+  } else if (field === "screenshot") {
+    settingsDraft.screenshotShortcut = accelerator;
   } else {
     settingsDraft.mainWindowShortcut = accelerator;
   }

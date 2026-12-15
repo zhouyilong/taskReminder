@@ -58,6 +58,9 @@ pub struct AppSettings {
     /// 呼出聊天的全局快捷键（v3.2.14），为空表示不启用。
     #[serde(default = "default_chat_shortcut")]
     pub chat_shortcut: String,
+    /// 截图的全局快捷键（v3.2.16），为空表示不启用。
+    #[serde(default = "default_screenshot_shortcut")]
+    pub screenshot_shortcut: String,
     /// 拖动便签后贴边吸附（屏幕边缘与其他便签）。
     #[serde(default = "default_true")]
     pub sticky_snap_enabled: bool,
@@ -268,6 +271,10 @@ pub fn default_main_window_shortcut() -> String {
 
 pub fn default_chat_shortcut() -> String {
     "CommandOrControl+Alt+C".to_string()
+}
+
+pub fn default_screenshot_shortcut() -> String {
+    "CommandOrControl+Alt+X".to_string()
 }
 
 #[derive(Clone, Serialize, Deserialize)]

@@ -118,7 +118,12 @@
     </div>
 
     <!-- 聊天“新消息”卡片（v3.2.4）：没有待处理的提醒时复用这个窗口显示，按会话合并。 -->
-    <div v-else-if="visible && chatCardVisible && chatDigest" class="notification-window is-chat" role="alert">
+    <div
+      v-else-if="visible && chatCardVisible && chatDigest"
+      class="notification-window is-chat"
+      :class="{ 'has-image': largeImage }"
+      role="alert"
+    >
       <div class="notification-header">
         <div class="notification-title">
           <span class="notification-pulse-dot" aria-hidden="true"></span>
@@ -146,7 +151,24 @@
         >
           <strong class="chat-alert-name">{{ item.kind === "channel" ? `# ${item.name}` : item.name }}</strong>
           <span class="chat-alert-preview">{{ item.preview }}</span>
+          <img
+            v-if="!largeImage && chatImages[item.conversationId]"
+            class="chat-alert-thumb"
+            :src="chatImages[item.conversationId]"
+            alt="图片缩略图"
+          />
           <span v-if="item.count > 1" class="chat-alert-count">{{ item.count > 99 ? "99+" : item.count }}</span>
+        </button>
+        <!-- 只有一个会话且最后一条是图片（v3.2.16）：窗口加高，显示大一些的缩略图。 -->
+        <button
+          v-if="largeImage"
+          class="chat-alert-image"
+          type="button"
+          :title="`打开「${largeImage.name}」`"
+          @click="openChat(largeImage.conversationId)"
+        >
+          <img v-if="chatImages[largeImage.conversationId]" :src="chatImages[largeImage.conversationId]" alt="图片缩略图" />
+          <span v-else>{{ chatImageFailed ? "图片加载失败" : "正在加载图片…" }}</span>
         </button>
       </div>
       <div class="notification-actions">
@@ -164,6 +186,7 @@ import { listen, TauriEvent } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow, type Window as TauriWindow } from "@tauri-apps/api/window";
 import { api } from "./api";
+import { chatFileUrl } from "./chatFileCache";
 import { markdownToPreviewText, stripLeadingListMarker } from "./markdown";
 import { safeStorage } from "./safeStorage";
 import type { ChatDigestView, NotificationPayload } from "./types";
@@ -215,6 +238,36 @@ const chatCardVisible = computed(() => Boolean(chatDigest.value?.popup && chatDi
 const moreConversations = computed(() =>
   chatDigest.value ? Math.max(0, chatDigest.value.totalConversations - chatDigest.value.items.length) : 0
 );
+// v3.2.16：最后一条是图片的会话显示缩略图（会话 ID → 对象 URL）。没有缩略图的小图直接用原图。
+const chatImages = ref<Record<string, string>>({});
+const chatImageFailed = ref(false);
+const largeImage = computed(() => {
+  const items = chatDigest.value?.items ?? [];
+  return items.length === 1 && items[0].image ? items[0] : null;
+});
+let imageSequence = 0;
+const loadChatImages = async (view: ChatDigestView | null) => {
+  const sequence = ++imageSequence;
+  chatImageFailed.value = false;
+  const items = (view?.items ?? []).filter(item => item.image);
+  const loaded = await Promise.all(
+    items.map(async item => {
+      const { conversationId, messageId, image } = item;
+      try {
+        return [conversationId, await chatFileUrl(conversationId, messageId, image!, Boolean(image!.thumbnailSha256))] as const;
+      } catch (error) {
+        console.warn("[notification] 加载聊天缩略图失败", error);
+        return null;
+      }
+    })
+  );
+  // 等待期间摘要又变了：以最后一次为准。
+  if (sequence !== imageSequence) return;
+  chatImages.value = Object.fromEntries(loaded.filter(entry => entry !== null));
+  chatImageFailed.value = loaded.some(entry => entry === null);
+};
+watch(chatDigest, view => void loadChatImages(view));
+
 let nudgeTimer: number | null = null;
 let mediaQuery: MediaQueryList | null = null;
 let mediaHandler: ((event: MediaQueryListEvent) => void) | null = null;

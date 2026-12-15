@@ -106,6 +106,7 @@
     <LocationEditModal />
     <CreateFamilyModal />
     <CategoryManager />
+    <PhotoViewer />
     <LocationPicker
       :open="ui.mover.open"
       :title="`移动 ${ui.mover.ids.length} 件物品到…`"
@@ -146,6 +147,7 @@ import CreateFamilyModal from "./components/CreateFamilyModal.vue";
 import Ico from "./components/Ico.vue";
 import ItemDetail from "./components/ItemDetail.vue";
 import ItemEditModal from "./components/ItemEditModal.vue";
+import PhotoViewer from "./components/PhotoViewer.vue";
 import LocationEditModal from "./components/LocationEditModal.vue";
 import LocationPicker from "./components/LocationPicker.vue";
 import LocationTree from "./components/LocationTree.vue";

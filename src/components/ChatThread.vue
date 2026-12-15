@@ -89,7 +89,7 @@
             :class="{ 'is-own': row.own, 'is-highlight': highlighted === row.message.id }"
             :data-message-id="row.message.id"
           >
-            <span v-if="!row.own" class="chat-avatar is-small" aria-hidden="true">{{ avatarText(row.message.senderName) }}</span>
+            <ChatAvatar v-if="!row.own" class="is-small" :name="row.message.senderName" :avatar="avatars.get(row.message.senderId ?? '')" />
             <div class="chat-column">
               <span v-if="row.showSender" class="chat-sender">{{ row.message.senderName }}</span>
               <div class="chat-line">
@@ -190,7 +190,7 @@
       <div class="chat-forward-list">
         <button v-for="target in recipients" :key="target.id" class="chat-item" type="button"
           :class="{ active: target.id === recipientId }" @click="recipientId = target.id">
-          <span class="chat-avatar is-small">{{ avatarText(target.name) }}</span>
+          <ChatAvatar class="is-small" :name="target.name" :avatar="conversationAvatar(target)" :channel="target.kind === 'channel'" />
           <span class="chat-item-name">{{ target.name }}</span>
         </button>
         <div v-if="!recipients.length" class="chat-hint">没有可转发的会话</div>
@@ -241,6 +241,14 @@
           <button class="chat-tool" type="button" title="添加文件" aria-label="添加文件" :disabled="Boolean(blockedReason)" @click="pickFiles(false)">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3.5H7.5A2 2 0 0 0 5.5 5.5v13a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2V8z" /><path d="M14 3.5V8h4.5" /></svg>
           </button>
+          <span v-if="screenshotSupported" class="chat-tool-split">
+            <button class="chat-tool" type="button" title="截图" aria-label="截图" :disabled="Boolean(blockedReason) || capturing" @click="startScreenshot">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6.5" cy="17.5" r="2.6" /><circle cx="17.5" cy="17.5" r="2.6" /><path d="M8 15.4L17.5 4M16 15.4L6.5 4" /></svg>
+            </button>
+            <button class="chat-tool is-caret" type="button" title="截图选项" aria-label="截图选项" :disabled="Boolean(blockedReason)" @click.stop="openScreenshotMenu">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5" /></svg>
+            </button>
+          </span>
           <span class="chat-toolbar-hint">支持粘贴截图、拖入文件</span>
         </template>
       </div>
@@ -283,9 +291,11 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import Modal from "./Modal.vue";
 import ChatImageViewer from "./ChatImageViewer.vue";
+import ChatAvatar from "./ChatAvatar.vue";
 import ChatAttachmentView from "./ChatAttachmentView.vue";
 import ChatEmojiPicker from "./ChatEmojiPicker.vue";
 import ChatMessageContent from "./ChatMessageContent.vue";
@@ -300,7 +310,6 @@ import {
   fileExtension,
   formatFileSize,
   typingText,
-  avatarText,
   buildMessageRows,
   canHide as canHideMessage,
   canRecall,
@@ -312,6 +321,8 @@ import {
 } from "../chat";
 import { copyText } from "../clipboard";
 import { errorMessage } from "../format";
+import { safeStorage } from "../safeStorage";
+import { screenshotFileName } from "../screenshot";
 import { useChat } from "../composables/useChat";
 import { useContextMenu, type ContextMenuItem } from "../composables/useContextMenu";
 import { useDialogs } from "../composables/useDialogs";
@@ -335,6 +346,9 @@ const {
   canHide,
   canSearch,
   canSendFiles,
+  screenshotSupported,
+  avatars,
+  conversationAvatar,
   fileLimits,
   typing,
   closeConversation,
@@ -668,6 +682,48 @@ const listenDrop = async () => {
   }
 };
 
+// ---- v3.2.16：截图。完成后由后端复制到剪贴板并通知本窗口，图片作为待发送附件放进草稿。 ----
+const HIDE_KEY = "chatScreenshotHideWindow";
+const capturing = ref(false);
+const startScreenshot = async () => {
+  if (capturing.value) return;
+  capturing.value = true;
+  try {
+    await api.screenshotStart(safeStorage.getItem(HIDE_KEY) === "1");
+  } catch (error) {
+    alert(`截图失败：${errorMessage(error)}`);
+  } finally {
+    capturing.value = false;
+  }
+};
+const openScreenshotMenu = (event: MouseEvent) => {
+  const hide = safeStorage.getItem(HIDE_KEY) === "1";
+  showContextMenu(event, [
+    { label: "开始截图", action: () => void startScreenshot() },
+    { label: `${hide ? "✓ " : ""}截图时隐藏当前窗口`, action: () => safeStorage.setItem(HIDE_KEY, hide ? "0" : "1") }
+  ]);
+};
+
+let unlistenScreenshot: UnlistenFn | null = null;
+const listenScreenshot = async () => {
+  try {
+    unlistenScreenshot = await getCurrentWindow().listen("screenshot-finished", async () => {
+      try {
+        const bytes = await api.screenshotTake();
+        if (!bytes.byteLength) return;
+        const name = screenshotFileName(new Date());
+        const file = new File([bytes], name, { type: "image/png" });
+        stageFiles([{ kind: attachmentKindFor(name, file.size, fileLimits.value), name, size: file.size, clipboardFile: file }]);
+      } catch (error) {
+        alert(`读取截图失败：${errorMessage(error)}`);
+      }
+    });
+    if (disposed) unlistenScreenshot();
+  } catch (error) {
+    console.warn("[chat] 监听截图完成失败", error);
+  }
+};
+
 /** 聊天页按 Esc：依次关闭图片预览、表情面板、搜索、引用；都没有时返回 false（由聊天页隐藏主窗口）。 */
 const handleEscape = () => {
   if (preview.value) {
@@ -826,7 +882,7 @@ const toggleMuted = async () => {
 
 const searchHistory = (event: KeyboardEvent) => {
   if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "f" || !canSearch.value ||
-      event.isComposing || document.querySelector(".modal-mask, .chat-image-preview")) return;
+      event.isComposing || document.querySelector(".modal-mask, .image-viewer")) return;
   event.preventDefault();
   event.stopPropagation();
   searchOpen.value = true;
@@ -838,6 +894,7 @@ onMounted(() => {
   window.addEventListener("focus", readIfSeen);
   document.addEventListener("mousedown", closeEmoji);
   void listenDrop();
+  void listenScreenshot();
   resize();
   void follow();
 });
@@ -848,6 +905,7 @@ onBeforeUnmount(() => {
   document.removeEventListener("mousedown", closeEmoji);
   disposed = true;
   unlistenDrop?.();
+  unlistenScreenshot?.();
   window.clearTimeout(highlightTimer);
 });
 </script>

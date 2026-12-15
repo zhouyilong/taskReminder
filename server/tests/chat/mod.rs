@@ -924,4 +924,5 @@ async fn send_rate_limit_and_retention() {
 }
 
 // 放在最后：宏按文本顺序可见，子模块要用到上面的 `chat_test!`。
+mod avatars;
 mod files;

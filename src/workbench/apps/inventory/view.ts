@@ -15,7 +15,7 @@ import {
   type SortKey
 } from "./logic";
 import { errorText, useInventoryStore } from "./store";
-import type { InventoryItem, InventoryLocation } from "./types";
+import type { InventoryItem, InventoryLocation, InventoryPhoto } from "./types";
 
 export type View = "overview" | "browse" | "reminders" | "activity" | "trash" | "family";
 
@@ -43,6 +43,8 @@ export const ui = reactive({
   },
   createFamily: false,
   categories: false,
+  /** 正在查看的照片（v3.2.16）。 */
+  photoViewer: null as null | { spaceId: string; name: string; photos: InventoryPhoto[]; initial: string; openedAt: number },
   /** 本次运行里已加入待办的提醒（键：物品 + 类型 + 日期）。 */
   todoDone: [] as string[]
 });
@@ -51,6 +53,14 @@ export const persistUi = () => {
   storage.set("expanded", ui.expanded.slice(-300));
   storage.set("viewMode", ui.viewMode);
   storage.set("sort", ui.sort);
+};
+
+/** 用图片查看器打开一组照片，从第 `index` 张开始。 */
+export const openPhotos = (name: string, photos: readonly InventoryPhoto[], index = 0) => {
+  const spaceId = store.space.value?.id;
+  const initial = photos[index]?.sha256;
+  if (!spaceId || !initial) return;
+  ui.photoViewer = { spaceId, name: name.trim() || "照片", photos: [...photos], initial, openedAt: Date.now() };
 };
 
 // ---------- 派生 ----------

@@ -20,6 +20,8 @@ export const CHAT_FEATURE_SEARCH = "chat.search";
 /** v3.2.6：图片与文件、正在输入。 */
 export const CHAT_FEATURE_FILES = "chat.files";
 export const CHAT_FEATURE_TYPING = "chat.typing";
+/** v3.2.16：个人头像与群头像。 */
+export const CHAT_FEATURE_AVATARS = "chat.avatars";
 /** 输入时最多每 3 秒上报一次“正在输入”，接收方 6 秒没有新信号即隐藏。 */
 export const TYPING_SEND_INTERVAL_MS = 3_000;
 export const TYPING_DISPLAY_MS = 6_000;

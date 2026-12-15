@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 
-use task_reminder_core::chat::ChatConversationKind;
+use task_reminder_core::chat::{ChatAttachment, ChatConversationKind};
 
 /// 推送给提醒弹窗与主窗口的合并摘要。
 pub const CHAT_DIGEST_EVENT: &str = "chat-digest";
@@ -27,6 +27,8 @@ pub const SOUND_THROTTLE: Duration = Duration::from_secs(10);
 pub const NATIVE_THROTTLE: Duration = Duration::from_secs(60);
 /// 卡片里最多列出的会话数。
 pub const DIGEST_VISIBLE_ITEMS: usize = 3;
+/// 最后一条消息被撤回后卡片上显示的文字。
+const RECALLED_PREVIEW: &str = "撤回了一条消息";
 /// 托盘图标闪动的半周期。
 const FLASH_INTERVAL: Duration = Duration::from_millis(500);
 
@@ -41,6 +43,11 @@ pub struct ChatDigestItem {
     pub count: u32,
     /// 最后一条的摘要（群聊带发送人）。
     pub preview: String,
+    /// 最后一条消息的 ID。
+    pub message_id: i64,
+    /// v3.2.16：最后一条是图片时的附件，卡片据此显示缩略图。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub image: Option<ChatAttachment>,
 }
 
 /// 发给前端的摘要视图。
@@ -55,6 +62,13 @@ pub struct ChatDigestView {
     pub popup: bool,
 }
 
+impl ChatDigestView {
+    /// 卡片只有一个会话、最后一条又是图片时用加高的布局显示大一些的缩略图（v3.2.16）。
+    pub fn wants_tall_card(&self) -> bool {
+        matches!(self.items.as_slice(), [only] if only.image.is_some())
+    }
+}
+
 /// 按会话合并的未查看新消息，最近的在前。
 #[derive(Clone, Debug, Default)]
 pub struct ChatDigest {
@@ -63,17 +77,11 @@ pub struct ChatDigest {
 
 impl ChatDigest {
     /// 记一条新消息：同一会话累加条数并移到最前。
-    pub fn add(
-        &mut self,
-        conversation_id: &str,
-        name: &str,
-        kind: ChatConversationKind,
-        preview: &str,
-    ) {
+    pub fn add(&mut self, alert: &IncomingAlert<'_>) {
         let count = match self
             .items
             .iter()
-            .position(|item| item.conversation_id == conversation_id)
+            .position(|item| item.conversation_id == alert.conversation_id)
         {
             Some(index) => self.items.remove(index).count.saturating_add(1),
             None => 1,
@@ -81,11 +89,13 @@ impl ChatDigest {
         self.items.insert(
             0,
             ChatDigestItem {
-                conversation_id: conversation_id.to_string(),
-                name: name.to_string(),
-                kind,
+                conversation_id: alert.conversation_id.to_string(),
+                name: alert.name.to_string(),
+                kind: alert.kind,
                 count,
-                preview: preview.to_string(),
+                preview: alert.preview.to_string(),
+                message_id: alert.message_id,
+                image: alert.image.cloned(),
             },
         );
     }
@@ -96,6 +106,20 @@ impl ChatDigest {
         self.items
             .retain(|item| item.conversation_id != conversation_id);
         self.items.len() != before
+    }
+
+    /// 最后一条消息被撤回：不再显示它的内容与缩略图（v3.2.16），返回是否有变化。
+    pub fn retract(&mut self, conversation_id: &str, message_id: i64) -> bool {
+        let Some(item) = self
+            .items
+            .iter_mut()
+            .find(|item| item.conversation_id == conversation_id && item.message_id == message_id)
+        else {
+            return false;
+        };
+        item.preview = RECALLED_PREVIEW.to_string();
+        item.image = None;
+        true
     }
 
     pub fn clear(&mut self) -> bool {
@@ -224,6 +248,8 @@ pub struct IncomingAlert<'a> {
     pub name: &'a str,
     pub kind: ChatConversationKind,
     pub preview: &'a str,
+    pub message_id: i64,
+    pub image: Option<&'a ChatAttachment>,
 }
 
 impl ChatAlertCenter {
@@ -253,9 +279,7 @@ impl ChatAlertCenter {
         if !plan.record {
             return (plan, None);
         }
-        inner
-            .digest
-            .add(alert.conversation_id, alert.name, alert.kind, alert.preview);
+        inner.digest.add(alert);
         if plan.show_popup {
             inner.popup = true;
         }
@@ -301,6 +325,11 @@ impl ChatAlertCenter {
         changed
     }
 
+    /// 消息被撤回，返回是否有变化（v3.2.16）。
+    pub fn retract(&self, conversation_id: &str, message_id: i64) -> bool {
+        self.lock().digest.retract(conversation_id, message_id)
+    }
+
     /// 全部看过 / 打开了聊天：清空摘要并收起卡片。
     pub fn clear(&self) {
         let mut inner = self.lock();
@@ -335,6 +364,7 @@ impl ChatAlertCenter {
                 }
             }
         }
+        crate::scheduler::fit_popup(app);
         self.sync_flash(app);
         crate::tray::request_refresh(app);
     }
@@ -392,12 +422,83 @@ mod tests {
         }
     }
 
+    fn incoming<'a>(
+        id: &'a str,
+        name: &'a str,
+        kind: ChatConversationKind,
+        preview: &'a str,
+    ) -> IncomingAlert<'a> {
+        IncomingAlert {
+            conversation_id: id,
+            name,
+            kind,
+            preview,
+            message_id: 1,
+            image: None,
+        }
+    }
+
+    #[test]
+    fn digest_keeps_the_latest_image_until_text_or_recall() {
+        let image = ChatAttachment {
+            id: "f".to_string(),
+            name: "截图.png".to_string(),
+            size: 10,
+            mime: "image/png".to_string(),
+            sha256: "a".repeat(64),
+            thumbnail_sha256: Some("b".repeat(64)),
+            available: true,
+        };
+        let mut digest = ChatDigest::default();
+        let picture = IncomingAlert {
+            message_id: 7,
+            image: Some(&image),
+            ..incoming("a", "张三", ChatConversationKind::Direct, "[图片]")
+        };
+        digest.add(&picture);
+        let view = digest.view(true);
+        assert_eq!(view.items[0].image.as_ref(), Some(&image));
+        assert!(view.wants_tall_card());
+
+        assert!(!digest.retract("a", 6), "只处理最后一条");
+        assert!(digest.retract("a", 7));
+        let view = digest.view(true);
+        assert_eq!(view.items[0].preview, RECALLED_PREVIEW);
+        assert!(view.items[0].image.is_none() && !view.wants_tall_card());
+
+        digest.add(&picture);
+        digest.add(&incoming(
+            "b",
+            "项目组",
+            ChatConversationKind::Group,
+            "收到",
+        ));
+        assert!(!digest.view(true).wants_tall_card(), "多个会话用紧凑布局");
+        digest.add(&incoming(
+            "a",
+            "张三",
+            ChatConversationKind::Direct,
+            "看到了吗",
+        ));
+        assert!(digest.view(true).items[0].image.is_none(), "只看最后一条");
+    }
+
     #[test]
     fn digest_merges_by_conversation_and_keeps_recent_first() {
         let mut digest = ChatDigest::default();
-        digest.add("a", "张三", ChatConversationKind::Direct, "在吗");
-        digest.add("b", "项目组", ChatConversationKind::Group, "李四：收到");
-        digest.add("a", "张三", ChatConversationKind::Direct, "看下这个");
+        digest.add(&incoming("a", "张三", ChatConversationKind::Direct, "在吗"));
+        digest.add(&incoming(
+            "b",
+            "项目组",
+            ChatConversationKind::Group,
+            "李四：收到",
+        ));
+        digest.add(&incoming(
+            "a",
+            "张三",
+            ChatConversationKind::Direct,
+            "看下这个",
+        ));
         let view = digest.view(true);
         assert_eq!(view.total_messages, 3);
         assert_eq!(view.total_conversations, 2);
@@ -422,7 +523,7 @@ mod tests {
     fn digest_view_lists_at_most_three_conversations() {
         let mut digest = ChatDigest::default();
         for id in ["a", "b", "c", "d"] {
-            digest.add(id, id, ChatConversationKind::Group, "hi");
+            digest.add(&incoming(id, id, ChatConversationKind::Group, "hi"));
         }
         let view = digest.view(true);
         assert_eq!(view.items.len(), DIGEST_VISIBLE_ITEMS);
@@ -494,6 +595,8 @@ mod tests {
             name: "张三",
             kind: ChatConversationKind::Direct,
             preview: "在吗",
+            message_id: 1,
+            image: None,
         };
         let (plan, native) = center.record(&alert, input());
         assert!(plan.show_popup && plan.sound);

@@ -471,11 +471,17 @@ pub async fn delete_user(
     // 物品收纳（v3.2.9）：删除个人空间，他管理的家庭转给最早加入的成员（没有成员则解散）。
     crate::routes::inventory::handle_user_deleted(&mut tx, &target_id).await?;
     crate::routes::reading::handle_user_deleted(&mut tx, &target_id).await?;
+    let avatar: Option<String> =
+        sqlx::query_scalar("SELECT avatar_sha256 FROM users WHERE id = ? FOR UPDATE")
+            .bind(&target_id)
+            .fetch_one(&mut *tx)
+            .await?;
     // 外键 ON DELETE CASCADE 会原子级联删除 user_sessions / tasks / recurring_tasks / reminder_records。
     sqlx::query("DELETE FROM users WHERE id = ?")
         .bind(&target_id)
         .execute(&mut *tx)
         .await?;
+    crate::routes::chat::avatars::release(&mut tx, avatar.as_deref()).await?;
 
     tx.commit().await?;
 

@@ -9,6 +9,7 @@ import {
   AROUND_PAGE,
   capMessages,
   CATCH_UP_PAGE,
+  CHAT_FEATURE_AVATARS,
   CHAT_FEATURE_FILES,
   CHAT_FEATURE_HIDE,
   CHAT_FEATURE_SEARCH,
@@ -28,6 +29,7 @@ import {
   type PendingAttachment,
   type PendingMessage
 } from "../chat";
+import { clearAvatarUrls } from "../avatarCache";
 import { clearChatFileUrls } from "../chatFileCache";
 import { errorMessage } from "../format";
 import { playChatChime } from "../notificationSound";
@@ -82,6 +84,12 @@ const details = reactive<Record<string, ChatConversationDetail>>({});
 const preferences = ref<ChatPreferences>({ notificationEnabled: true, soundEnabled: true });
 const createGroupOpen = ref(false);
 const groupInfoId = ref<string | null>(null);
+/** v3.2.16：本人头像（通讯录不含自己，单独读取）。 */
+const myAvatar = ref<string | null>(null);
+/** 正在编辑谁的头像：`conversationId` 为空时是本人；`null` 表示弹窗没有打开。 */
+const avatarTarget = ref<{ conversationId: string | null; name: string } | null>(null);
+/** v3.2.16：当前系统是否支持截图。 */
+const screenshotSupported = ref(false);
 /** v3.2.6：图片与文件的大小上限（服务端声明）。 */
 const fileLimits = ref<ChatFileLimits>(DEFAULT_FILE_LIMITS);
 /** v3.2.6：每个会话里正在输入的人（userId → 昵称与过期时间）。 */
@@ -111,6 +119,15 @@ const activeConversation = computed(() => conversations.value.find(item => item.
 const canHide = computed(() => features.value.includes(CHAT_FEATURE_HIDE));
 const canSearch = computed(() => features.value.includes(CHAT_FEATURE_SEARCH));
 const canSendFiles = computed(() => features.value.includes(CHAT_FEATURE_FILES));
+const canAvatar = computed(() => features.value.includes(CHAT_FEATURE_AVATARS));
+/** 账号 ID → 头像，供消息列表按发送人取用；停用或删除的账号取不到，显示昵称首字。 */
+const avatars = computed(() => {
+  const map = new Map<string, string>();
+  contacts.value.forEach(person => person.avatar && map.set(person.id, person.avatar));
+  if (currentUserId.value && myAvatar.value) map.set(currentUserId.value, myAvatar.value);
+  return map;
+});
+const conversationAvatar = (item: ChatConversation) => (item.kind === "direct" ? item.peer?.avatar : item.avatar);
 const canTyping = computed(() => features.value.includes(CHAT_FEATURE_TYPING));
 
 const applyServerInfo = (info: { features?: string[]; fileLimits?: ChatFileLimits | null }) => {
@@ -154,6 +171,8 @@ const reset = () => {
   activeId.value = null;
   createGroupOpen.value = false;
   groupInfoId.value = null;
+  myAvatar.value = null;
+  avatarTarget.value = null;
   Object.values(pending).forEach(items => items?.forEach(releasePreview));
   Object.values(staged).forEach(items => items.forEach(releaseFile));
   deliveries.clear();
@@ -162,6 +181,7 @@ const reset = () => {
   Object.keys(typingSentAt).forEach(key => delete typingSentAt[key]);
   fileLimits.value = DEFAULT_FILE_LIMITS;
   clearChatFileUrls();
+  clearAvatarUrls();
   resyncing = false;
   resyncRequested = false;
   reportActive();
@@ -202,6 +222,13 @@ const reloadContacts = async () => {
   if (gen === generation) contacts.value = list;
 };
 
+const reloadMyAvatar = async () => {
+  if (!canAvatar.value) return;
+  const gen = generation;
+  const result = await api.chatMyAvatar();
+  if (gen === generation) myAvatar.value = result.avatar ?? null;
+};
+
 const quietly = (task: Promise<unknown>, what: string) => {
   task.catch(error => console.warn(`[chat] ${what}失败`, error));
 };
@@ -227,6 +254,9 @@ const load = async () => {
     lastConversationsReload = Date.now();
     contacts.value = people;
     preferences.value = prefs;
+    // 头像与截图取不到不影响聊天。
+    quietly(reloadMyAvatar(), "读取头像");
+    quietly(api.screenshotSupported().then(value => { screenshotSupported.value = value; }), "检查截图支持");
   } catch (error) {
     if (gen !== generation) return;
     available.value = null;
@@ -439,6 +469,7 @@ const resync = async () => {
         .filter(id => id !== current && id !== groupInfoId.value)
         .forEach(id => delete details[id]);
       await Promise.all([reloadConversations(), reloadContacts()]);
+      quietly(reloadMyAvatar(), "读取头像");
       if (gen !== generation) return;
       if (activeId.value && threads[activeId.value]) await catchUp(activeId.value);
       if (activeId.value && details[activeId.value]) await loadDetail(activeId.value);
@@ -465,6 +496,37 @@ const setPresence = (userId: string, isOnline: boolean) => {
       if (member.userId === userId) member.online = isOnline;
     });
   });
+};
+
+/** 某个账号换了头像（含本人在其他设备上换的）。 */
+const setUserAvatar = (userId: string, avatar: string | null) => {
+  if (userId === currentUserId.value) myAvatar.value = avatar;
+  contacts.value = contacts.value.map(item => (item.id === userId ? { ...item, avatar } : item));
+  conversations.value = conversations.value.map(item =>
+    item.peer?.id === userId ? { ...item, peer: { ...item.peer, avatar } } : item
+  );
+  Object.values(details).forEach(detail => {
+    detail.members.forEach(member => {
+      if (member.userId === userId) member.avatar = avatar;
+    });
+  });
+};
+
+/** 保存头像：`conversationId` 为空时是本人头像，否则是群头像（仅群主）。 */
+const applyAvatar = (conversationId: string | null, avatar: string | null) => {
+  if (!conversationId) {
+    setUserAvatar(currentUserId.value, avatar);
+    return;
+  }
+  const conversation = findConversation(conversationId);
+  if (conversation) upsertConversation({ ...conversation, avatar });
+};
+const saveAvatar = async (bytes: Uint8Array, conversationId: string | null) =>
+  applyAvatar(conversationId, (await api.chatSetAvatar(bytes, conversationId)).avatar ?? null);
+const removeAvatar = async (conversationId: string | null) =>
+  applyAvatar(conversationId, (await api.chatRemoveAvatar(conversationId)).avatar ?? null);
+const editMyAvatar = () => {
+  avatarTarget.value = { conversationId: null, name: cloudStatus.value?.nickname || cloudStatus.value?.username || "我" };
 };
 
 const applyRecallEverywhere = (id: string, messageId: number, recalledBy: string, recalledAt: string) => {
@@ -534,6 +596,9 @@ const handleEvent = (event: ChatEvent) => {
       break;
     case "conversation_cleared":
       applyCleared(event.conversationId, event.clearedBeforeId);
+      break;
+    case "user_avatar_changed":
+      setUserAvatar(event.userId, event.avatar ?? null);
       break;
     case "typing":
       if (event.userId === currentUserId.value) break;
@@ -908,6 +973,15 @@ export const useChat = () => ({
   canSearch,
   canSendFiles,
   canTyping,
+  canAvatar,
+  avatars,
+  conversationAvatar,
+  myAvatar,
+  avatarTarget,
+  editMyAvatar,
+  saveAvatar,
+  removeAvatar,
+  screenshotSupported,
   fileLimits,
   typing,
   loading,

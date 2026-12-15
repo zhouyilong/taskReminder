@@ -6,11 +6,12 @@
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
 use task_reminder_core::chat::{
-    AddChatMembersRequest, ChatContact, ChatConversationChange, ChatConversationDetail,
-    ChatConversationKind, ChatConversationSummary, ChatEventPayload, ChatMessage, ChatMessagePage,
-    ChatMessageType, ChatSearchPage, ClearChatResponse, CreateGroupChatRequest,
-    HideChatMessagesRequest, HideChatMessagesResponse, MarkChatReadRequest, MarkChatReadResponse,
-    OpenDirectChatRequest, SendChatMessageRequest, UpdateChatConversationRequest,
+    AddChatMembersRequest, ChatAttachment, ChatContact, ChatConversationChange,
+    ChatConversationDetail, ChatConversationKind, ChatConversationSummary, ChatEventPayload,
+    ChatMessage, ChatMessagePage, ChatMessageType, ChatSearchPage, ClearChatResponse,
+    CreateGroupChatRequest, HideChatMessagesRequest, HideChatMessagesResponse, MarkChatReadRequest,
+    MarkChatReadResponse, OpenDirectChatRequest, SendChatMessageRequest,
+    UpdateChatConversationRequest,
 };
 use task_reminder_core::kinds::AppMode;
 use tauri::{AppHandle, Emitter, Manager, UserAttentionType};
@@ -87,6 +88,9 @@ struct ChatAlert {
     name: String,
     /// 一行摘要：群聊带发送人。
     preview: String,
+    message_id: i64,
+    /// 图片消息的附件（v3.2.16），已被清理的不带。
+    image: Option<ChatAttachment>,
 }
 
 /// 只有他人发来的普通消息才提醒；免打扰、勿扰时段、正在看该会话一律静默（合并与节流见 `chat_alert`）。
@@ -125,6 +129,11 @@ fn alert_for(payload: &ChatEventPayload, ctx: &AlertContext<'_>) -> Option<ChatA
         kind: *conversation_kind,
         name,
         preview,
+        message_id: message.id,
+        image: message
+            .attachment
+            .clone()
+            .filter(|file| message.msg_type == ChatMessageType::Image && file.available),
     })
 }
 
@@ -518,6 +527,29 @@ impl CloudSyncService {
         }
     }
 
+    /// 正在最前面、且打开了会话的聊天窗口（v3.2.16）：用全局快捷键截图时把图放进它的输入框。
+    pub fn focused_chat_window(&self) -> Option<&'static str> {
+        let focused = |label: &str| {
+            self.app.get_webview_window(label).is_some_and(|window| {
+                window.is_visible().unwrap_or(false) && window.is_focused().unwrap_or(false)
+            })
+        };
+        let (main, standalone) = {
+            let runtime = self.chat.lock().unwrap_or_else(|e| e.into_inner());
+            (
+                runtime.active_conversation.is_some(),
+                runtime.standalone_conversation.is_some(),
+            )
+        };
+        if standalone && focused(CHAT_LABEL) {
+            Some(CHAT_LABEL)
+        } else if main && focused("main") {
+            Some("main")
+        } else {
+            None
+        }
+    }
+
     /// 账号或运行模式变化时丢弃聊天的内存状态。
     pub(super) fn reset_chat_runtime(&self) {
         *self.chat.lock().unwrap_or_else(|e| e.into_inner()) = ChatRuntime::default();
@@ -546,6 +578,13 @@ impl CloudSyncService {
                 if me.is_ok_and(|me| &me == user_id) {
                     self.chat_alert_mark_seen(conversation_id);
                 }
+            }
+            ChatEventPayload::MessageRecalled {
+                conversation_id,
+                message_id,
+                ..
+            } if self.chat_alerts.retract(conversation_id, *message_id) => {
+                self.chat_alerts.publish(&self.app);
             }
             ChatEventPayload::ConversationCleared {
                 conversation_id, ..
@@ -601,6 +640,8 @@ impl CloudSyncService {
                 name: &alert.name,
                 kind: alert.kind,
                 preview: &alert.preview,
+                message_id: alert.message_id,
+                image: alert.image.as_ref(),
             },
             PlanInput {
                 window_focused,
@@ -702,6 +743,29 @@ mod tests {
         let alert = alert_for(&group, &context()).unwrap();
         assert_eq!(alert.name, "项目组");
         assert_eq!(alert.preview, format!("张三：{}…", "长".repeat(80)));
+    }
+
+    #[test]
+    fn image_messages_carry_their_attachment_for_the_thumbnail() {
+        let mut message = message_from("u2", "截图.png");
+        message.msg_type = ChatMessageType::Image;
+        message.attachment = Some(ChatAttachment {
+            id: "f1".to_string(),
+            name: "截图.png".to_string(),
+            size: 10,
+            mime: "image/png".to_string(),
+            sha256: "a".repeat(64),
+            thumbnail_sha256: None,
+            available: true,
+        });
+        let event = created(ChatConversationKind::Group, false, message.clone());
+        let alert = alert_for(&event, &context()).unwrap();
+        assert_eq!(alert.preview, "张三：[图片]");
+        assert_eq!(alert.image, message.attachment);
+
+        message.attachment.as_mut().unwrap().available = false;
+        let event = created(ChatConversationKind::Group, false, message);
+        assert!(alert_for(&event, &context()).unwrap().image.is_none());
     }
 
     #[test]

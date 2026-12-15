@@ -1,4 +1,4 @@
-//! 全局快捷键：快速添加、显示/隐藏全部便签、显示/隐藏主窗口（v3.2.6）、呼出聊天（v3.2.14）。
+//! 全局快捷键：快速添加、显示/隐藏全部便签、显示/隐藏主窗口（v3.2.6）、呼出聊天（v3.2.14）、截图（v3.2.16）。
 
 use tauri::AppHandle;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
@@ -15,6 +15,7 @@ enum Action {
     StickyToggle,
     MainWindow,
     Chat,
+    Screenshot,
 }
 
 impl Action {
@@ -24,6 +25,7 @@ impl Action {
             Self::StickyToggle => "显示/隐藏便签",
             Self::MainWindow => "显示/隐藏主窗口",
             Self::Chat => "呼出聊天",
+            Self::Screenshot => "截图",
         }
     }
 
@@ -37,6 +39,7 @@ impl Action {
             Self::StickyToggle => sticky::toggle_all_sticky_windows(app),
             Self::MainWindow => tray::toggle_main(app),
             Self::Chat => crate::cloud::toggle_chat(app),
+            Self::Screenshot => crate::screenshot::start_from_shortcut(app),
         }
     }
 }
@@ -57,8 +60,11 @@ fn plan(settings: &AppSettings) -> (Vec<(Action, String)>, Vec<String>) {
         (Action::StickyToggle, settings.sticky_toggle_shortcut.trim()),
         (Action::MainWindow, settings.main_window_shortcut.trim()),
         (Action::Chat, settings.chat_shortcut.trim()),
+        (Action::Screenshot, settings.screenshot_shortcut.trim()),
     ] {
-        if accelerator.is_empty() {
+        // 不支持截图的系统上不占用组合键。
+        let unavailable = action == Action::Screenshot && !crate::screenshot::supported();
+        if accelerator.is_empty() || unavailable {
             continue;
         }
         let duplicate = wanted
@@ -137,6 +143,7 @@ mod tests {
         settings.sticky_toggle_shortcut = sticky.to_string();
         settings.main_window_shortcut = main.to_string();
         settings.chat_shortcut = chat.to_string();
+        settings.screenshot_shortcut = String::new();
         settings
     }
 
@@ -150,6 +157,20 @@ mod tests {
         let (wanted, errors) = plan(&settings);
         assert!(errors.is_empty());
         assert_eq!(wanted.len(), 1, "清空的快捷键不注册");
+    }
+
+    #[test]
+    fn screenshot_shortcut_is_registered_only_where_supported() {
+        let mut settings = settings("CommandOrControl+Alt+N", "", "");
+        settings.screenshot_shortcut = crate::models::default_screenshot_shortcut();
+        let (wanted, errors) = plan(&settings);
+        assert!(errors.is_empty());
+        assert_eq!(
+            wanted
+                .iter()
+                .any(|(action, _)| *action == Action::Screenshot),
+            crate::screenshot::supported()
+        );
     }
 
     #[test]

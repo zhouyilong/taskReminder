@@ -3,6 +3,7 @@
 //! 所有接口要求启用账号登录并受 `CHAT_ENABLED` 总开关控制；每个会话接口都校验成员关系。
 //! 聊天表的时间一律由服务端按 UTC 写入。
 
+pub(crate) mod avatars;
 mod conversations;
 pub(crate) mod files;
 mod messages;
@@ -17,6 +18,10 @@ use crate::auth::AuthUser;
 use crate::error::{ServerError, ServerResult};
 use crate::state::AppState;
 
+pub use avatars::{
+    download_avatar, my_avatar, remove_group_avatar, remove_my_avatar, set_group_avatar,
+    set_my_avatar,
+};
 pub use conversations::{
     add_members, create_group, dissolve_group, get_conversation, list_contacts, list_conversations,
     open_direct, remove_member, update_conversation,

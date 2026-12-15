@@ -30,6 +30,7 @@
     <AccountProfileModal />
     <ChatCreateGroupModal />
     <ChatGroupModal />
+    <AvatarEditModal />
     <ReviewModal />
     <CloudAuthOverlay />
     <!-- 放在最后：确认框需要叠在设置类弹窗之上。 -->
@@ -61,6 +62,7 @@ import type { CloudMergeFinished, UpdaterSnapshot } from "./types";
 import AccountProfileModal from "./components/AccountProfileModal.vue";
 import ChatCreateGroupModal from "./components/ChatCreateGroupModal.vue";
 import ChatGroupModal from "./components/ChatGroupModal.vue";
+import AvatarEditModal from "./components/AvatarEditModal.vue";
 import ChatView from "./views/ChatView.vue";
 import { useChat } from "./composables/useChat";
 import "./chat.css";

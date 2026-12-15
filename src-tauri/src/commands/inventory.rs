@@ -53,6 +53,48 @@ pub async fn inventory_photo(
     Ok(tauri::ipc::Response::new(bytes))
 }
 
+/// 把物品照片复制到系统剪贴板（v3.2.16，图片查看器）。
+#[tauri::command]
+pub async fn inventory_copy_photo(
+    state: State<'_, AppState>,
+    space_id: String,
+    sha256: String,
+) -> ApiResult<()> {
+    let bytes = into_api(state.sync.inventory_photo(&space_id, &sha256).await)?;
+    super::copy_image(bytes).await
+}
+
+/// 把物品照片另存到用户选择的位置，取消时返回 `None`（v3.2.16）。
+#[tauri::command]
+pub async fn inventory_save_photo(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+    space_id: String,
+    sha256: String,
+    name: String,
+) -> ApiResult<Option<String>> {
+    let bytes = into_api(state.sync.inventory_photo(&space_id, &sha256).await)?;
+    let extension = match task_reminder_core::chat::detect_image_mime(&bytes) {
+        Some("image/png") => "png",
+        Some("image/webp") => "webp",
+        _ => "jpg",
+    };
+    let name = task_reminder_core::chat::normalize_file_name(&format!("{name}.{extension}"));
+    let Some(target) = super::chat::window_dialog(&window)
+        .set_title("保存照片")
+        .set_file_name(&name)
+        .add_filter("图片", &[extension])
+        .blocking_save_file()
+    else {
+        return Ok(None);
+    };
+    let target = target.into_path().map_err(|e| e.to_string())?;
+    tokio::fs::write(&target, bytes)
+        .await
+        .map_err(|e| format!("保存照片失败：{e}"))?;
+    Ok(Some(target.to_string_lossy().to_string()))
+}
+
 /// 读取拖入窗口的图片文件（Windows WebView 会拦截 HTML 拖放，只能拿到路径）。
 #[tauri::command]
 pub async fn inventory_read_image(path: String) -> ApiResult<tauri::ipc::Response> {

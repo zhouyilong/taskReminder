@@ -25,6 +25,7 @@ mod recurrence;
 mod reminder_points;
 mod review;
 mod scheduler;
+mod screenshot;
 mod secrets;
 mod shortcuts;
 mod single_instance;
@@ -43,7 +44,8 @@ use tauri::Manager;
 use crate::cloud::CloudSyncService;
 use crate::commands::{
     chat, cloud as cloud_cmd, data, focus as focus_cmd, local_api as local_api_cmd, notification,
-    recurring, review as review_cmd, settings, sticky, system, tasks, trash, updater as update_cmd,
+    recurring, review as review_cmd, screenshot as screenshot_cmd, settings, sticky, system, tasks,
+    trash, updater as update_cmd,
 };
 use crate::db::DbManager;
 use crate::errors::AppError;
@@ -172,6 +174,8 @@ fn main() {
             crate::commands::inventory::inventory_upload_photo,
             crate::commands::inventory::inventory_photo,
             crate::commands::inventory::inventory_read_image,
+            crate::commands::inventory::inventory_copy_photo,
+            crate::commands::inventory::inventory_save_photo,
             crate::commands::inventory::inventory_cache_load,
             crate::commands::inventory::inventory_cache_save,
             crate::commands::inventory::inventory_cache_remove,
@@ -229,6 +233,18 @@ fn main() {
             chat::chat_copy_image,
             chat::chat_reveal_file,
             chat::chat_send_typing,
+            chat::chat_my_avatar,
+            chat::chat_set_avatar,
+            chat::chat_remove_avatar,
+            chat::chat_avatar_bytes,
+            screenshot_cmd::screenshot_supported,
+            screenshot_cmd::screenshot_start,
+            screenshot_cmd::screenshot_frame,
+            screenshot_cmd::screenshot_ready,
+            screenshot_cmd::screenshot_cancel,
+            screenshot_cmd::screenshot_finish,
+            screenshot_cmd::screenshot_save,
+            screenshot_cmd::screenshot_take,
             focus_cmd::get_focus_state,
             focus_cmd::focus_start,
             focus_cmd::focus_pause,
@@ -345,6 +361,7 @@ fn main() {
                     review,
                     updater: updater.clone(),
                     local_api: local_api.clone(),
+                    screenshot: screenshot::ScreenshotService::new(app_handle.clone()),
                     instance_lock: Arc::new(Mutex::new(Some(instance_lock))),
                     ui_state: Arc::new(Mutex::new(None)),
                 };

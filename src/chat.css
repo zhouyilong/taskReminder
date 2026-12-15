@@ -255,6 +255,37 @@
   font-size: 12px;
 }
 
+/* v3.2.16：头像图片。圆角跟随外框（外框有 1px 边框，角标会超出外框，所以不裁剪外框）。 */
+.chat-avatar-img {
+  position: absolute;
+  inset: -1px;
+  width: calc(100% + 2px);
+  height: calc(100% + 2px);
+  border-radius: inherit;
+  object-fit: cover;
+}
+
+.chat-me {
+  flex-shrink: 0;
+  display: inline-flex;
+  padding: 0;
+  border: none;
+  border-radius: 10px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.chat-me:hover .chat-avatar {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px var(--primary-soft);
+}
+
+.chat-group-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
 .chat-dot {
   flex-shrink: 0;
   display: inline-block;
@@ -978,6 +1009,20 @@ textarea.chat-input {
 .chat-tool:disabled {
   opacity: 0.45;
   cursor: default;
+}
+
+.chat-tool-split {
+  display: inline-flex;
+}
+
+.chat-tool.is-caret {
+  width: 16px;
+  padding: 0;
+}
+
+.chat-tool.is-caret svg {
+  width: 12px;
+  height: 12px;
 }
 
 .chat-toolbar-hint {

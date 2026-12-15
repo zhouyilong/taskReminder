@@ -272,6 +272,11 @@ pub(super) fn migration_scripts() -> Vec<MigrationScript> {
             description: "add local api reading scope setting".to_string(),
             sql: include_str!("../../migrations/V3.2.15__add_local_api_reading_scope.sql"),
         },
+        MigrationScript {
+            version: "3.2.16".to_string(),
+            description: "add screenshot shortcut setting".to_string(),
+            sql: include_str!("../../migrations/V3.2.16__add_screenshot_shortcut.sql"),
+        },
     ]
 }
 

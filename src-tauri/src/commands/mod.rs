@@ -10,6 +10,7 @@ pub mod notification;
 pub mod reading;
 pub mod recurring;
 pub mod review;
+pub mod screenshot;
 pub mod settings;
 pub mod sticky;
 pub mod system;
@@ -24,6 +25,14 @@ pub type ApiResult<T> = Result<T, String>;
 
 pub(crate) fn into_api<T>(result: Result<T, AppError>) -> ApiResult<T> {
     result.map_err(|err| err.to_string())
+}
+
+/// 把图片写入系统剪贴板（解码与剪贴板接口是同步的，放到阻塞线程）。
+async fn copy_image(bytes: Vec<u8>) -> ApiResult<()> {
+    let copied = tauri::async_runtime::spawn_blocking(move || crate::clipboard::copy_image(&bytes))
+        .await
+        .map_err(|e| format!("复制图片失败：{}", e))?;
+    into_api(copied)
 }
 
 /// 仅供本地预览与压缩，校验文件类型和大小后返回原始字节。

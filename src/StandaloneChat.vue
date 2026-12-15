@@ -4,6 +4,7 @@
     <div v-else class="table-empty">请先在主窗口登录云端账号</div>
     <ChatCreateGroupModal />
     <ChatGroupModal />
+    <AvatarEditModal />
     <ContextMenu />
     <TaskEditModal v-if="taskEditor.open" />
     <Modal :open="confirmState.open" :title="confirmState.title" @close="closeConfirm" @confirm="runConfirm">
@@ -18,6 +19,7 @@ import { emit } from "@tauri-apps/api/event";
 import ChatView from "./views/ChatView.vue";
 import ChatCreateGroupModal from "./components/ChatCreateGroupModal.vue";
 import ChatGroupModal from "./components/ChatGroupModal.vue";
+import AvatarEditModal from "./components/AvatarEditModal.vue";
 import ContextMenu from "./components/ContextMenu.vue";
 import Modal from "./components/Modal.vue";
 import { useChat } from "./composables/useChat";
