@@ -355,8 +355,18 @@ mod tests {
             let old = SelectObject(dc, bitmap);
             let bytes = (drawn * drawn * 4) as usize;
             std::ptr::write_bytes(bits as *mut u8, 255, bytes);
-            DrawIconEx(dc, 0, 0, icon, drawn, drawn, 0, HBRUSH::default(), DI_NORMAL)
-                .expect("绘制");
+            DrawIconEx(
+                dc,
+                0,
+                0,
+                icon,
+                drawn,
+                drawn,
+                0,
+                HBRUSH::default(),
+                DI_NORMAL,
+            )
+            .expect("绘制");
             let _ = GdiFlush();
             let darkest = std::slice::from_raw_parts(bits as *const u8, bytes)
                 .as_chunks::<4>()
