@@ -11,12 +11,12 @@ use serde::Deserialize;
 use sqlx::{MySqlPool, QueryBuilder, Row};
 use task_reminder_core::chat::{
     attachment_summary, like_pattern, normalize_file_name, normalize_hide_ids,
-    normalize_message_content, normalize_search_terms, ChatAttachment, ChatConversationKind,
-    ChatEventPayload, ChatMessage, ChatMessagePage, ChatMessageType, ChatReplyPreview,
-    ChatSearchPage, ClearChatResponse, HideChatMessagesRequest, HideChatMessagesResponse,
-    MarkChatReadRequest, MarkChatReadResponse, SendChatMessageRequest, DEFAULT_MESSAGE_PAGE,
-    DEFAULT_SEARCH_PAGE, MAX_CLIENT_MSG_ID_CHARS, MAX_MESSAGE_PAGE, MAX_SEARCH_PAGE,
-    RECALL_WINDOW_SECONDS,
+    normalize_message_content, normalize_search_terms, ChatAttachment, ChatCallRecord,
+    ChatCallResult, ChatConversationKind, ChatEventPayload, ChatMessage, ChatMessagePage,
+    ChatMessageType, ChatReplyPreview, ChatSearchPage, ClearChatResponse, HideChatMessagesRequest,
+    HideChatMessagesResponse, MarkChatReadRequest, MarkChatReadResponse, SendChatMessageRequest,
+    DEFAULT_MESSAGE_PAGE, DEFAULT_SEARCH_PAGE, MAX_CLIENT_MSG_ID_CHARS, MAX_MESSAGE_PAGE,
+    MAX_SEARCH_PAGE, RECALL_WINDOW_SECONDS,
 };
 
 use super::{
@@ -32,7 +32,7 @@ const REPLY_PREVIEW_CHARS: usize = 100;
 const PURGE_BATCH: i64 = 2000;
 
 const MESSAGE_COLS: &str = "id, conversation_id, sender_id, sender_name_snap, msg_type, content,
-    reply_to_id, client_msg_id, file_id, recalled_at, recalled_by, created_at";
+    reply_to_id, client_msg_id, file_id, call_result, call_seconds, recalled_at, recalled_by, created_at";
 
 fn message_from_row(row: &sqlx::mysql::MySqlRow) -> Result<ChatMessage, sqlx::Error> {
     let msg_type = ChatMessageType::parse(&row.try_get::<String, _>("msg_type")?);
@@ -66,6 +66,16 @@ fn message_from_row(row: &sqlx::mysql::MySqlRow) -> Result<ChatMessage, sqlx::Er
             .try_get::<Option<NaiveDateTime>, _>("recalled_at")?
             .map(format_time),
         recalled_by: row.try_get("recalled_by")?,
+        call: match row.try_get::<Option<String>, _>("call_result")? {
+            Some(result) => Some(ChatCallRecord {
+                result: ChatCallResult::parse(&result),
+                duration_seconds: row
+                    .try_get::<Option<i32>, _>("call_seconds")?
+                    .unwrap_or(0)
+                    .into(),
+            }),
+            None => None,
+        },
     })
 }
 
@@ -90,20 +100,20 @@ async fn fetch_by_ids(pool: &MySqlPool, ids: &[i64]) -> ServerResult<Vec<ChatMes
 }
 
 /// 补齐附件的大小、类型与哈希（v3.2.6）。
-async fn attach_files(pool: &MySqlPool, messages: &mut [ChatMessage]) -> ServerResult<()> {
-    let ids: Vec<&str> = messages
-        .iter()
-        .filter_map(|m| m.attachment.as_ref().map(|a| a.id.as_str()))
-        .collect();
-    if ids.is_empty() {
+pub(super) async fn attach_files(
+    pool: &MySqlPool,
+    attachments: impl Iterator<Item = &mut ChatAttachment>,
+) -> ServerResult<()> {
+    let attachments: Vec<&mut ChatAttachment> = attachments.collect();
+    if attachments.is_empty() {
         return Ok(());
     }
     let mut qb = QueryBuilder::new(
         "SELECT id, size, mime, sha256, thumbnail_sha256 FROM chat_files WHERE id IN (",
     );
     let mut list = qb.separated(", ");
-    for id in &ids {
-        list.push_bind(id.to_string());
+    for attachment in &attachments {
+        list.push_bind(attachment.id.clone());
     }
     qb.push(")");
     let rows = qb.build().fetch_all(pool).await?;
@@ -119,7 +129,7 @@ async fn attach_files(pool: &MySqlPool, messages: &mut [ChatMessage]) -> ServerR
             ),
         );
     }
-    for attachment in messages.iter_mut().filter_map(|m| m.attachment.as_mut()) {
+    for attachment in attachments {
         if let Some((size, mime, sha256, thumbnail)) = files.get(&attachment.id) {
             attachment.size = *size;
             attachment.mime = mime.clone();
@@ -133,7 +143,11 @@ async fn attach_files(pool: &MySqlPool, messages: &mut [ChatMessage]) -> ServerR
 
 /// 补齐引用摘要与附件信息（只引用同一会话内的消息；原消息已清理时摘要为空）。
 async fn attach_replies(pool: &MySqlPool, messages: &mut [ChatMessage]) -> ServerResult<()> {
-    attach_files(pool, messages).await?;
+    attach_files(
+        pool,
+        messages.iter_mut().filter_map(|m| m.attachment.as_mut()),
+    )
+    .await?;
     let ids: Vec<i64> = messages.iter().filter_map(|m| m.reply_to_id).collect();
     let originals: HashMap<i64, ChatMessage> = fetch_by_ids(pool, &ids)
         .await?
@@ -630,8 +644,14 @@ pub async fn recall_message(
     .fetch_optional(&state.pool)
     .await?
     .ok_or_else(|| ServerError::NotFound("消息不存在".to_string()))?;
-    if row.try_get::<String, _>("msg_type")? == ChatMessageType::System.as_str() {
-        return Err(ServerError::BadRequest("系统消息不能撤回".to_string()));
+    match ChatMessageType::parse(&row.try_get::<String, _>("msg_type")?) {
+        ChatMessageType::System => {
+            return Err(ServerError::BadRequest("系统消息不能撤回".to_string()))
+        }
+        ChatMessageType::Call => {
+            return Err(ServerError::BadRequest("通话记录不能撤回".to_string()))
+        }
+        _ => {}
     }
     let own = row.try_get::<Option<String>, _>("sender_id")?.as_deref() == Some(&auth.user_id);
     let group_owner = access.kind == ChatConversationKind::Group
@@ -662,6 +682,13 @@ pub async fn recall_message(
     .bind(message_id)
     .execute(&state.pool)
     .await?;
+    let unpinned = sqlx::query("DELETE FROM chat_message_pins WHERE message_id = ?")
+        .bind(message_id)
+        .execute(&state.pool)
+        .await?
+        .rows_affected()
+        > 0;
+    super::favorites::remove_recalled(&state, message_id).await?;
     publish_to_conversation(
         &state,
         &access.id,
@@ -674,6 +701,9 @@ pub async fn recall_message(
         },
     )
     .await?;
+    if unpinned {
+        super::pins::announce_pins(&state, &access).await?;
+    }
     Ok(Json(load_message(&state.pool, message_id).await?))
 }
 

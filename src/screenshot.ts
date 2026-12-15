@@ -129,3 +129,30 @@ export const pixelHex = (pixels: Uint8ClampedArray, bounds: Bounds, point: Point
   const index = (y * bounds.width + x) * 4;
   return `#${[0, 1, 2].map(offset => pixels[index + offset].toString(16).padStart(2, "0")).join("")}`;
 };
+
+// ---------- 滚动截图（v3.2.17），对应 src-tauri/src/screenshot/scroll.rs ----------
+
+/** 选区的宽和高都不小于这么多（物理像素）才能滚动截图。 */
+export const MIN_SCROLL_REGION = 80;
+
+export interface ScrollProgress {
+  rows: number;
+  status: "running" | "lost" | "bottom" | "full";
+  auto: boolean;
+}
+
+export const SCROLL_HINTS: Record<ScrollProgress["status"], string> = {
+  running: "在选区内慢慢向下滚动，或点“自动滚动”",
+  lost: "滚动太快，请往回滚一点再继续",
+  bottom: "已到底部，点“完成”",
+  full: "已到最大长度，点“完成”"
+};
+
+/** 预览数据：前 8 字节为小端的宽与高，其后是 RGBA；内容不完整时为空。 */
+export const decodePreview = (buffer: ArrayBuffer): ImageData | null => {
+  if (buffer.byteLength <= 8) return null;
+  const view = new DataView(buffer);
+  const [width, height] = [view.getUint32(0, true), view.getUint32(4, true)];
+  if (!width || !height || buffer.byteLength !== 8 + width * height * 4) return null;
+  return new ImageData(new Uint8ClampedArray(buffer, 8), width, height);
+};

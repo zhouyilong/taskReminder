@@ -43,10 +43,16 @@ import type {
   AdminReleaseSummary,
   PickedReleaseFile,
   ReleaseUpload,
+  ChatCallEvent,
+  ChatCallSession,
   ChatContact,
   ChatConversation,
   ChatConversationDetail,
+  ChatFavorite,
+  ChatFavoritePage,
+  ChatFileSource,
   ChatMessage,
+  ChatPinnedMessage,
   ChatUploadedFile,
   PickedChatFile,
   ChatMessagePage,
@@ -563,7 +569,7 @@ export const api = {
   },
   async chatUpdateConversation(
     conversationId: string,
-    payload: { name?: string; muted?: boolean }
+    payload: { name?: string; muted?: boolean; pinned?: boolean }
   ): Promise<ChatConversation> {
     return invoke("chat_update_conversation", { conversationId, payload });
   },
@@ -642,17 +648,66 @@ export const api = {
     const hexName = Array.from(new TextEncoder().encode(name), byte => byte.toString(16).padStart(2, "0")).join("");
     return invoke("chat_upload_bytes", bytes, { headers: { "x-file-name": hexName, "x-upload-id": uploadId } });
   },
-  /** 消息里图片或文件的原始字节（先查本机缓存）。 */
-  async chatFileBytes(conversationId: string, messageId: number, sha256: string, thumbnail = false): Promise<ArrayBuffer> {
-    return invoke("chat_file_bytes", { conversationId, messageId, sha256, thumbnail });
+  /** 消息或收藏里图片、文件的原始字节（先查本机缓存）。 */
+  async chatFileBytes(source: ChatFileSource, sha256: string, thumbnail = false): Promise<ArrayBuffer> {
+    return invoke("chat_file_bytes", { ...source, sha256, thumbnail });
   },
-  /** 另存消息里的文件，取消时返回 null。 */
-  async chatSaveFile(conversationId: string, messageId: number, sha256: string, name: string): Promise<string | null> {
-    return invoke("chat_save_file", { conversationId, messageId, sha256, name });
+  /** 另存消息或收藏里的文件，取消时返回 null。 */
+  async chatSaveFile(source: ChatFileSource, sha256: string, name: string): Promise<string | null> {
+    return invoke("chat_save_file", { ...source, sha256, name });
   },
-  /** v3.2.14：把消息里的图片原图复制到系统剪贴板。 */
-  async chatCopyImage(conversationId: string, messageId: number, sha256: string): Promise<void> {
-    return invoke("chat_copy_image", { conversationId, messageId, sha256 });
+  /** v3.2.14：把图片原图复制到系统剪贴板。 */
+  async chatCopyImage(source: ChatFileSource, sha256: string): Promise<void> {
+    return invoke("chat_copy_image", { ...source, sha256 });
+  },
+  // ---------- 置顶与收藏（v3.2.17） ----------
+  async chatListPins(conversationId: string): Promise<ChatPinnedMessage[]> {
+    return invoke("chat_list_pins", { conversationId });
+  },
+  async chatSetPin(conversationId: string, messageId: number, pinned: boolean): Promise<void> {
+    return invoke("chat_set_pin", { conversationId, messageId, pinned });
+  },
+  async chatListFavorites(
+    query: { keyword?: string; kind?: "text" | "image" | "file"; beforeId?: number; limit?: number } = {}
+  ): Promise<ChatFavoritePage> {
+    return invoke("chat_list_favorites", { query });
+  },
+  async chatAddFavorite(conversationId: string, messageId: number): Promise<ChatFavorite> {
+    return invoke("chat_add_favorite", { payload: { conversationId, messageId } });
+  },
+  async chatRemoveFavorite(favoriteId: number): Promise<void> {
+    return invoke("chat_remove_favorite", { favoriteId });
+  },
+  // ---------- 语音通话（v3.2.17） ----------
+  async callSupported(): Promise<boolean> {
+    return invoke("call_supported");
+  },
+  /** 呼叫私聊会话的对方：打开通话窗口。 */
+  async callStart(conversationId: string, peer: { name: string; avatar: string | null }): Promise<void> {
+    return invoke("call_start", { conversationId, peer });
+  },
+  /** 以下只由通话窗口调用。返回窗口就绪前积压的事件。 */
+  async callReady(): Promise<ChatCallEvent[]> {
+    return invoke("call_ready");
+  },
+  async callDial(): Promise<ChatCallSession> {
+    return invoke("call_dial");
+  },
+  async callAccept(): Promise<ChatCallSession> {
+    return invoke("call_accept");
+  },
+  async callSignal(kind: string, data: string): Promise<void> {
+    return invoke("call_signal", { payload: { kind, data } });
+  },
+  /** 心跳，返回 false 表示服务端已结束这通电话。 */
+  async callPing(): Promise<boolean> {
+    return invoke("call_ping");
+  },
+  async callHangUp(): Promise<void> {
+    return invoke("call_hang_up");
+  },
+  async callClose(): Promise<void> {
+    return invoke("call_close");
   },
   /** 本人头像（v3.2.16）。 */
   async chatMyAvatar(): Promise<{ avatar: string | null }> {
@@ -696,6 +751,21 @@ export const api = {
   /** 取消保存时返回 null，截图继续。 */
   async screenshotSave(png: Uint8Array): Promise<string | null> {
     return invoke("screenshot_save", png);
+  },
+  /** 从当前选区开始滚动截图（v3.2.17），`rect` 为画面物理像素。 */
+  async screenshotScrollStart(rect: { x: number; y: number; width: number; height: number }): Promise<void> {
+    return invoke("screenshot_scroll_start", { rect });
+  },
+  /** 以下只由滚动截图面板调用。 */
+  async screenshotScrollAuto(auto: boolean): Promise<void> {
+    return invoke("screenshot_scroll_auto", { auto });
+  },
+  /** 已拼好部分末尾的缩略图：前 8 字节为小端的宽与高，其后是 RGBA。 */
+  async screenshotScrollPreview(width: number, maxHeight: number): Promise<ArrayBuffer> {
+    return invoke("screenshot_scroll_preview", { width, maxHeight });
+  },
+  async screenshotScrollFinish(): Promise<void> {
+    return invoke("screenshot_scroll_finish");
   },
   async chatRevealFile(path: string): Promise<void> {
     return invoke("chat_reveal_file", { path });

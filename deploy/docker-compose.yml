@@ -19,7 +19,7 @@ services:
       retries: 10
 
   server:
-    image: ${SERVER_IMAGE:-ghcr.io/zhouyilong/task-reminder-server:3.2.16}
+    image: ${SERVER_IMAGE:-ghcr.io/zhouyilong/task-reminder-server:3.2.17}
     container_name: task-reminder-server
     restart: unless-stopped
     depends_on:
@@ -49,6 +49,10 @@ services:
       CHAT_FILES_STORAGE_DIR: /var/lib/task-reminder/chat-files
       CHAT_IMAGE_MAX_MB: ${CHAT_IMAGE_MAX_MB:-10}
       CHAT_FILE_MAX_MB: ${CHAT_FILE_MAX_MB:-50}
+      # 一对一语音通话（v3.2.17）：配置了中继才开启，说明见 .env.example。
+      CHAT_CALLS_ENABLED: ${CHAT_CALLS_ENABLED:-}
+      TURN_URLS: ${TURN_URLS:-}
+      TURN_SECRET: ${TURN_SECRET:-}
       # 物品收纳（v3.2.9）：照片存储目录与单张上限（前端已压缩到约 200 KB）。
       INVENTORY_ENABLED: ${INVENTORY_ENABLED:-true}
       INVENTORY_FILES_STORAGE_DIR: /var/lib/task-reminder/inventory-files
@@ -64,6 +68,47 @@ services:
       - chat_files:/var/lib/task-reminder/chat-files
       - inventory_files:/var/lib/task-reminder/inventory-files
       - reading_files:/var/lib/task-reminder/reading-files
+
+  # 语音通话中继（v3.2.17）。只在 .env 里设置了 COMPOSE_PROFILES=calls 时启动；
+  # 直接用主机网络，避免为几十个 UDP 端口逐个做映射。
+  coturn:
+    image: coturn/coturn:4.6.3
+    container_name: task-reminder-coturn
+    restart: unless-stopped
+    profiles: ["calls"]
+    network_mode: host
+    command:
+      - -n
+      - --log-file=stdout
+      - --listening-port=${TURN_PORT:-3478}
+      - --min-port=${TURN_MIN_PORT:-49160}
+      - --max-port=${TURN_MAX_PORT:-49259}
+      # 网卡上的地址。云主机的公网 IP 多半是 NAT 映射的，此时网卡上是内网 IP。
+      - --listening-ip=${TURN_INTERNAL_IP:-${TURN_EXTERNAL_IP:-}}
+      - --relay-ip=${TURN_INTERNAL_IP:-${TURN_EXTERNAL_IP:-}}
+      - --external-ip=${TURN_EXTERNAL_IP:-}
+      - --realm=task-reminder
+      - --use-auth-secret
+      - --static-auth-secret=${TURN_SECRET:-}
+      - --fingerprint
+      - --no-cli
+      - --no-tls
+      - --no-dtls
+      # 客户端会为每块网卡、每个中继地址各申请一次，断线重连再申请一轮，配额要留余量。
+      - --user-quota=24
+      - --total-quota=100
+      # 只转发通话双方的音频：不允许借中继访问内网与本机。
+      # 双方都走中继时，对方地址就是本机的中继地址，须单独放行。
+      - --no-tcp-relay
+      - --no-multicast-peers
+      - --allowed-peer-ip=${TURN_INTERNAL_IP:-${TURN_EXTERNAL_IP:-}}
+      - --denied-peer-ip=0.0.0.0-0.255.255.255
+      - --denied-peer-ip=10.0.0.0-10.255.255.255
+      - --denied-peer-ip=100.64.0.0-100.127.255.255
+      - --denied-peer-ip=127.0.0.0-127.255.255.255
+      - --denied-peer-ip=169.254.0.0-169.254.255.255
+      - --denied-peer-ip=172.16.0.0-172.31.255.255
+      - --denied-peer-ip=192.168.0.0-192.168.255.255
 
 volumes:
   mysql_data:

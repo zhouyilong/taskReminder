@@ -1,7 +1,7 @@
 // 聊天图片的对象 URL 缓存（v3.2.6）：同一内容（SHA-256）只下载、只解码一次。
 // 字节由后端从本机缓存或服务端取得并校验哈希；这里只负责在页面里复用。
 import { api } from "./api";
-import type { ChatAttachment } from "./types";
+import type { ChatAttachment, ChatFileSource } from "./types";
 
 const MAX_URLS = 120;
 const urls = new Map<string, string>();
@@ -16,8 +16,8 @@ const remember = (key: string, url: string) => {
   }
 };
 
-/** 取得消息里图片的对象 URL（先查内存，再经后端缓存或下载）。 */
-export const chatFileUrl = (conversationId: string, messageId: number, attachment: ChatAttachment, thumbnail = false) => {
+/** 取得消息或收藏里图片的对象 URL（先查内存，再经后端缓存或下载）。 */
+export const chatFileUrl = (source: ChatFileSource, attachment: ChatAttachment, thumbnail = false) => {
   const key = thumbnail && attachment.thumbnailSha256 || attachment.sha256;
   const useThumbnail = key !== attachment.sha256;
   const cached = urls.get(key);
@@ -30,7 +30,7 @@ export const chatFileUrl = (conversationId: string, messageId: number, attachmen
   const running = inflight.get(key);
   if (running) return running;
   const task: Promise<string> = api
-    .chatFileBytes(conversationId, messageId, key, useThumbnail)
+    .chatFileBytes(source, key, useThumbnail)
     .then(buffer => {
       if (inflight.get(key) !== task) throw new Error("会话已切换");
       const url = URL.createObjectURL(new Blob([buffer], { type: useThumbnail ? "image/jpeg" : attachment.mime || "application/octet-stream" }));

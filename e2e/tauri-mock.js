@@ -125,7 +125,7 @@
     // 网络代理（v3.2.5）。
     network: { proxyMode: "none", effectiveProxy: null, serverUrl: "https://cloud.example.test", ...(seed.network ?? {}) },
     updater: {
-      revision: 0, phase: "idle", release: null, currentVersion: "3.2.16",
+      revision: 0, phase: "idle", release: null, currentVersion: "3.2.17",
       serverUrl: "https://updates.example.test", secureTransport: true, platformSupported: true,
       lastCheckAt: null, downloadedBytes: 0, error: null, ...(seed.updater ?? {})
     },
@@ -269,12 +269,15 @@
     });
     return {
       enabled: true,
-      features: ["chat.hide", "chat.search", "chat.files", "chat.typing", "chat.avatars"],
+      features: ["chat.hide", "chat.search", "chat.files", "chat.typing", "chat.avatars", "chat.pins", "chat.conversation_pin", "chat.favorites", "chat.calls"],
       fileLimits: { imageMaxBytes: 10 * 1024 * 1024, fileMaxBytes: 50 * 1024 * 1024 },
       // v3.2.6：选择文件对话框返回的文件与已上传的文件。
       pickFiles: [],
       files: {},
       hidden: [],
+      // v3.2.17：置顶（最近置顶的在前）与收藏（新收藏的在前）。
+      pins: [],
+      favorites: [],
       digest: { items: [], totalMessages: 0, totalConversations: 0, popup: false },
       preferences: { notificationEnabled: true, soundEnabled: true },
       contacts,
@@ -316,6 +319,13 @@
     else chat.myAvatar = avatar;
     return { avatar };
   };
+  const mockCallSession = () => ({
+    call: {
+      id: "call-1", conversationId: "c-alice", callerId: "u-admin", callerName: "管理员", calleeId: "u-alice", calleeName: "爱丽丝",
+      state: "ringing", ringSeconds: 45
+    },
+    iceServers: []
+  });
   const mockShotFrame = () => {
     const { width, height } = window.__SCREENSHOT__;
     const pixels = new Uint8ClampedArray(width * height * 4);
@@ -1442,7 +1452,7 @@
     }),
     cloud_test_connection: () => ({
       status: "ok",
-      version: "3.2.16",
+      version: "3.2.17",
       schemaVersion: "3.0.0",
       syncFeatures: ["task.reminderOffsets", "recurring.repeatOptions", "time.sessions", "task.note"],
       authFeatures: ["auth.qr"]
@@ -1717,7 +1727,7 @@
     list_backups: () => ({ backups: [], dir: "" }),
     create_backup_now: () => null,
     open_backup_dir: () => null,
-    "plugin:app|version": () => "3.2.16",
+    "plugin:app|version": () => "3.2.17",
     "plugin:app|name": () => "任务提醒",
     "plugin:event|listen": ({ event, handler }) => {
       const list = listeners.get(event) ?? [];
@@ -1746,7 +1756,7 @@
     admin_list_releases: () => state.releases,
     admin_pick_release_file: () => ({
       path: "/mock/任务提醒_3.2.5_x64_zh-CN.msi",
-      fileName: "任务提醒_3.2.16_x64_zh-CN.msi", fileSize: 2048, guessedVersion: "3.2.16"
+      fileName: "任务提醒_3.2.17_x64_zh-CN.msi", fileSize: 2048, guessedVersion: "3.2.17"
     }),
     admin_upload_release: ({ upload }) => {
       const release = {
@@ -1804,6 +1814,69 @@
     },
     screenshot_save: () => "C:/Users/me/Pictures/截图.png",
     screenshot_take: () => Uint8Array.from(atob(PNG_BASE64), char => char.charCodeAt(0)).buffer,
+    screenshot_scroll_start: () => null,
+    screenshot_scroll_auto: () => null,
+    // 4 × 2 的预览：前 8 字节为小端的宽与高。
+    screenshot_scroll_preview: () => {
+      const bytes = new Uint8Array(8 + 4 * 2 * 4).fill(255);
+      bytes.set([4, 0, 0, 0, 2, 0, 0, 0]);
+      return bytes.buffer;
+    },
+    screenshot_scroll_finish: () => null,
+    // 置顶、收藏、语音通话（v3.2.17）。
+    chat_list_pins: ({ conversationId }) =>
+      chat.pins
+        .filter(item => item.conversationId === conversationId)
+        .map(item => ({
+          message: chat.messages.find(entry => entry.id === item.messageId),
+          pinnedBy: item.pinnedBy, pinnedByName: item.pinnedByName, pinnedAt: item.pinnedAt,
+          canUnpin: item.pinnedBy === state.cloud.userId
+        })),
+    chat_set_pin: ({ conversationId, messageId, pinned }) => {
+      chat.pins = chat.pins.filter(item => item.messageId !== messageId);
+      if (pinned) {
+        chat.pins.unshift({
+          conversationId, messageId, pinnedBy: state.cloud.userId, pinnedByName: myChatName(), pinnedAt: new Date().toISOString()
+        });
+      }
+      return null;
+    },
+    chat_list_favorites: ({ query }) => {
+      const matched = chat.favorites.filter(
+        item =>
+          (!query.keyword || `${item.content} ${item.senderName} ${item.conversationName}`.includes(query.keyword)) &&
+          (!query.kind || item.msgType === query.kind) &&
+          (!query.beforeId || item.id < query.beforeId)
+      );
+      return { items: matched.slice(0, query.limit ?? 30), hasMore: matched.length > (query.limit ?? 30) };
+    },
+    chat_add_favorite: ({ payload }) => {
+      const known = chat.favorites.find(item => item.messageId === payload.messageId);
+      if (known) return known;
+      const source = chat.messages.find(item => item.id === payload.messageId);
+      const conversation = findChat(payload.conversationId);
+      const created = {
+        id: nextMessageId++, messageId: source.id, conversationId: conversation.id, conversationKind: conversation.kind,
+        conversationName: conversation.name, senderId: source.senderId, senderName: source.senderName, msgType: source.msgType,
+        content: source.content, attachment: source.attachment ?? null, messageAt: source.createdAt, favoritedAt: new Date().toISOString()
+      };
+      chat.favorites.unshift(created);
+      return created;
+    },
+    chat_remove_favorite: ({ favoriteId }) => {
+      chat.favorites = chat.favorites.filter(item => item.id !== favoriteId);
+      return null;
+    },
+    call_supported: () => chat.callSupported ?? true,
+    call_start: () => null,
+    call_ready: () => [],
+    call_dial: () => mockCallSession(),
+    call_accept: () => mockCallSession(),
+    // 测试经 `window.__callSignal` 把信令转给另一个页面。
+    call_signal: ({ payload }) => window.__callSignal?.(payload.kind, payload.data) ?? null,
+    call_ping: () => true,
+    call_hang_up: () => null,
+    call_close: () => null,
     chat_list_contacts: () => chat.contacts,
     chat_list_conversations: () => chat.conversations.map(chatSummary),
     chat_get_conversation: ({ conversationId }) => chatDetail(conversationId),
@@ -1823,6 +1896,7 @@
       const item = findChat(conversationId);
       if (payload.name !== undefined) item.name = payload.name;
       if (payload.muted !== undefined) item.muted = payload.muted;
+      if (payload.pinned !== undefined) item.pinnedAt = payload.pinned ? new Date().toISOString() : null;
       return chatSummary(item);
     },
     chat_add_members: ({ conversationId, payload }) => {

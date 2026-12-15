@@ -1398,3 +1398,200 @@ textarea.chat-input {
   max-height: 32vh;
   overflow: auto;
 }
+
+/* ---------- v3.2.17：置顶、收藏、通话 ---------- */
+
+.chat-item.is-pinned:not(.active),
+.chat-rail-item.is-pinned:not(.active) {
+  background: var(--bg-muted);
+}
+
+.chat-item.is-pinned:not(.active):hover,
+.chat-rail-item.is-pinned:not(.active):hover {
+  background: var(--bg-hover);
+}
+
+.chat-item-pin,
+.chat-pin-icon {
+  flex-shrink: 0;
+  width: 13px;
+  height: 13px;
+  fill: none;
+  stroke: var(--text-faint);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.chat-pin-icon {
+  width: 15px;
+  height: 15px;
+  stroke: var(--primary-text);
+}
+
+.chat-pins {
+  position: relative;
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-subtle);
+}
+
+.chat-pins-head,
+.chat-pins-list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 14px;
+}
+
+.chat-pin-main {
+  flex: 1;
+  min-width: 0;
+  padding: 3px 0;
+  overflow: hidden;
+  border: none;
+  background: transparent;
+  color: var(--text-base);
+  font: inherit;
+  font-size: var(--font-meta);
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.chat-pin-main:hover {
+  color: var(--primary-text);
+}
+
+/* 展开的列表浮在消息区上方，不挤动消息。 */
+.chat-pins-list {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  left: 0;
+  z-index: 4;
+  max-height: 260px;
+  margin: 0;
+  padding: 4px 0;
+  overflow-y: auto;
+  border-bottom: 1px solid var(--border-strong);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-soft);
+  list-style: none;
+}
+
+.chat-pins-list .chat-pin-main {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.chat-pin-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.chat-pins-list .cell-muted {
+  font-size: 11px;
+}
+
+.chat-call-button {
+  display: inline-flex;
+  align-items: center;
+  padding-inline: 10px;
+}
+
+.chat-call-button svg,
+.chat-call-record svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linejoin: round;
+}
+
+.chat-call-record {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+
+button.chat-call-record {
+  cursor: pointer;
+}
+
+.chat-call-record.is-missed {
+  color: var(--danger-text);
+}
+
+.chat-fav-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.chat-fav-tools .search-field {
+  flex: 1;
+  min-width: 200px;
+  margin-bottom: 0;
+}
+
+.chat-fav-list {
+  height: min(56vh, 520px);
+  overflow-y: auto;
+}
+
+.chat-fav-item {
+  padding: 11px 4px;
+  border-bottom: 1px solid var(--border);
+}
+
+.chat-fav-meta {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 5px;
+  font-size: var(--font-meta);
+}
+
+.chat-fav-meta strong {
+  color: var(--text-title);
+}
+
+.chat-fav-from {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-fav-meta time {
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
+.chat-fav-body {
+  max-height: 180px;
+  overflow: auto;
+  color: var(--text-base);
+  font-size: var(--font-body);
+}
+
+.chat-fav-body .chat-image-img {
+  max-height: 160px;
+}
+
+.chat-fav-actions {
+  display: flex;
+  gap: 2px;
+  margin: 6px 0 0 -7px;
+}

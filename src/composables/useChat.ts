@@ -1,6 +1,6 @@
 // 在线聊天状态（模块级单例）：会话、联系人、按会话缓存的消息与待发消息。
 // 数据只在内存里，账号、服务地址或运行模式变化时整体丢弃并重新拉取。
-import { computed, reactive, ref, watch } from "vue";
+import { computed, reactive, ref, shallowRef, watch } from "vue";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api } from "../api";
@@ -10,8 +10,12 @@ import {
   capMessages,
   CATCH_UP_PAGE,
   CHAT_FEATURE_AVATARS,
+  CHAT_FEATURE_CALLS,
+  CHAT_FEATURE_CONVERSATION_PIN,
+  CHAT_FEATURE_FAVORITES,
   CHAT_FEATURE_FILES,
   CHAT_FEATURE_HIDE,
+  CHAT_FEATURE_PINS,
   CHAT_FEATURE_SEARCH,
   CHAT_FEATURE_TYPING,
   DEFAULT_FILE_LIMITS,
@@ -33,6 +37,7 @@ import { clearAvatarUrls } from "../avatarCache";
 import { clearChatFileUrls } from "../chatFileCache";
 import { errorMessage } from "../format";
 import { playChatChime } from "../notificationSound";
+import { safeStorage } from "../safeStorage";
 import type {
   ChatContact,
   ChatConversation,
@@ -40,6 +45,7 @@ import type {
   ChatEvent,
   ChatMessage,
   ChatFileLimits,
+  ChatPinnedMessage,
   ChatPreferences,
   ChatReplyPreview
 } from "../types";
@@ -90,6 +96,24 @@ const myAvatar = ref<string | null>(null);
 const avatarTarget = ref<{ conversationId: string | null; name: string } | null>(null);
 /** v3.2.16：当前系统是否支持截图。 */
 const screenshotSupported = ref(false);
+/** v3.2.17：当前系统是否支持语音通话。 */
+const callSupported = ref(false);
+/** v3.2.17：会话内置顶的消息，按会话缓存。 */
+const pins = reactive<Record<string, ChatPinnedMessage[]>>({});
+const favoritesOpen = ref(false);
+/** 收藏有变化（含其他设备）时递增，收藏面板据此刷新。 */
+const favoritesVersion = ref(0);
+/** 请会话定位到某条消息（来自收藏），由 `ChatThread` 处理后清空。 */
+const jumpRequest = ref<{ conversationId: string; messageId: number } | null>(null);
+/** 刚刚到达或发出的新消息（不含历史与补拉），用于触发特效。 */
+const liveMessage = shallowRef<ChatMessage | null>(null);
+const EFFECTS_KEY = "chatEffects";
+/** 聊天特效开关，只存本机，主窗口与独立聊天窗口共用。 */
+const effectsEnabled = ref(safeStorage.getItem(EFFECTS_KEY) !== "0");
+const setEffectsEnabled = (value: boolean) => {
+  effectsEnabled.value = value;
+  safeStorage.setItem(EFFECTS_KEY, value ? "1" : "0");
+};
 /** v3.2.6：图片与文件的大小上限（服务端声明）。 */
 const fileLimits = ref<ChatFileLimits>(DEFAULT_FILE_LIMITS);
 /** v3.2.6：每个会话里正在输入的人（userId → 昵称与过期时间）。 */
@@ -129,6 +153,11 @@ const avatars = computed(() => {
 });
 const conversationAvatar = (item: ChatConversation) => (item.kind === "direct" ? item.peer?.avatar : item.avatar);
 const canTyping = computed(() => features.value.includes(CHAT_FEATURE_TYPING));
+
+const canPinMessage = computed(() => features.value.includes(CHAT_FEATURE_PINS));
+const canPinConversation = computed(() => features.value.includes(CHAT_FEATURE_CONVERSATION_PIN));
+const canFavorite = computed(() => features.value.includes(CHAT_FEATURE_FAVORITES));
+const canCall = computed(() => callSupported.value && features.value.includes(CHAT_FEATURE_CALLS));
 
 const applyServerInfo = (info: { features?: string[]; fileLimits?: ChatFileLimits | null }) => {
   features.value = info.features ?? [];
@@ -173,11 +202,14 @@ const reset = () => {
   groupInfoId.value = null;
   myAvatar.value = null;
   avatarTarget.value = null;
+  favoritesOpen.value = false;
+  jumpRequest.value = null;
+  liveMessage.value = null;
   Object.values(pending).forEach(items => items?.forEach(releasePreview));
   Object.values(staged).forEach(items => items.forEach(releaseFile));
   deliveries.clear();
   autoRetried.clear();
-  [threads, pending, staged, drafts, replies, details, typing].forEach(clearRecord);
+  [threads, pending, staged, drafts, replies, details, typing, pins].forEach(clearRecord);
   Object.keys(typingSentAt).forEach(key => delete typingSentAt[key]);
   fileLimits.value = DEFAULT_FILE_LIMITS;
   clearChatFileUrls();
@@ -198,7 +230,7 @@ const dropConversation = (id: string, reason = "") => {
   pending[id]?.forEach(releasePreview);
   staged[id]?.forEach(releaseFile);
   deliveries.delete(id);
-  [threads, pending, staged, drafts, replies, details, typing].forEach(record => delete (record as Record<string, unknown>)[id]);
+  [threads, pending, staged, drafts, replies, details, typing, pins].forEach(record => delete (record as Record<string, unknown>)[id]);
   if (groupInfoId.value === id) groupInfoId.value = null;
   if (activeId.value === id) {
     activeId.value = null;
@@ -257,6 +289,7 @@ const load = async () => {
     // 头像与截图取不到不影响聊天。
     quietly(reloadMyAvatar(), "读取头像");
     quietly(api.screenshotSupported().then(value => { screenshotSupported.value = value; }), "检查截图支持");
+    quietly(api.callSupported().then(value => { callSupported.value = value; }), "检查通话支持");
   } catch (error) {
     if (gen !== generation) return;
     available.value = null;
@@ -436,6 +469,18 @@ const loadDetail = async (id: string) => {
   upsertConversation(detail.conversation);
 };
 
+/** 会话内置顶的消息（v3.2.17）。 */
+const loadPins = async (id: string) => {
+  if (!canPinMessage.value) return;
+  const gen = generation;
+  const list = await api.chatListPins(id);
+  if (gen === generation) pins[id] = list;
+};
+const setPin = async (id: string, messageId: number, pinned: boolean) => {
+  await api.chatSetPin(id, messageId, pinned);
+  await loadPins(id);
+};
+
 /** 实时连接（重新）建立后补齐断线期间的变化；其他会话的消息缓存直接丢弃。 */
 const resync = async () => {
   if (!sessionKey.value) return;
@@ -473,6 +518,8 @@ const resync = async () => {
       if (gen !== generation) return;
       if (activeId.value && threads[activeId.value]) await catchUp(activeId.value);
       if (activeId.value && details[activeId.value]) await loadDetail(activeId.value);
+      if (activeId.value) quietly(loadPins(activeId.value), "读取置顶消息");
+      favoritesVersion.value += 1;
     } while (resyncRequested && gen === generation);
     if (gen === generation) retryFailed();
   } catch (error) {
@@ -545,6 +592,7 @@ const handleEvent = (event: ChatEvent) => {
   switch (event.type) {
     case "message_created": {
       const { conversationId, message } = event;
+      liveMessage.value = message;
       const thread = threads[conversationId];
       // 正在看历史上下文时不追加（“回到最新”时再取），否则合并并限制在 200 条以内。
       if (thread && !thread.hasNewer) {
@@ -599,6 +647,13 @@ const handleEvent = (event: ChatEvent) => {
       break;
     case "user_avatar_changed":
       setUserAvatar(event.userId, event.avatar ?? null);
+      break;
+    case "pins_changed":
+      if (event.conversationId === activeId.value) quietly(loadPins(event.conversationId), "读取置顶消息");
+      else delete pins[event.conversationId];
+      break;
+    case "favorites_changed":
+      favoritesVersion.value += 1;
       break;
     case "typing":
       if (event.userId === currentUserId.value) break;
@@ -662,8 +717,17 @@ const openConversation = async (id: string) => {
   reportActive();
   // 打开即视为看过：“新消息”卡片与托盘闪动中去掉它。
   api.chatAlertMarkSeen(id).catch(error => console.warn("[chat] 更新新消息提醒失败", error));
+  quietly(loadPins(id), "读取置顶消息");
   const thread = threads[id];
   if (!thread?.loaded) await loadLatest(id);
+};
+
+/** 打开会话并定位到某条消息（v3.2.17，来自收藏）；已不在该会话中时返回 `false`。 */
+const openMessage = (conversationId: string, messageId: number) => {
+  if (!findConversation(conversationId)) return false;
+  jumpRequest.value = { conversationId, messageId };
+  if (activeId.value !== conversationId) void openConversation(conversationId);
+  return true;
 };
 
 const closeConversation = () => {
@@ -757,6 +821,7 @@ const deliver = async (id: string, clientMsgId: string) => {
         : { content: item.content, replyToId: item.replyTo?.id ?? null, clientMsgId }
     );
     if (gen !== generation) return;
+    liveMessage.value = message;
     const sent = pending[id]?.find(entry => entry.clientMsgId === clientMsgId);
     if (sent) releasePreview(sent);
     pending[id] = (pending[id] ?? []).filter(entry => entry.clientMsgId !== clientMsgId);
@@ -808,8 +873,11 @@ const send = (id: string): boolean => {
   return true;
 };
 
+/** 可以转发的内容：会话里的消息或收藏。 */
+export type ForwardSource = Pick<ChatMessage, "msgType" | "content" | "attachment" | "recalledAt">;
+
 /** 转发只复用仍可用的附件引用，不覆盖目标会话的草稿和引用。 */
-const forward = (id: string, message: ChatMessage) => {
+const forward = (id: string, message: ForwardSource) => {
   if (!sessionKey.value || message.recalledAt || !findConversation(id)) return;
   const files: PendingAttachment[] = [];
   if (message.msgType !== "text") {
@@ -887,6 +955,11 @@ const setMuted = async (id: string, muted: boolean) => {
   upsertConversation(await api.chatUpdateConversation(id, { muted }));
 };
 
+/** 在会话列表里置顶，只对自己生效（v3.2.17）。 */
+const setPinned = async (id: string, pinned: boolean) => {
+  upsertConversation(await api.chatUpdateConversation(id, { pinned }));
+};
+
 const addMembers = async (id: string, userIds: string[]) => {
   const detail = await api.chatAddMembers(id, userIds);
   details[id] = detail;
@@ -937,6 +1010,9 @@ const initializeChat = async () => {
     if (isOnline) retryFailed();
   });
   window.addEventListener("focus", refreshIfStale);
+  window.addEventListener("storage", event => {
+    if (event.key === EFFECTS_KEY) effectsEnabled.value = event.newValue !== "0";
+  });
   const { navigateTo } = useNavigation();
   const currentWindow = "__TAURI_INTERNALS__" in window ? getCurrentWindow() : null;
   const standalone = currentWindow?.label === "chat";
@@ -982,6 +1058,20 @@ export const useChat = () => ({
   saveAvatar,
   removeAvatar,
   screenshotSupported,
+  canPinMessage,
+  canPinConversation,
+  canFavorite,
+  canCall,
+  pins,
+  setPin,
+  setPinned,
+  favoritesOpen,
+  favoritesVersion,
+  jumpRequest,
+  openMessage,
+  liveMessage,
+  effectsEnabled,
+  setEffectsEnabled,
   fileLimits,
   typing,
   loading,

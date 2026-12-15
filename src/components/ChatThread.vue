@@ -11,6 +11,17 @@
         </span>
       </div>
       <button
+        v-if="callable"
+        class="button secondary chat-call-button"
+        type="button"
+        title="语音通话"
+        aria-label="语音通话"
+        :disabled="!online || calling"
+        @click="startCall"
+      >
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="PHONE_ICON" /></svg>
+      </button>
+      <button
         class="button secondary"
         :class="{ 'is-active': conversation.muted }"
         type="button"
@@ -45,6 +56,8 @@
         ⋯
       </button>
     </header>
+
+    <ChatPinBar :pins="pinnedMessages" :disabled="!online" @jump="jumpTo" @unpin="togglePin($event, false)" />
 
     <div class="chat-body">
       <ChatSearchPanel
@@ -105,7 +118,7 @@
                   <ChatMessageContent v-if="row.message.msgType === 'text'" :content="row.message.content" />
                   <ChatAttachmentView
                     v-else-if="row.message.msgType === 'image' || row.message.msgType === 'file'"
-                    :conversation-id="conversation.id"
+                    :source="{ conversationId: conversation.id, messageId: row.message.id }"
                     :message-id="row.message.id"
                     :msg-type="row.message.msgType"
                     :name="row.message.content"
@@ -113,11 +126,23 @@
                     @preview="preview = $event"
                     @resize="follow"
                   />
+                  <component
+                    :is="callable ? 'button' : 'span'"
+                    v-else-if="row.message.msgType === 'call'"
+                    class="chat-call-record"
+                    :class="{ 'is-missed': !row.own && row.message.call?.result !== 'completed' }"
+                    :type="callable ? 'button' : undefined"
+                    :title="callable ? '点击重新呼叫' : undefined"
+                    @click="startCall"
+                  >
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="PHONE_ICON" /></svg>
+                    {{ row.message.call ? callResultText(row.message.call, row.own) : row.message.content }}
+                  </component>
                   <span v-else class="cell-muted">当前版本暂不支持这类消息，请升级应用</span>
                 </div>
                 <div class="chat-actions">
                   <button
-                    v-for="action in actionsFor(row.message)"
+                    v-for="action in actionsFor(row.message).filter(item => !item.menuOnly)"
                     :key="action.label"
                     class="chat-action"
                     :class="{ 'is-danger': action.danger }"
@@ -177,6 +202,7 @@
         </div>
       </div>
 
+      <ChatSnow ref="snow" />
       <button v-if="!atBottom && !thread?.hasNewer && !searchOpen" class="button secondary chat-jump" type="button"
         @click="scrollToBottom">↓ {{ conversation.unreadCount ? conversation.unreadCount + ' 条新消息' : '回到底部' }}</button>
       <div v-if="dragging" class="chat-drop-overlay" aria-hidden="true">
@@ -184,24 +210,7 @@
       </div>
     </div>
 
-    <Modal :open="Boolean(forwardSource)" title="转发消息" hide-footer @close="forwardId = null">
-      <p class="chat-forward-summary">{{ forwardSource?.content }}</p>
-      <input v-model="recipientQuery" class="input" placeholder="搜索会话" aria-label="搜索转发会话" />
-      <div class="chat-forward-list">
-        <button v-for="target in recipients" :key="target.id" class="chat-item" type="button"
-          :class="{ active: target.id === recipientId }" @click="recipientId = target.id">
-          <ChatAvatar class="is-small" :name="target.name" :avatar="conversationAvatar(target)" :channel="target.kind === 'channel'" />
-          <span class="chat-item-name">{{ target.name }}</span>
-        </button>
-        <div v-if="!recipients.length" class="chat-hint">没有可转发的会话</div>
-      </div>
-      <div class="chat-modal-footer">
-        <button type="button" class="button secondary" @click="forwardId = null">取消</button>
-        <button type="button" class="button" :disabled="!recipient" @click="submitForward">
-          {{ recipient ? '转发给 ' + recipient.name : '请选择会话' }}
-        </button>
-      </div>
-    </Modal>
+    <ChatForwardModal :source="forwardSource ?? null" :exclude-id="conversation.id" @close="forwardId = null" />
     <ChatImageViewer v-if="preview" :initial="preview" :images="images" @close="preview = null" />
     <div v-if="toast" class="chat-toast" role="status">{{ toast }}</div>
 
@@ -293,24 +302,28 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue"
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { UnlistenFn } from "@tauri-apps/api/event";
-import Modal from "./Modal.vue";
 import ChatImageViewer from "./ChatImageViewer.vue";
 import ChatAvatar from "./ChatAvatar.vue";
 import ChatAttachmentView from "./ChatAttachmentView.vue";
 import ChatEmojiPicker from "./ChatEmojiPicker.vue";
+import ChatForwardModal from "./ChatForwardModal.vue";
 import ChatMessageContent from "./ChatMessageContent.vue";
+import ChatPinBar from "./ChatPinBar.vue";
 import ChatSearchPanel from "./ChatSearchPanel.vue";
+import ChatSnow from "./ChatSnow.vue";
 import { api } from "../api";
+import { PHONE_ICON } from "../callView";
+import { snowLevel } from "../chatEffects";
 import { insertAt } from "../emoji";
 import {
   activeTypers,
-  matchesKeyword,
   attachmentError,
   attachmentKindFor,
   fileExtension,
   formatFileSize,
   typingText,
   buildMessageRows,
+  callResultText,
   canHide as canHideMessage,
   canRecall,
   MAX_MESSAGE_CHARS,
@@ -336,8 +349,6 @@ const props = defineProps<{ conversation: ChatConversation }>();
 const {
   online,
   currentUserId,
-  conversations,
-  forward,
   threads,
   pending,
   drafts,
@@ -347,8 +358,15 @@ const {
   canSearch,
   canSendFiles,
   screenshotSupported,
+  canPinMessage,
+  canFavorite,
+  canCall,
+  pins,
+  setPin,
+  jumpRequest,
+  liveMessage,
+  effectsEnabled,
   avatars,
-  conversationAvatar,
   fileLimits,
   typing,
   closeConversation,
@@ -742,6 +760,10 @@ const handleEscape = () => {
     replies[id] = null;
     return true;
   }
+  if (snow.value?.running) {
+    snow.value.stop();
+    return true;
+  }
   return false;
 };
 
@@ -768,7 +790,7 @@ onBeforeUnmount(() => window.clearTimeout(toastTimer));
 // v3.2.14：复制原图（不是列表里的预览图），可再粘贴到聊天或其他 AI 对话框。
 const copyImage = async (messageId: number, sha256: string) => {
   try {
-    await api.chatCopyImage(id, messageId, sha256);
+    await api.chatCopyImage({ conversationId: id, messageId }, sha256);
     notice("已复制图片");
   } catch (error) {
     alert(`复制图片失败：${errorMessage(error)}`);
@@ -819,20 +841,70 @@ const openMoreMenu = (event: MouseEvent) =>
 
 const forwardId = ref<number | null>(null);
 const forwardSource = computed(() => thread.value?.messages.find(item => item.id === forwardId.value && !item.recalledAt));
-const recipientQuery = ref("");
-const recipientId = ref("");
-const recipients = computed(() => conversations.value.filter(item =>
-  item.id !== id && (item.kind !== "direct" || item.peer) && matchesKeyword(recipientQuery.value, item.name, item.peer?.username)
-));
-const recipient = computed(() => recipients.value.find(item => item.id === recipientId.value));
-const submitForward = () => {
-  if (!forwardSource.value || !recipient.value) return;
-  forward(recipient.value.id, forwardSource.value);
-  forwardId.value = null;
+// ---- v3.2.17：置顶、收藏、语音通话、下雪特效 ----
+const pinnedMessages = computed(() => (canPinMessage.value ? pins[id] ?? [] : []));
+const togglePin = async (messageId: number, pinned: boolean) => {
+  try {
+    await setPin(id, messageId, pinned);
+    notice(pinned ? "已置顶，会话成员都能看到" : "已取消置顶");
+  } catch (error) {
+    alert(`${pinned ? "置顶" : "取消置顶"}失败：${errorMessage(error)}`);
+  }
+};
+const favorite = async (message: ChatMessage) => {
+  try {
+    await api.chatAddFavorite(id, message.id);
+    notice("已收藏");
+  } catch (error) {
+    alert(`收藏失败：${errorMessage(error)}`);
+  }
 };
 
-const actionsFor = (message: ChatMessage): ContextMenuItem[] => {
-  const items: ContextMenuItem[] = [];
+const callable = computed(() => canCall.value && props.conversation.kind === "direct" && Boolean(props.conversation.peer));
+const calling = ref(false);
+const startCall = async () => {
+  if (!callable.value || calling.value) return;
+  if (!online.value) {
+    notice("连接恢复后才能通话");
+    return;
+  }
+  calling.value = true;
+  try {
+    await api.callStart(id, { name: props.conversation.name, avatar: props.conversation.peer?.avatar ?? null });
+  } catch (error) {
+    notice(errorMessage(error));
+  } finally {
+    calling.value = false;
+  }
+};
+
+// 来自收藏的定位请求：会话加载好之后再跳，否则会被“滚到底部”覆盖。
+watch(
+  () => [jumpRequest.value, thread.value?.loaded] as const,
+  ([request, loaded]) => {
+    if (request?.conversationId !== id || !loaded) return;
+    jumpRequest.value = null;
+    void nextTick(() => jumpTo(request.messageId));
+  },
+  { immediate: true }
+);
+
+const snow = ref<InstanceType<typeof ChatSnow> | null>(null);
+let effectId = 0;
+watch(liveMessage, message => {
+  // 自己发的消息会从请求结果与实时事件各来一次，只算一次。
+  if (!message || message.conversationId !== id || message.id <= effectId) return;
+  effectId = message.id;
+  if (effectsEnabled.value && message.msgType === "text") void snow.value?.play(snowLevel(message.content));
+});
+watch(effectsEnabled, enabled => {
+  if (!enabled) snow.value?.stop();
+});
+
+/** `menuOnly`：只放在右键菜单里，悬停工具条保持简短。 */
+type MessageAction = ContextMenuItem & { menuOnly?: boolean };
+const actionsFor = (message: ChatMessage): MessageAction[] => {
+  const items: MessageAction[] = [];
   if (message.msgType === "text") {
     if (!blockedReason.value) items.push({ label: "回复", action: () => startReply(message) });
     items.push({ label: "复制", action: () => void copy(message) });
@@ -848,17 +920,22 @@ const actionsFor = (message: ChatMessage): ContextMenuItem[] => {
         label: "另存为…",
         action: () =>
           void api
-            .chatSaveFile(id, message.id, attachment.sha256, message.content)
+            .chatSaveFile({ conversationId: id, messageId: message.id }, attachment.sha256, message.content)
             .catch(error => alert(`保存文件失败：${errorMessage(error)}`))
       });
     }
   }
   if (message.msgType === "text" || (canSendFiles.value && message.attachment?.available)) {
     items.push({ label: "转发", action: () => {
-      recipientQuery.value = "";
-      recipientId.value = "";
       forwardId.value = message.id;
     } });
+  }
+  const ordinary = ["text", "image", "file"].includes(message.msgType);
+  if (ordinary && canFavorite.value && online.value) items.push({ label: "收藏", menuOnly: true, action: () => void favorite(message) });
+  if (ordinary && canPinMessage.value && online.value) {
+    const pinned = pinnedMessages.value.find(item => item.message.id === message.id);
+    if (!pinned) items.push({ label: "置顶", menuOnly: true, action: () => void togglePin(message.id, true) });
+    else if (pinned.canUnpin) items.push({ label: "取消置顶", menuOnly: true, action: () => void togglePin(message.id, false) });
   }
   const groupOwner = props.conversation.kind === "group" && props.conversation.myRole === "owner";
   if (online.value && canRecall(message, { currentUserId: currentUserId.value, groupOwner, now: now.value.getTime() })) {

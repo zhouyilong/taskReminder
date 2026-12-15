@@ -95,6 +95,23 @@ pub fn build_router(state: AppState) -> Router {
             post(chat::recall_message),
         )
         .route("/chat/conversations/{id}/read", post(chat::mark_read))
+        // v3.2.17：会话内置顶消息、收藏、一对一语音通话的信令
+        .route("/chat/conversations/{id}/pins", get(chat::list_pins))
+        .route(
+            "/chat/conversations/{id}/messages/{msg_id}/pin",
+            put(chat::pin_message).delete(chat::unpin_message),
+        )
+        .route(
+            "/chat/favorites",
+            get(chat::list_favorites).post(chat::add_favorite),
+        )
+        .route("/chat/favorites/{id}", delete(chat::remove_favorite))
+        .route("/chat/conversations/{id}/calls", post(chat::start_call))
+        .route("/chat/calls/ringing", get(chat::ringing_call))
+        .route("/chat/calls/{id}/accept", post(chat::accept_call))
+        .route("/chat/calls/{id}/signal", post(chat::signal_call))
+        .route("/chat/calls/{id}/ping", post(chat::ping_call))
+        .route("/chat/calls/{id}/hangup", post(chat::hang_up_call))
         // v3.2.4：删除消息（只对自己）、清空聊天记录与历史消息搜索
         .route(
             "/chat/conversations/{id}/messages/hide",
@@ -376,6 +393,10 @@ pub fn build_router(state: AppState) -> Router {
         .route(
             "/chat/conversations/{id}/messages/{msg_id}/file",
             get(chat::download_file),
+        )
+        .route(
+            "/chat/favorites/{id}/file",
+            get(chat::download_favorite_file),
         )
         .route("/admin/chat-files/{id}/download", get(chat_files::download))
         .route(

@@ -1,25 +1,34 @@
 //! 截图（v3.2.16）：先截下每块屏幕的画面，再在每块屏幕上开一个置顶窗口显示这张静止画面，
 //! 在上面框选与标注（`src/ScreenshotApp.vue`）。完成后复制到剪贴板，从聊天发起的同时放进输入框草稿。
 //!
+//! 滚动截图（v3.2.17）见 `scroll.rs`（过程）与 `stitch.rs`（拼接）。
+//!
 //! 画面只在内存里，截图结束立即丢弃；只有用户点“保存”才写文件。
 
 mod capture;
+mod scroll;
+mod stitch;
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
 use crate::attention::PhysRect;
 use crate::errors::AppError;
 use crate::state::AppState;
 
+use scroll::{ScrollCapture, MIN_REGION, PANEL_HEIGHT, PANEL_WIDTH};
+
 /// 截图窗口标签前缀：`screenshot-<会话>-<屏幕序号>`。
 pub const LABEL_PREFIX: &str = "screenshot-";
 /// 完成后通知发起截图的聊天窗口来取图。
 pub const FINISHED_EVENT: &str = "screenshot-finished";
+/// 滚动截图时焦点在被截的窗口上，临时占用这个全局快捷键来取消。
+const CANCEL_KEY: &str = "Escape";
 /// 隐藏自己的窗口后等系统的淡出动画播完再截屏。
 const HIDE_SETTLE: Duration = Duration::from_millis(260);
 /// 截图页面这么久还没准备好就放弃，避免隐藏了的窗口回不来。
@@ -30,7 +39,7 @@ pub fn supported() -> bool {
 }
 
 /// 屏幕画面内的矩形（物理像素，相对这块屏幕左上角）。
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LocalRect {
     pub x: i32,
     pub y: i32,
@@ -90,6 +99,8 @@ struct Session {
     /// 鼠标所在屏幕的截图窗口，准备好后取得焦点。
     primary: Option<String>,
     ready: bool,
+    /// 正在进行的滚动截图。
+    scroll: Option<ScrollCapture>,
 }
 
 /// 已完成、等发起窗口取走的 PNG。
@@ -141,6 +152,7 @@ impl ScreenshotService {
                 shots: Vec::new(),
                 primary: None,
                 ready: false,
+                scroll: None,
             });
             id
         };
@@ -302,6 +314,10 @@ impl ScreenshotService {
     /// 结束截图：关掉截图窗口、丢弃画面、恢复隐藏的窗口，返回发起窗口的标签。
     pub fn close(&self) -> Option<String> {
         let session = self.lock().take()?;
+        if let Some(scroll) = &session.scroll {
+            scroll.stop();
+            let _ = self.app.global_shortcut().unregister(CANCEL_KEY);
+        }
         for (label, window) in self.app.webview_windows() {
             if label.starts_with(LABEL_PREFIX) {
                 let _ = window.destroy();
@@ -317,6 +333,131 @@ impl ScreenshotService {
             }
         }
         session.target
+    }
+
+    /// 开始滚动截图：`rect` 是选区在这块屏幕画面内的位置。会创建窗口，须在后台线程调用；
+    /// 调用前页面已经隐藏了静止画面，只留选区外的遮罩与边框。
+    pub fn start_scroll(&self, label: &str, rect: LocalRect) -> Result<(), AppError> {
+        if rect.width < MIN_REGION || rect.height < MIN_REGION {
+            return Err(AppError::Invalid("选区太小，无法滚动截图".to_string()));
+        }
+        let shot = self
+            .shot(label)
+            .ok_or_else(|| AppError::Invalid("截图已结束".to_string()))?;
+        let id = {
+            let session = self.lock();
+            let session = session
+                .as_ref()
+                .filter(|s| s.scroll.is_none())
+                .ok_or_else(|| AppError::Invalid("截图已结束".to_string()))?;
+            session.id
+        };
+        // 其他屏幕的截图窗口不再需要；选区窗口改为鼠标穿透，滚轮直接作用到下面的窗口。
+        for (other, window) in self.app.webview_windows() {
+            if other.starts_with(LABEL_PREFIX) && other != label {
+                let _ = window.destroy();
+            }
+        }
+        if let Some(window) = self.app.get_webview_window(label) {
+            let _ = window.set_ignore_cursor_events(true);
+        }
+        // 边框画在选区边缘，缩放比例不是整数时会渗进来一个像素：四周各收进 1 像素。
+        let region = PhysRect::new(
+            shot.bounds.x + rect.x + 1,
+            shot.bounds.y + rect.y + 1,
+            (rect.width - 2) as u32,
+            (rect.height - 2) as u32,
+        );
+        scroll::input::activate_at(
+            region.x + region.width as i32 / 2,
+            region.y + region.height as i32 / 2,
+        );
+        // 等透明的选区窗口重画完，第一帧里不能有静止画面。
+        std::thread::sleep(Duration::from_millis(120));
+        let panel = format!("{}scroll-{}", LABEL_PREFIX, id);
+        let capture = ScrollCapture::start(&self.app, region, panel.clone())?;
+        {
+            let mut session = self.lock();
+            let Some(session) = session.as_mut().filter(|s| s.id == id) else {
+                capture.stop();
+                return Ok(());
+            };
+            session.scroll = Some(capture);
+        }
+        let service = self.clone();
+        let registered = self
+            .app
+            .global_shortcut()
+            .on_shortcut(CANCEL_KEY, move |_, _, event| {
+                if event.state == ShortcutState::Pressed {
+                    // 快捷键回调在主线程，关窗口放到后台。
+                    let service = service.clone();
+                    std::thread::spawn(move || service.close());
+                }
+            });
+        if let Err(err) = registered {
+            // 被其他程序占用时仍可用面板上的“取消”。
+            eprintln!("[screenshot] 注册 Esc 失败: {}", err);
+        }
+        let opened = self.open_panel(&panel, &shot, &region);
+        if opened.is_err() {
+            self.close();
+        }
+        opened
+    }
+
+    fn open_panel(&self, label: &str, shot: &Shot, region: &PhysRect) -> Result<(), AppError> {
+        let system = |e: tauri::Error| AppError::System(e.to_string());
+        let window = tauri::WebviewWindowBuilder::new(
+            &self.app,
+            label,
+            WebviewUrl::App("screenshot.html".into()),
+        )
+        .title("滚动截图")
+        .decorations(false)
+        .transparent(true)
+        .shadow(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .resizable(false)
+        // 点按钮不抢走被截窗口的焦点，也不会被截进画面。
+        .focusable(false)
+        .content_protected(true)
+        .visible(false)
+        .inner_size(PANEL_WIDTH, PANEL_HEIGHT)
+        .initialization_script("window.__SCREENSHOT_SCROLL__ = true;")
+        .build()
+        .map_err(system)?;
+        let scale = self
+            .app
+            .monitor_from_point(region.x.into(), region.y.into())
+            .ok()
+            .flatten()
+            .map_or(1.0, |monitor| monitor.scale_factor());
+        let size = (
+            (PANEL_WIDTH * scale).round() as i32,
+            (PANEL_HEIGHT * scale).round() as i32,
+        );
+        let (x, y) =
+            scroll::panel_position(&shot.bounds, region, size, (12.0 * scale).round() as i32);
+        let position = PhysicalPosition::new(x, y);
+        let _ = window.set_position(position);
+        let _ = window.set_size(PhysicalSize::new(size.0 as u32, size.1 as u32));
+        let _ = window.set_position(position);
+        window.show().map_err(system)
+    }
+
+    pub fn scroll(&self) -> Result<ScrollCapture, AppError> {
+        self.lock()
+            .as_ref()
+            .and_then(|session| session.scroll.clone())
+            .ok_or_else(|| AppError::Invalid("截图已结束".to_string()))
+    }
+
+    /// 完成滚动截图：之后与普通截图相同。
+    pub fn finish_scroll(&self) -> Result<(), AppError> {
+        let png = self.scroll()?.finish()?;
+        self.finish(png)
     }
 
     /// 完成：把选区交给发起的聊天窗口，并复制到剪贴板。

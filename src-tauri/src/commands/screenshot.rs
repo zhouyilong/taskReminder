@@ -3,7 +3,7 @@
 use tauri::{State, WebviewWindow};
 
 use super::{into_api, ApiResult};
-use crate::screenshot::{self, LABEL_PREFIX};
+use crate::screenshot::{self, LocalRect, LABEL_PREFIX};
 use crate::state::AppState;
 use crate::time;
 
@@ -111,4 +111,54 @@ pub async fn screenshot_take(
         .take_result(window.label())
         .unwrap_or_default();
     Ok(tauri::ipc::Response::new(png))
+}
+
+/// 从当前选区开始滚动截图（v3.2.17）。
+#[tauri::command]
+pub async fn screenshot_scroll_start(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    rect: LocalRect,
+) -> ApiResult<()> {
+    let service = state.screenshot.clone();
+    let label = window.label().to_string();
+    let started = tauri::async_runtime::spawn_blocking(move || service.start_scroll(&label, rect))
+        .await
+        .map_err(|e| format!("滚动截图失败：{e}"))?;
+    into_api(started)
+}
+
+/// 打开或关闭自动滚动。
+#[tauri::command]
+pub async fn screenshot_scroll_auto(state: State<'_, AppState>, auto: bool) -> ApiResult<()> {
+    into_api(
+        state
+            .screenshot
+            .scroll()
+            .map(|scroll| scroll.set_auto(auto)),
+    )
+}
+
+/// 已拼好部分末尾的缩略图：前 8 字节为小端的宽与高，其后是 RGBA。
+#[tauri::command]
+pub async fn screenshot_scroll_preview(
+    state: State<'_, AppState>,
+    width: u32,
+    max_height: u32,
+) -> ApiResult<tauri::ipc::Response> {
+    let scroll = into_api(state.screenshot.scroll())?;
+    let preview = tauri::async_runtime::spawn_blocking(move || scroll.preview(width, max_height))
+        .await
+        .map_err(|e| format!("生成预览失败：{e}"))?;
+    Ok(tauri::ipc::Response::new(preview))
+}
+
+/// 完成滚动截图：复制到剪贴板，从聊天发起的同时放进输入框草稿。
+#[tauri::command]
+pub async fn screenshot_scroll_finish(state: State<'_, AppState>) -> ApiResult<()> {
+    let service = state.screenshot.clone();
+    let finished = tauri::async_runtime::spawn_blocking(move || service.finish_scroll())
+        .await
+        .map_err(|e| format!("滚动截图失败：{e}"))?;
+    into_api(finished)
 }

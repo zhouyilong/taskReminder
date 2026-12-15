@@ -10,7 +10,11 @@ mod sse;
 mod token;
 mod workbench;
 
-pub use chat::{open_chat_from_alert, toggle_chat, ChatPreferences, ChatServerInfo, MessageCursor};
+pub use chat::{
+    open_chat_from_alert, toggle_chat, ChatPreferences, ChatServerInfo, FavoriteQuery,
+    MessageCursor,
+};
+pub use chat_files::ChatFileSource;
 pub use inventory::{inventory_todo_id, InventoryApiResponse, InventoryStatus};
 pub use qr_login::{QrLoginProgress, QrLoginTicket};
 pub use reading::ReadingStatus;

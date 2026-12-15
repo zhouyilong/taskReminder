@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   activeTypers,
+  callResultText,
+  formatCallDuration,
   composeMessages,
   attachmentError,
   attachmentKindFor,
@@ -327,5 +329,31 @@ describe("图文草稿", () => {
     expect(composeMessages("  ", [], null)).toEqual([]);
     expect(composeMessages("  ", files, null)).toHaveLength(1);
     expect(composeMessages("文".repeat(4001), files, null)).toEqual([]);
+  });
+});
+
+describe("置顶与通话记录（v3.2.17）", () => {
+  it("置顶的会话排在最前，组内仍按最近消息", () => {
+    const list = [
+      conversation("a", { lastMessageAt: at(12) }),
+      conversation("b", { lastMessageAt: at(9), pinnedAt: at(8) }),
+      conversation("c", { lastMessageAt: at(10), pinnedAt: at(7) })
+    ];
+    expect(sortConversations(list).map(item => item.id)).toEqual(["c", "b", "a"]);
+  });
+
+  it("通话结果按本人是不是呼叫方说明", () => {
+    expect(formatCallDuration(125)).toBe("02:05");
+    expect(formatCallDuration(3725)).toBe("1:02:05");
+    expect(callResultText({ result: "completed", durationSeconds: 5 }, true)).toBe("通话时长 00:05");
+    expect(callResultText({ result: "missed", durationSeconds: 0 }, false)).toBe("未接听");
+    expect(callResultText({ result: "missed", durationSeconds: 0 }, true)).toBe("对方无应答");
+    expect(callResultText({ result: "declined", durationSeconds: 0 }, true)).toBe("对方已拒绝");
+  });
+
+  it("通话记录在会话列表显示说明，不能撤回", () => {
+    const record = message(1, { msgType: "call", content: "语音通话 02:05", call: { result: "completed", durationSeconds: 125 } });
+    expect(messageSummary(record)).toBe("[语音通话 02:05]");
+    expect(canRecall(record, { currentUserId: "u2", groupOwner: true })).toBe(false);
   });
 });

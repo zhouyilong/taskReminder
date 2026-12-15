@@ -1,5 +1,5 @@
 // 在线聊天（v3.1.1）的纯函数：列表展示、消息分组、正文分段、撤回判断与乐观发送合并（测试在 chat.spec.ts）。
-import type { ChatConversation, ChatFileLimits, ChatMessage, ChatReplyPreview, ChatUploadedFile } from "./types";
+import type { ChatCallRecord, ChatConversation, ChatFileLimits, ChatMessage, ChatReplyPreview, ChatUploadedFile } from "./types";
 
 /** 与服务端一致（crates/core/src/chat.rs）。 */
 export const PUBLIC_LOBBY_ID = "public-lobby";
@@ -22,6 +22,12 @@ export const CHAT_FEATURE_FILES = "chat.files";
 export const CHAT_FEATURE_TYPING = "chat.typing";
 /** v3.2.16：个人头像与群头像。 */
 export const CHAT_FEATURE_AVATARS = "chat.avatars";
+/** v3.2.17：会话内置顶消息、会话列表置顶、收藏、语音通话。 */
+export const CHAT_FEATURE_PINS = "chat.pins";
+export const CHAT_FEATURE_CONVERSATION_PIN = "chat.conversation_pin";
+export const CHAT_FEATURE_FAVORITES = "chat.favorites";
+export const CHAT_FEATURE_CALLS = "chat.calls";
+export const FAVORITE_PAGE = 30;
 /** 输入时最多每 3 秒上报一次“正在输入”，接收方 6 秒没有新信号即隐藏。 */
 export const TYPING_SEND_INTERVAL_MS = 3_000;
 export const TYPING_DISPLAY_MS = 6_000;
@@ -91,9 +97,14 @@ export const totalUnread = (conversations: readonly ChatConversation[]) =>
 
 const activityTime = (item: ChatConversation) => Date.parse(item.lastMessageAt ?? item.createdAt) || 0;
 
-/** 最近有消息的排在前面。 */
+/** 置顶的在最前（v3.2.17），其余最近有消息的排在前面。 */
 export const sortConversations = (conversations: readonly ChatConversation[]) =>
-  [...conversations].sort((a, b) => activityTime(b) - activityTime(a) || a.id.localeCompare(b.id));
+  [...conversations].sort(
+    (a, b) =>
+      Number(Boolean(b.pinnedAt)) - Number(Boolean(a.pinnedAt)) ||
+      activityTime(b) - activityTime(a) ||
+      a.id.localeCompare(b.id)
+  );
 
 const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
 
@@ -102,12 +113,13 @@ export const truncate = (text: string, limit: number) => {
   return chars.length > limit ? `${chars.slice(0, limit).join("")}…` : text;
 };
 
-/** 引用条中的单行摘要。 */
 /** 一行消息摘要：文本压成一行，图片 / 文件显示类型与文件名。 */
 export const messageSummary = (message: Pick<ChatMessage, "msgType" | "content">) => {
   if (message.msgType === "text") return oneLine(message.content);
   if (message.msgType === "image") return "[图片]";
   if (message.msgType === "file") return `[文件] ${oneLine(message.content)}`;
+  // 通话记录的正文就是一行说明，如“语音通话 02:05”。
+  if (message.msgType === "call") return `[${oneLine(message.content)}]`;
   return "[暂不支持的消息]";
 };
 
@@ -151,6 +163,31 @@ export const typingText = (names: readonly string[], direct: boolean) => {
   return `${names.slice(0, 2).join("、")} 等 ${names.length} 人正在输入…`;
 };
 
+const pad = (value: number) => String(value).padStart(2, "0");
+
+/** 通话时长：`02:05`，超过一小时为 `1:02:05`。 */
+export const formatCallDuration = (seconds: number) => {
+  const total = Math.max(0, Math.floor(seconds));
+  const tail = `${pad(Math.floor((total % 3600) / 60))}:${pad(total % 60)}`;
+  return total >= 3600 ? `${Math.floor(total / 3600)}:${tail}` : tail;
+};
+
+/** 通话记录（或刚结束的通话）的说明，按本人是不是呼叫方区分。 */
+export const callResultText = (call: ChatCallRecord | null | undefined, outgoing: boolean) => {
+  switch (call?.result) {
+    case "completed":
+      return `通话时长 ${formatCallDuration(call.durationSeconds)}`;
+    case "declined":
+      return outgoing ? "对方已拒绝" : "已拒绝";
+    case "cancelled":
+      return outgoing ? "已取消" : "对方已取消";
+    case "missed":
+      return outgoing ? "对方无应答" : "未接听";
+    default:
+      return "语音通话";
+  }
+};
+
 export const quoteText = (quoted: Pick<ChatReplyPreview, "content" | "recalled">) =>
   quoted.recalled ? "原消息已撤回" : truncate(oneLine(quoted.content), QUOTE_CHARS);
 
@@ -183,7 +220,6 @@ export const conversationPreview = (conversation: ChatConversation, currentUserI
   return conversation.kind === "direct" ? text : `${message.senderName}：${text}`;
 };
 
-const pad = (value: number) => String(value).padStart(2, "0");
 const clock = (date: Date) => `${pad(date.getHours())}:${pad(date.getMinutes())}`;
 const sameDay = (a: Date, b: Date) => a.toDateString() === b.toDateString();
 const monthDay = (date: Date) => `${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;

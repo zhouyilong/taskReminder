@@ -29,6 +29,7 @@ export default defineConfig({
         main: resolve(__dirname, "index.html"),
         notification: resolve(__dirname, "notification.html"),
         attention: resolve(__dirname, "attention.html"),
+        call: resolve(__dirname, "call.html"),
         screenshot: resolve(__dirname, "screenshot.html"),
         quickAdd: resolve(__dirname, "quick-add.html"),
         stickyNoteItem: resolve(__dirname, "sticky-note-item.html"),

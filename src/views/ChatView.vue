@@ -12,6 +12,10 @@
           <input type="checkbox" :checked="preferences.soundEnabled" @change="toggle('soundEnabled')" />
           新消息提示音
         </label>
+        <label>
+          <input type="checkbox" :checked="effectsEnabled" @change="setEffectsEnabled(!effectsEnabled)" />
+          <span title="消息里提到“下雪”等词时播放动画，只影响本机">聊天特效</span>
+        </label>
       </div>
       <button v-if="!standalone" type="button" class="button secondary chat-popout" title="在独立窗口打开聊天" @click="popout">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M10 5H5v14h14v-5" /></svg>
@@ -49,11 +53,12 @@
               v-for="item in conversations"
               :key="item.id"
               class="chat-rail-item"
-              :class="{ active: item.id === activeId }"
+              :class="{ active: item.id === activeId, 'is-pinned': item.pinnedAt }"
               type="button"
               :title="item.unreadCount ? `${item.name}（${formatUnread(item.unreadCount)} 条未读）` : item.name"
               :aria-label="item.name"
               @click="openConversation(item.id)"
+              @contextmenu.prevent.stop="openItemMenu($event, item)"
             >
               <ChatAvatar :name="item.name" :avatar="conversationAvatar(item)" :channel="item.kind === 'channel'">
                 <span v-if="item.kind === 'direct'" class="chat-dot is-corner" :class="{ 'is-online': item.peer?.online }"></span>
@@ -71,6 +76,9 @@
               </button>
               <button type="button" class="chat-aside-toggle" title="收起会话列表（Ctrl+B）" aria-label="收起会话列表" @click="setAsideCollapsed(true)">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM9 5v14M15 10l-2 2 2 2" /></svg>
+              </button>
+              <button v-if="canFavorite" type="button" class="chat-aside-toggle" title="我的收藏" aria-label="我的收藏" @click="favoritesOpen = true">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4l2.4 5 5.6.8-4 3.9.9 5.5-4.9-2.6-4.9 2.6.9-5.5-4-3.9 5.6-.8z" /></svg>
               </button>
               <div class="search-field">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5" /><path d="M16 16l4 4" /></svg>
@@ -99,9 +107,10 @@
               v-for="item in visibleConversations"
               :key="item.id"
               class="chat-item"
-              :class="{ active: item.id === activeId }"
+              :class="{ active: item.id === activeId, 'is-pinned': item.pinnedAt }"
               type="button"
               @click="openConversation(item.id)"
+              @contextmenu.prevent.stop="openItemMenu($event, item)"
             >
               <ChatAvatar :name="item.name" :avatar="conversationAvatar(item)" :channel="item.kind === 'channel'">
                 <span v-if="item.kind === 'direct'" class="chat-dot is-corner" :class="{ 'is-online': item.peer?.online }"></span>
@@ -109,6 +118,7 @@
               <span class="chat-item-body">
                 <span class="chat-item-line">
                   <span class="chat-item-name">{{ item.name }}</span>
+                  <svg v-if="item.pinnedAt" class="chat-item-pin" viewBox="0 0 24 24" role="img" aria-label="已置顶"><path d="M9 4h6l-1 6 3.5 3.5h-11L10 10zM12 13.5V20" /></svg>
                   <span class="chat-item-time">{{ formatListTime(item.lastMessageAt, now) }}</span>
                 </span>
                 <span class="chat-item-line">
@@ -155,6 +165,7 @@
         </div>
       </section>
     </div>
+    <ChatFavoritesModal v-if="canFavorite" />
   </div>
 </template>
 
@@ -163,6 +174,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api } from "../api";
 import ChatAvatar from "../components/ChatAvatar.vue";
+import ChatFavoritesModal from "../components/ChatFavoritesModal.vue";
 import ChatThread from "../components/ChatThread.vue";
 import { safeStorage } from "../safeStorage";
 import { conversationPreview, displayName, formatListTime, formatUnread, matchesKeyword } from "../chat";
@@ -172,7 +184,7 @@ import { useContextMenu } from "../composables/useContextMenu";
 import { useChat } from "../composables/useChat";
 import { useCloud } from "../composables/useCloud";
 import { useNow } from "../composables/useNow";
-import type { ChatPreferences } from "../types";
+import type { ChatConversation, ChatPreferences } from "../types";
 
 defineProps<{ standalone?: boolean }>();
 
@@ -201,7 +213,14 @@ const {
   canAvatar,
   myAvatar,
   editMyAvatar,
-  conversationAvatar
+  conversationAvatar,
+  canFavorite,
+  canPinConversation,
+  favoritesOpen,
+  setPinned,
+  setMuted,
+  effectsEnabled,
+  setEffectsEnabled
 } = useChat();
 const { cloudStatus } = useCloud();
 const myName = computed(() => cloudStatus.value?.nickname || cloudStatus.value?.username || "我");
@@ -277,7 +296,19 @@ const handleKeydown = (event: KeyboardEvent) => {
 
 // v3.2.6：聊天页按 Esc 先收起会话里的浮层（表情、引用、搜索、图片预览），都没有时隐藏主窗口到托盘。
 const threadRef = ref<InstanceType<typeof ChatThread> | null>(null);
-const { contextMenu, hideContextMenu } = useContextMenu();
+const { contextMenu, showContextMenu, hideContextMenu } = useContextMenu();
+
+// v3.2.17：会话列表右键：置顶（只对自己）与免打扰。
+const openItemMenu = (event: MouseEvent, item: ChatConversation) => {
+  if (!online.value) return;
+  const run = (task: Promise<unknown>) => void task.catch(error => alert(`设置失败：${errorMessage(error)}`));
+  showContextMenu(event, [
+    ...(canPinConversation.value
+      ? [{ label: item.pinnedAt ? "取消置顶" : "置顶", action: () => run(setPinned(item.id, !item.pinnedAt)) }]
+      : []),
+    { label: item.muted ? "取消免打扰" : "免打扰", action: () => run(setMuted(item.id, !item.muted)) }
+  ]);
+};
 const handleViewShortcut = (event: Event) => {
   const action = (event as CustomEvent<ShortcutAction>).detail;
   // Ctrl+F：收起时先展开，搜索框才能聚焦（v3.2.15）。

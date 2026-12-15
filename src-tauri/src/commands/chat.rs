@@ -2,16 +2,17 @@
 
 use serde::Serialize;
 use task_reminder_core::chat::{
-    AddChatMembersRequest, AvatarState, ChatContact, ChatConversationDetail,
-    ChatConversationSummary, ChatMessage, ChatMessagePage, ChatSearchPage, ChatUploadedFile,
-    ClearChatResponse, CreateGroupChatRequest, HideChatMessagesRequest, HideChatMessagesResponse,
-    MarkChatReadRequest, MarkChatReadResponse, OpenDirectChatRequest, SendChatMessageRequest,
+    AddChatFavoriteRequest, AddChatMembersRequest, AvatarState, ChatContact,
+    ChatConversationDetail, ChatConversationSummary, ChatFavorite, ChatFavoritePage, ChatMessage,
+    ChatMessagePage, ChatPinnedMessage, ChatSearchPage, ChatUploadedFile, ClearChatResponse,
+    CreateGroupChatRequest, HideChatMessagesRequest, HideChatMessagesResponse, MarkChatReadRequest,
+    MarkChatReadResponse, OpenDirectChatRequest, SendChatMessageRequest,
     UpdateChatConversationRequest,
 };
 use tauri::{AppHandle, State};
 
 use crate::chat_alert::ChatDigestView;
-use crate::cloud::{ChatPreferences, ChatServerInfo, MessageCursor};
+use crate::cloud::{ChatFileSource, ChatPreferences, ChatServerInfo, FavoriteQuery, MessageCursor};
 use crate::commands::{into_api, ApiResult};
 use crate::state::AppState;
 
@@ -205,6 +206,53 @@ pub async fn chat_recall_message(
     into_api(state.sync.chat_recall(&conversation_id, message_id).await)
 }
 
+/// 会话内置顶的消息（v3.2.17）。
+#[tauri::command]
+pub async fn chat_list_pins(
+    state: State<'_, AppState>,
+    conversation_id: String,
+) -> ApiResult<Vec<ChatPinnedMessage>> {
+    into_api(state.sync.chat_pins(&conversation_id).await)
+}
+
+/// 置顶或取消置顶一条消息，会话成员都能看到（v3.2.17）。
+#[tauri::command]
+pub async fn chat_set_pin(
+    state: State<'_, AppState>,
+    conversation_id: String,
+    message_id: i64,
+    pinned: bool,
+) -> ApiResult<()> {
+    into_api(
+        state
+            .sync
+            .chat_set_pin(&conversation_id, message_id, pinned)
+            .await,
+    )
+}
+
+/// 我的收藏（v3.2.17），最近收藏的在前。
+#[tauri::command]
+pub async fn chat_list_favorites(
+    state: State<'_, AppState>,
+    query: FavoriteQuery,
+) -> ApiResult<ChatFavoritePage> {
+    into_api(state.sync.chat_favorites(&query).await)
+}
+
+#[tauri::command]
+pub async fn chat_add_favorite(
+    state: State<'_, AppState>,
+    payload: AddChatFavoriteRequest,
+) -> ApiResult<ChatFavorite> {
+    into_api(state.sync.chat_add_favorite(&payload).await)
+}
+
+#[tauri::command]
+pub async fn chat_remove_favorite(state: State<'_, AppState>, favorite_id: i64) -> ApiResult<()> {
+    into_api(state.sync.chat_remove_favorite(favorite_id).await)
+}
+
 #[tauri::command]
 pub async fn chat_mark_read(
     state: State<'_, AppState>,
@@ -362,24 +410,25 @@ pub async fn chat_upload_bytes(
     )
 }
 
-/// 消息里图片或文件的原始字节（先查本机缓存）。
+/// 消息或收藏（`favorite_id`）里图片或文件的原始字节（先查本机缓存）。
 #[tauri::command]
 pub async fn chat_file_bytes(
     state: State<'_, AppState>,
-    conversation_id: String,
-    message_id: i64,
+    conversation_id: Option<String>,
+    message_id: Option<i64>,
+    favorite_id: Option<i64>,
     sha256: String,
     thumbnail: Option<bool>,
 ) -> ApiResult<tauri::ipc::Response> {
+    let source = into_api(ChatFileSource::from_args(
+        conversation_id,
+        message_id,
+        favorite_id,
+    ))?;
     let bytes = into_api(
         state
             .sync
-            .chat_file_bytes(
-                &conversation_id,
-                message_id,
-                &sha256,
-                thumbnail.unwrap_or(false),
-            )
+            .chat_file_bytes(&source, &sha256, thumbnail.unwrap_or(false))
             .await,
     )?;
     Ok(tauri::ipc::Response::new(bytes))
@@ -390,11 +439,17 @@ pub async fn chat_file_bytes(
 pub async fn chat_save_file(
     window: tauri::WebviewWindow,
     state: State<'_, AppState>,
-    conversation_id: String,
-    message_id: i64,
+    conversation_id: Option<String>,
+    message_id: Option<i64>,
+    favorite_id: Option<i64>,
     sha256: String,
     name: String,
 ) -> ApiResult<Option<String>> {
+    let source = into_api(ChatFileSource::from_args(
+        conversation_id,
+        message_id,
+        favorite_id,
+    ))?;
     let name = task_reminder_core::chat::normalize_file_name(&name);
     let Some(target) = window_dialog(&window)
         .set_title("保存文件")
@@ -404,12 +459,7 @@ pub async fn chat_save_file(
         return Ok(None);
     };
     let target = target.into_path().map_err(|e| e.to_string())?;
-    let bytes = into_api(
-        state
-            .sync
-            .chat_file_bytes(&conversation_id, message_id, &sha256, false)
-            .await,
-    )?;
+    let bytes = into_api(state.sync.chat_file_bytes(&source, &sha256, false).await)?;
     tokio::fs::write(&target, bytes)
         .await
         .map_err(|e| format!("保存文件失败：{}", e))?;
@@ -420,16 +470,17 @@ pub async fn chat_save_file(
 #[tauri::command]
 pub async fn chat_copy_image(
     state: State<'_, AppState>,
-    conversation_id: String,
-    message_id: i64,
+    conversation_id: Option<String>,
+    message_id: Option<i64>,
+    favorite_id: Option<i64>,
     sha256: String,
 ) -> ApiResult<()> {
-    let bytes = into_api(
-        state
-            .sync
-            .chat_file_bytes(&conversation_id, message_id, &sha256, false)
-            .await,
-    )?;
+    let source = into_api(ChatFileSource::from_args(
+        conversation_id,
+        message_id,
+        favorite_id,
+    ))?;
+    let bytes = into_api(state.sync.chat_file_bytes(&source, &sha256, false).await)?;
     super::copy_image(bytes).await
 }
 
