@@ -125,7 +125,7 @@
     // 网络代理（v3.2.5）。
     network: { proxyMode: "none", effectiveProxy: null, serverUrl: "https://cloud.example.test", ...(seed.network ?? {}) },
     updater: {
-      revision: 0, phase: "idle", release: null, currentVersion: "3.2.18",
+      revision: 0, phase: "idle", release: null, currentVersion: "3.2.19",
       serverUrl: "https://updates.example.test", secureTransport: true, platformSupported: true,
       lastCheckAt: null, downloadedBytes: 0, error: null, ...(seed.updater ?? {})
     },
@@ -191,6 +191,7 @@
       attentionRepeatMinutes: 0,
       attentionRepeatLimit: 0,
       notificationScreen: "cursor",
+      notificationScale: 100,
       secretStorage: "db",
       appMode: "local",
       cloudServerUrl: "",
@@ -279,7 +280,7 @@
       pins: [],
       favorites: [],
       digest: { items: [], totalMessages: 0, totalConversations: 0, popup: false },
-      preferences: { notificationEnabled: true, soundEnabled: true },
+      preferences: { notificationEnabled: true, soundEnabled: true, showContent: false },
       contacts,
       conversations: [
         conversation("public-lobby", "channel", "公共大厅"),
@@ -1595,7 +1596,7 @@
     }),
     cloud_test_connection: () => ({
       status: "ok",
-      version: "3.2.18",
+      version: "3.2.19",
       schemaVersion: "3.0.0",
       syncFeatures: ["task.reminderOffsets", "recurring.repeatOptions", "time.sessions", "task.note"],
       authFeatures: ["auth.qr"]
@@ -1857,6 +1858,10 @@
     },
     inventory_save_text: () => "C:/Users/test/我家-物品清单.csv",
     check_holiday_updates: () => ({ changed: false, years: [2025, 2026, 2027] }),
+    "plugin:dialog|message": ({ buttons }) => (buttons ? (seed.confirmAnswer ?? "Ok") : null),
+    preview_notification_popup: () => null,
+    end_notification_preview: () => null,
+    is_notification_previewing: () => Boolean(seed.notificationPreviewing),
     get_notification_queue: () => state.notificationQueue,
     ack_notification: ({ payload }) => {
       state.notificationQueue = state.notificationQueue.filter(item => item.recordId !== payload.recordId);
@@ -1870,7 +1875,7 @@
     list_backups: () => ({ backups: [], dir: "" }),
     create_backup_now: () => null,
     open_backup_dir: () => null,
-    "plugin:app|version": () => "3.2.18",
+    "plugin:app|version": () => "3.2.19",
     "plugin:app|name": () => "任务提醒",
     "plugin:event|listen": ({ event, handler }) => {
       const list = listeners.get(event) ?? [];
@@ -1899,7 +1904,7 @@
     admin_list_releases: () => state.releases,
     admin_pick_release_file: () => ({
       path: "/mock/任务提醒_3.2.5_x64_zh-CN.msi",
-      fileName: "任务提醒_3.2.18_x64_zh-CN.msi", fileSize: 2048, guessedVersion: "3.2.18"
+      fileName: "任务提醒_3.2.19_x64_zh-CN.msi", fileSize: 2048, guessedVersion: "3.2.19"
     }),
     admin_upload_release: ({ upload }) => {
       const release = {
@@ -2181,7 +2186,8 @@
     "save_settings"
   ]);
 
-  window.__TAURI_MOCK__ = { state, calls, emit, setUpdaterStatus, chat, qr, workbench, inventory, reading, drive };
+  const failures = { ...(seed.failures ?? {}) };
+  window.__TAURI_MOCK__ = { failures, state, calls, emit, setUpdaterStatus, chat, qr, workbench, inventory, reading, drive };
   window.__TAURI_INTERNALS__ = {
     metadata: {
       currentWindow: { label: "main" },
@@ -2203,6 +2209,8 @@
     async invoke(cmd, args = {}, options) {
       const raw = args instanceof Uint8Array;
       calls.push({ cmd, args: raw ? { bytes: args.length, headers: options?.headers ?? null } : JSON.parse(JSON.stringify(args ?? {})) });
+      // 模拟后端报错：`failures: { 命令名: 错误文字 }`。
+      if (failures[cmd]) throw failures[cmd];
       const handler = commands[cmd];
       if (!handler) {
         // 窗口、托盘等其他插件命令在浏览器中没有意义，返回空值。
@@ -2215,6 +2223,10 @@
       return result === undefined ? null : JSON.parse(JSON.stringify(result));
     }
   };
+  // 与 tauri-plugin-dialog 的初始化脚本一致：alert / confirm 都是异步命令，confirm 返回 Promise。
+  window.alert = message => void window.__TAURI_INTERNALS__.invoke("plugin:dialog|message", { message: String(message) });
+  window.confirm = async message =>
+    "Ok" === (await window.__TAURI_INTERNALS__.invoke("plugin:dialog|message", { message: String(message), buttons: "OkCancel" }));
   window.__TAURI_EVENT_PLUGIN_INTERNALS__ = {
     unregisterListener(event, eventId) {
       commands["plugin:event|unlisten"]({ event, eventId });

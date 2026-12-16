@@ -411,6 +411,7 @@ pub fn merge_repeat_options(
         RepeatOptions::SINCE_YEAR,
         RepeatOptions::WORKDAY_ONLY,
         RepeatOptions::TODO_ON_TRIGGER,
+        RepeatOptions::REST_PERIODS,
     ] {
         match args.get(key) {
             Some(Value::Null) => {

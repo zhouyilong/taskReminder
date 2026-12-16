@@ -181,7 +181,7 @@ impl DbManager {
                 "SELECT sound_enabled, quiet_hours_enabled, quiet_hours_start, quiet_hours_end,
                         notification_theme, attention_effect, attention_until_handled,
                         attention_repeat_minutes, notification_screen, attention_intensity,
-                        attention_color, attention_repeat_limit
+                        attention_color, attention_repeat_limit, notification_scale
                  FROM settings WHERE id = 1",
                 [],
                 |row| {
@@ -219,6 +219,7 @@ impl DbManager {
                         attention_repeat_limit: normalize_attention_repeat_limit(
                             row.get::<_, Option<i64>>(11)?.unwrap_or(0),
                         ),
+                        notification_scale: normalize_notification_scale(row.get(12)?),
                     })
                 },
             )
@@ -231,12 +232,14 @@ impl DbManager {
         let conn = self.get_settings_conn()?;
         let prefs = conn
             .query_row(
-                "SELECT chat_notification_enabled, chat_sound_enabled FROM settings WHERE id = 1",
+                "SELECT chat_notification_enabled, chat_sound_enabled, chat_show_content
+                 FROM settings WHERE id = 1",
                 [],
                 |row| {
                     Ok(ChatPreferences {
                         notification_enabled: row.get(0)?,
                         sound_enabled: row.get(1)?,
+                        show_content: row.get(2)?,
                     })
                 },
             )
@@ -247,8 +250,14 @@ impl DbManager {
     pub fn save_chat_preferences(&self, prefs: ChatPreferences) -> Result<(), AppError> {
         let conn = self.get_settings_conn()?;
         conn.execute(
-            "UPDATE settings SET chat_notification_enabled = ?, chat_sound_enabled = ? WHERE id = 1",
-            params![prefs.notification_enabled, prefs.sound_enabled],
+            "UPDATE settings
+             SET chat_notification_enabled = ?, chat_sound_enabled = ?, chat_show_content = ?
+             WHERE id = 1",
+            params![
+                prefs.notification_enabled,
+                prefs.sound_enabled,
+                prefs.show_content
+            ],
         )?;
         Ok(())
     }
@@ -292,7 +301,7 @@ impl DbManager {
                    cloud_username, cloud_nickname, cloud_user_role, cloud_must_change_password,
                    last_merged_account_id, last_merged_username, auto_update_enabled,
                    attention_repeat_limit, main_window_shortcut, chat_shortcut,
-                   screenshot_shortcut
+                   screenshot_shortcut, notification_scale
                    FROM settings WHERE id = 1";
         let mut stmt = conn.prepare(sql)?;
         let settings = stmt.query_row([], |row| {
@@ -399,6 +408,7 @@ impl DbManager {
                     .get::<_, Option<String>>(44)?
                     .map(|value| value.trim().to_string())
                     .unwrap_or_else(default_screenshot_shortcut),
+                notification_scale: normalize_notification_scale(row.get(45)?),
             })
         })?;
         Ok(settings)
@@ -420,7 +430,8 @@ impl DbManager {
                  attention_effect = ?, attention_until_handled = ?, attention_repeat_minutes = ?,
                  notification_screen = ?, attention_intensity = ?, attention_color = ?,
                  auto_backup_keep = ?, auto_update_enabled = ?, attention_repeat_limit = ?,
-                 main_window_shortcut = ?, chat_shortcut = ?, screenshot_shortcut = ?
+                 main_window_shortcut = ?, chat_shortcut = ?, screenshot_shortcut = ?,
+                 notification_scale = ?
              WHERE id = 1",
             params![
                 if settings.auto_start_enabled { 1 } else { 0 },
@@ -457,6 +468,7 @@ impl DbManager {
                 settings.main_window_shortcut.trim(),
                 settings.chat_shortcut.trim(),
                 settings.screenshot_shortcut.trim(),
+                normalize_notification_scale(settings.notification_scale),
             ],
         )?;
         Ok(())

@@ -43,6 +43,7 @@ const settingsDraft = reactive<AppSettings>({
   attentionRepeatMinutes: 0,
   attentionRepeatLimit: 0,
   notificationScreen: "cursor",
+  notificationScale: 100,
   appMode: "local",
   cloudServerUrl: "",
   cloudUserId: "",

@@ -1099,11 +1099,26 @@ fn chat_preferences_default_on_and_survive_saving_settings() {
     let prefs = crate::cloud::ChatPreferences {
         notification_enabled: false,
         sound_enabled: true,
+        show_content: true,
     };
     db.save_chat_preferences(prefs).unwrap();
     let settings = db.load_settings().unwrap();
     db.save_settings(&settings).unwrap();
     assert_eq!(db.chat_preferences().unwrap(), prefs);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn notification_scale_defaults_roundtrips_and_is_clamped() {
+    let (db, dir) = temp_db();
+    assert_eq!(db.load_settings().unwrap().notification_scale, 100);
+    for (input, saved) in [(150, 150), (500, 200), (10, 80), (0, 100)] {
+        let mut settings = db.load_settings().unwrap();
+        settings.notification_scale = input;
+        db.save_settings(&settings).unwrap();
+        assert_eq!(db.load_settings().unwrap().notification_scale, saved);
+        assert_eq!(db.notification_prefs().unwrap().notification_scale, saved);
+    }
     let _ = std::fs::remove_dir_all(dir);
 }
 

@@ -3,20 +3,9 @@
     <div class="section-heading">
       <div class="section-title">聊天</div>
       <span v-if="unreadTotal" class="section-meta">{{ unreadTotal }} 条未读</span>
-      <div v-if="available" class="chat-preferences">
-        <label>
-          <input type="checkbox" :checked="preferences.notificationEnabled" @change="toggle('notificationEnabled')" />
-          <span title="复用提醒弹窗，在屏幕右下角合并显示新消息；是否同时发系统通知跟随提醒设置">新消息弹窗提醒</span>
-        </label>
-        <label>
-          <input type="checkbox" :checked="preferences.soundEnabled" @change="toggle('soundEnabled')" />
-          新消息提示音
-        </label>
-        <label>
-          <input type="checkbox" :checked="effectsEnabled" @change="setEffectsEnabled(!effectsEnabled)" />
-          <span title="消息里提到“下雪”等词时播放动画，只影响本机">聊天特效</span>
-        </label>
-      </div>
+      <button v-if="available" type="button" class="button secondary chat-settings-btn" title="新消息提醒、提示音与特效" @click="settingsOpen = true">
+        聊天设置
+      </button>
       <button v-if="!standalone" type="button" class="button secondary chat-popout" title="在独立窗口打开聊天" @click="popout">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M10 5H5v14h14v-5" /></svg>
         独立窗口
@@ -166,6 +155,7 @@
       </section>
     </div>
     <ChatFavoritesModal v-if="canFavorite" />
+    <ChatSettingsModal :open="settingsOpen" @close="settingsOpen = false" />
   </div>
 </template>
 
@@ -175,6 +165,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api } from "../api";
 import ChatAvatar from "../components/ChatAvatar.vue";
 import ChatFavoritesModal from "../components/ChatFavoritesModal.vue";
+import ChatSettingsModal from "../components/ChatSettingsModal.vue";
 import ChatThread from "../components/ChatThread.vue";
 import { safeStorage } from "../safeStorage";
 import { conversationPreview, displayName, formatListTime, formatUnread, matchesKeyword } from "../chat";
@@ -184,7 +175,7 @@ import { useContextMenu } from "../composables/useContextMenu";
 import { useChat } from "../composables/useChat";
 import { useCloud } from "../composables/useCloud";
 import { useNow } from "../composables/useNow";
-import type { ChatConversation, ChatPreferences } from "../types";
+import type { ChatConversation } from "../types";
 
 defineProps<{ standalone?: boolean }>();
 
@@ -203,13 +194,11 @@ const {
   activeConversation,
   unreadTotal,
   threads,
-  preferences,
   createGroupOpen,
   load,
   openConversation,
   setViewVisible,
   openDirect,
-  savePreferences,
   canAvatar,
   myAvatar,
   editMyAvatar,
@@ -218,9 +207,7 @@ const {
   canPinConversation,
   favoritesOpen,
   setPinned,
-  setMuted,
-  effectsEnabled,
-  setEffectsEnabled
+  setMuted
 } = useChat();
 const { cloudStatus } = useCloud();
 const myName = computed(() => cloudStatus.value?.nickname || cloudStatus.value?.username || "我");
@@ -266,13 +253,8 @@ const chatWith = async (userId: string) => {
   }
 };
 
-const toggle = async (key: keyof ChatPreferences) => {
-  try {
-    await savePreferences({ ...preferences.value, [key]: !preferences.value[key] });
-  } catch (error) {
-    alert(`保存聊天提醒设置失败：${errorMessage(error)}`);
-  }
-};
+// 聊天设置（v3.2.19）：新消息提醒、提示音与特效都集中在这里。
+const settingsOpen = ref(false);
 
 // v3.2.15：左栏收起（本机记忆，主窗口与独立聊天窗口共用；另一个窗口改了也跟着变）。
 const ASIDE_KEY = "chatAsideCollapsed";

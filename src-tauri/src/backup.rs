@@ -297,10 +297,13 @@ fn describe_base_rule(task: &RecurringTask) -> String {
         }
         RepeatMode::Unknown(mode) => format!("不支持的循环模式（{}）", mode),
         RepeatMode::IntervalRange => format!(
-            "每 {} 分钟（{} - {}）",
+            "每 {} 分钟（{} - {}{}）",
             task.interval_minutes,
             task.start_time.as_deref().unwrap_or("00:00"),
-            task.end_time.as_deref().unwrap_or("23:59")
+            task.end_time.as_deref().unwrap_or("23:59"),
+            crate::recurrence::describe_rest(task)
+                .map(|rest| format!("，{}", rest))
+                .unwrap_or_default()
         ),
     }
 }

@@ -56,7 +56,9 @@ test("下雪：新消息提到下雪时播放，历史、其他会话与关闭�
   await page.keyboard.press("Escape");
   await expect(snow).toHaveCount(0);
 
-  await page.getByText("聊天特效").click();
+  await page.getByRole("button", { name: "聊天设置" }).click();
+  await page.getByRole("checkbox", { name: /聊天特效/ }).click();
+  await page.getByRole("button", { name: "完成" }).click();
   await incoming(page, 120, "下雪了");
   await expect(page.locator(".chat-bubble", { hasText: "下雪了" }).last()).toBeVisible();
   await expect(snow).toHaveCount(0);

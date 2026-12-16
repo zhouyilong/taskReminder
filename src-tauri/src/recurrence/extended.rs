@@ -79,6 +79,11 @@ fn store_options(
     if task.repeat_mode.supports_todo_on_trigger() {
         keep.push(RepeatOptions::TODO_ON_TRIGGER);
     }
+    // 休息时段（v3.2.19）：只有区间间隔模式保留。
+    if task.repeat_mode == RepeatMode::IntervalRange {
+        super::rest::normalize(&mut options)?;
+        keep.push(RepeatOptions::REST_PERIODS);
+    }
     options.retain_rule_keys(&keep);
     task.repeat_options = (!options.is_empty()).then_some(options);
     Ok(())

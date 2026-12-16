@@ -127,6 +127,14 @@ export function describeRepeatRule(task: RepeatRuleSource): string {
   return options.todoOnTrigger === true && mode !== "INTERVAL_RANGE" ? `${workday} · 生成待办` : workday;
 }
 
+/** 区间间隔的休息时段（v3.2.19），如“，12:00 - 14:00 不提醒”；没有时为空。 */
+function describeRest(value: unknown): string {
+  const periods = (Array.isArray(value) ? value : []).filter(
+    item => typeof item?.start === "string" && typeof item?.end === "string"
+  );
+  return periods.length ? `，${periods.map(item => `${item.start} - ${item.end}`).join("、")} 不提醒` : "";
+}
+
 function describeBaseRule(task: RepeatRuleSource): string {
   const time = task.scheduleTime || "-";
   const options = parseRepeatOptions(task.repeatOptions);
@@ -160,7 +168,7 @@ function describeBaseRule(task: RepeatRuleSource): string {
     case "CRON":
       return task.cronExpression || "-";
     case "INTERVAL_RANGE":
-      return `每 ${task.intervalMinutes} 分钟（${task.startTime || "00:00"} - ${task.endTime || "23:59"}）`;
+      return `每 ${task.intervalMinutes} 分钟（${task.startTime || "00:00"} - ${task.endTime || "23:59"}${describeRest(options.restPeriods)}）`;
     default:
       return `不支持的循环模式（${task.repeatMode}）`;
   }

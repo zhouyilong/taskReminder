@@ -1,19 +1,7 @@
 /* 在线聊天（v3.1.1）：颜色只用全局设计令牌。 */
 
-.chat-preferences {
+.chat-settings-btn {
   margin-left: auto;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 14px;
-  font-size: var(--font-meta);
-  color: var(--text-muted);
-}
-
-.chat-preferences label {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  cursor: pointer;
 }
 
 .chat-banner {
@@ -1408,10 +1396,6 @@ textarea.chat-input {
   .chat-thread-header .button {
     padding-inline: 7px;
     min-width: 0;
-  }
-
-  .chat-preferences {
-    gap: 8px;
   }
 
   .chat-messages {

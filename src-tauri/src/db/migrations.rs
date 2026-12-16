@@ -282,6 +282,11 @@ pub(super) fn migration_scripts() -> Vec<MigrationScript> {
             description: "split sticky note opacity from window opacity".to_string(),
             sql: include_str!("../../migrations/V3.2.18__split_sticky_note_opacity.sql"),
         },
+        MigrationScript {
+            version: "3.2.19".to_string(),
+            description: "add notification scale and chat content setting".to_string(),
+            sql: include_str!("../../migrations/V3.2.19__add_notification_scale.sql"),
+        },
     ]
 }
 

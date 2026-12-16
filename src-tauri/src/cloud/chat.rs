@@ -20,7 +20,9 @@ use task_reminder_core::kinds::AppMode;
 use tauri::{AppHandle, Emitter, Manager, UserAttentionType};
 
 use super::CloudSyncService;
-use crate::chat_alert::{IncomingAlert, PlanInput, CHAT_LOCATE_EVENT, CHAT_OPEN_EVENT};
+use crate::chat_alert::{
+    IncomingAlert, PlanInput, CHAT_LOCATE_EVENT, CHAT_OPEN_EVENT, HIDDEN_PREVIEW,
+};
 use crate::errors::AppError;
 use crate::scheduler;
 use crate::state::AppState;
@@ -47,6 +49,9 @@ const CHAT_MAX_RETRIES: usize = 2;
 pub struct ChatPreferences {
     pub notification_enabled: bool,
     pub sound_enabled: bool,
+    /// 弹出提醒与系统通知里是否显示消息内容（v3.2.19），默认只提示有新消息。
+    #[serde(default)]
+    pub show_content: bool,
 }
 
 /// 服务端的聊天能力（v3.2.4）：是否开启聊天，以及支持的扩展（删除、搜索）。
@@ -64,6 +69,7 @@ impl Default for ChatPreferences {
         Self {
             notification_enabled: true,
             sound_enabled: true,
+            show_content: false,
         }
     }
 }
@@ -96,6 +102,8 @@ struct ChatAlert {
     message_id: i64,
     /// 图片消息的附件（v3.2.16），已被清理的不带。
     image: Option<ChatAttachment>,
+    /// 未接来电的通话记录，不算消息内容，始终显示（v3.2.19）。
+    is_call: bool,
 }
 
 /// 只有他人发来的普通消息才提醒；免打扰、勿扰时段、正在看该会话一律静默（合并与节流见 `chat_alert`）。
@@ -139,6 +147,7 @@ fn alert_for(payload: &ChatEventPayload, ctx: &AlertContext<'_>) -> Option<ChatA
         name,
         preview,
         message_id: message.id,
+        is_call: message.msg_type == ChatMessageType::Call,
         image: message
             .attachment
             .clone()
@@ -691,6 +700,10 @@ impl CloudSyncService {
 
     pub fn set_chat_preferences(&self, prefs: ChatPreferences) -> Result<(), AppError> {
         self.db.save_chat_preferences(prefs)?;
+        // 关掉显示内容时，已经弹出的卡片也立即收起内容（v3.2.19）。
+        if !prefs.show_content && self.chat_alerts.hide_content() {
+            self.chat_alerts.publish(&self.app);
+        }
         let _ = self.app.emit("chat-preferences", prefs);
         Ok(())
     }
@@ -858,9 +871,13 @@ impl CloudSyncService {
                 conversation_id: &alert.conversation_id,
                 name: &alert.name,
                 kind: alert.kind,
-                preview: &alert.preview,
+                preview: if prefs.show_content || alert.is_call {
+                    &alert.preview
+                } else {
+                    HIDDEN_PREVIEW
+                },
                 message_id: alert.message_id,
-                image: alert.image.as_ref(),
+                image: alert.image.as_ref().filter(|_| prefs.show_content),
                 avatar: self.conversation_avatar(&alert.conversation_id).as_deref(),
             },
             PlanInput {

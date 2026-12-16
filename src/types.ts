@@ -33,7 +33,15 @@ export interface RepeatOptions {
   anchor?: string;
   /** 仅法定工作日生效（v3.2.3）：落在非工作日的那一次跳过。 */
   workdayOnly?: boolean;
+  /** 休息时段（v3.2.19）：区间间隔模式在这些时段内不提醒。 */
+  restPeriods?: RestPeriod[];
   [key: string]: unknown;
+}
+
+/** 一段休息时间（HH:mm），含开始、不含结束；结束早于开始表示跨午夜。 */
+export interface RestPeriod {
+  start: string;
+  end: string;
 }
 
 export type AppMode = "local" | "cloud";
@@ -206,6 +214,8 @@ export interface AppSettings {
   attentionRepeatMinutes: number;
   /** 最多再次提醒几次（v3.2.0），0 为不限。 */
   attentionRepeatLimit: number;
+  /** 提醒弹窗大小的百分比（v3.2.19）：80–200，100 为默认大小。 */
+  notificationScale: number;
   /** 提醒弹窗出现的屏幕：鼠标所在屏幕 / 主屏幕。 */
   notificationScreen: NotificationScreen;
   /** 凭据存放位置（只读）：keyring 为 Windows 凭据管理器，db 为本机数据库。 */
@@ -737,6 +747,8 @@ export interface ChatReadState {
 export interface ChatPreferences {
   notificationEnabled: boolean;
   soundEnabled: boolean;
+  /** 弹出提醒与系统通知里显示消息内容（v3.2.19），默认只提示有新消息。 */
+  showContent: boolean;
 }
 
 export type ChatConversationChange =

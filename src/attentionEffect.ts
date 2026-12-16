@@ -41,6 +41,11 @@ export const FOCUS_REMINDER_TYPE = "FOCUS";
 /** 队列变化时后端推送的更新（`attention-queue` 事件）。 */
 export type AttentionQueueUpdate = Pick<AttentionPayload, "reminderType" | "description" | "scheduledTime" | "count">;
 
+/** 提醒弹窗大小（v3.2.19）的百分比范围，与后端 `models::NOTIFICATION_SCALE_*` 一致。 */
+export const NOTIFICATION_SCALE_MIN = 80;
+export const NOTIFICATION_SCALE_MAX = 200;
+export const NOTIFICATION_SCALE_DEFAULT = 100;
+
 export const ATTENTION_EFFECT_OPTIONS: Array<{ value: AttentionEffect; label: string }> = [
   { value: "off", label: "关闭" },
   { value: "edge", label: "边缘光晕" },

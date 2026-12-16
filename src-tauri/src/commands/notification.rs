@@ -255,6 +255,29 @@ pub async fn preview_attention(
     Ok(())
 }
 
+/// 设置中的弹窗大小“预览”（v3.2.19）：按草稿的大小显示几秒示例卡片（不写记录、不响铃）。
+#[tauri::command]
+pub async fn preview_notification_popup(
+    state: State<'_, AppState>,
+    scale: i64,
+    screen: String,
+) -> ApiResult<()> {
+    into_api(state.scheduler.preview_popup(scale, &screen))
+}
+
+/// 点了示例卡片：立即结束预览。
+#[tauri::command]
+pub async fn end_notification_preview(state: State<'_, AppState>) -> ApiResult<()> {
+    state.scheduler.end_preview(None);
+    Ok(())
+}
+
+/// 是否正在预览（弹窗页面第一次加载时事件可能已经错过）。
+#[tauri::command]
+pub fn is_notification_previewing(state: State<AppState>) -> bool {
+    state.scheduler.previewing()
+}
+
 #[tauri::command]
 pub fn get_notification_queue(state: State<AppState>) -> ApiResult<Vec<NotificationPayload>> {
     Ok(state.scheduler.queue().snapshot())

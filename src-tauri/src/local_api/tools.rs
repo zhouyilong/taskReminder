@@ -216,6 +216,20 @@ fn recurring_fields() -> Map<String, Value> {
         "intervalMinutes": { "type": "integer", "minimum": 1, "description": "INTERVAL_RANGE：间隔分钟数，默认 60" },
         "startTime": { "type": ["string", "null"], "description": "INTERVAL_RANGE：每天开始时间 HH:mm" },
         "endTime": { "type": ["string", "null"], "description": "INTERVAL_RANGE：每天结束时间 HH:mm" },
+        "restPeriods": {
+            "type": ["array", "null"],
+            "maxItems": 6,
+            "items": {
+                "type": "object",
+                "properties": {
+                    "start": { "type": "string", "description": "开始 HH:mm（含）" },
+                    "end": { "type": "string", "description": "结束 HH:mm（不含），早于开始表示跨午夜" }
+                },
+                "required": ["start", "end"],
+                "additionalProperties": false
+            },
+            "description": "INTERVAL_RANGE：休息时段，期间不提醒，落在其中的那一次推到休息结束时，如 [{\"start\":\"12:00\",\"end\":\"14:00\"}]；null 为清除"
+        },
         "cronExpression": { "type": "string", "description": "CRON：5 段表达式“分 时 日 月 周”，如 0 9 * * 1-5" },
         "tags": { "type": "array", "items": { "type": "string" }, "description": "标签（不带 #）" },
         "endsOn": { "type": ["string", "null"], "description": "结束日期 YYYY-MM-DD（含当天），null 为不限" },

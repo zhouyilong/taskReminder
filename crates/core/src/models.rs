@@ -231,8 +231,10 @@ impl RepeatOptions {
     pub const WORKDAY_ONLY: &'static str = "workdayOnly";
     /// 到点生成便签待办（v3.2.8）：每次触发时新建一条当天 17:30 截止的待办。区间间隔模式不可用。
     pub const TODO_ON_TRIGGER: &'static str = "todoOnTrigger";
+    /// 休息时段（v3.2.19）：`INTERVAL_RANGE`，`[{"start":"HH:mm","end":"HH:mm"}]`，期间不提醒。
+    pub const REST_PERIODS: &'static str = "restPeriods";
     /// 本版本按模式管理的键；其他键（含后续版本新增的）原样保留。
-    pub const RULE_KEYS: [&'static str; 9] = [
+    pub const RULE_KEYS: [&'static str; 10] = [
         Self::MONTH,
         Self::LEAP,
         Self::INCLUDE_LEAP,
@@ -242,6 +244,7 @@ impl RepeatOptions {
         Self::SINCE_YEAR,
         Self::WORKDAY_ONLY,
         Self::TODO_ON_TRIGGER,
+        Self::REST_PERIODS,
     ];
 
     /// 解析数据库中的 JSON 文本；不是 JSON 对象时为 None（调用方应保留原文本，见 `db` 层）。
