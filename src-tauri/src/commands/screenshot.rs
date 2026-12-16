@@ -43,9 +43,34 @@ pub async fn screenshot_ready(window: WebviewWindow, state: State<'_, AppState>)
     Ok(())
 }
 
+/// 截图页面的诊断信息，写进 `logs/screenshot.log`。
+#[tauri::command]
+pub async fn screenshot_log(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    message: String,
+) -> ApiResult<()> {
+    if window.label().starts_with(LABEL_PREFIX) {
+        state.screenshot.log_page(window.label(), &message);
+    }
+    Ok(())
+}
+
+/// 截图页面出错：只放弃这块屏幕，全部失败才结束截图。
+#[tauri::command]
+pub async fn screenshot_failed(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    message: String,
+) -> ApiResult<()> {
+    let message: String = message.chars().take(300).collect();
+    state.screenshot.fail(window.label(), &message);
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn screenshot_cancel(state: State<'_, AppState>) -> ApiResult<()> {
-    state.screenshot.close();
+    state.screenshot.close("用户取消");
     Ok(())
 }
 
@@ -96,7 +121,7 @@ pub async fn screenshot_save(
     tokio::fs::write(&target, png)
         .await
         .map_err(|e| format!("保存截图失败：{e}"))?;
-    state.screenshot.close();
+    state.screenshot.close("已另存为文件");
     Ok(Some(target.to_string_lossy().to_string()))
 }
 

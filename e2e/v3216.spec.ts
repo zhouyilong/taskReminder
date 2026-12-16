@@ -224,6 +224,19 @@ test("截图：单击选中窗口，马赛克盖住内容，Esc 取消", async (
   await expect.poll(async () => (await invokeCalls(page, "screenshot_cancel")).length).toBe(1);
 });
 
+test("截图：画面读取失败时报告原因，不直接取消全部屏幕", async ({ page }) => {
+  const info = { index: 1, width: 1500, height: 900, windows: [], insert: false };
+  // 画面字节数与尺寸不符，创建 ImageData 会抛错。
+  await page.addInitScript({
+    content: `${MOCK_SOURCE}\nwindow.__SCREENSHOT__ = ${JSON.stringify(info)};\nwindow.__TAURI_MOCK__.shot = new Uint8ClampedArray(16);`
+  });
+  await page.goto("/screenshot.html");
+  await expect.poll(async () => (await invokeCalls(page, "screenshot_failed")).length).toBe(1);
+  expect((await invokeCalls(page, "screenshot_failed"))[0].args!.message).toContain("读取画面失败");
+  expect(await invokeCalls(page, "screenshot_ready")).toHaveLength(0);
+  expect(await invokeCalls(page, "screenshot_cancel")).toHaveLength(0);
+});
+
 // ---------- 新消息卡片 ----------
 
 const image = { id: "f1", name: "截图.png", size: 10, mime: "image/png", sha256: "a".repeat(64), thumbnailSha256: "b".repeat(64), available: true };

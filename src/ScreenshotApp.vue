@@ -542,6 +542,23 @@ const onResize = () => {
   viewport.value = { width: window.innerWidth || 1, height: window.innerHeight || 1 };
 };
 
+// ---------- 诊断：正式版看不到控制台，关键步骤写进 logs/screenshot.log ----------
+
+const log = (message: string) => {
+  api.screenshotLog(message).catch(caught => console.warn("[screenshot] 写日志失败", caught));
+};
+/** 窗口显示后有没有真的刷新过画面：没有时窗口是透明的，却仍盖着桌面。 */
+const reportPainted = async () => {
+  const painted = await Promise.race([
+    new Promise<boolean>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)))),
+    new Promise<boolean>(resolve => setTimeout(() => resolve(false), 2000))
+  ]);
+  log(
+    `${painted ? "已刷新画面" : "2 秒内没有刷新画面"}，页面 ${window.innerWidth}x${window.innerHeight}，` +
+      `像素比 ${window.devicePixelRatio}，${document.visibilityState}`
+  );
+};
+
 let unlisten: UnlistenFn | null = null;
 onMounted(async () => {
   window.addEventListener("keydown", onKeydown);
@@ -550,16 +567,21 @@ onMounted(async () => {
     canvas.width = bounds.width;
     canvas.height = bounds.height;
   }
+  const began = performance.now();
+  const elapsed = () => Math.round(performance.now() - began);
   try {
     const data = new Uint8ClampedArray(await api.screenshotFrame());
+    const loaded = elapsed();
     baseCanvas.value!.getContext("2d")!.putImageData(new ImageData(data, bounds.width, bounds.height), 0, 0);
     pixels.value = data;
+    log(`画面 ${bounds.width}x${bounds.height} 取回 ${loaded} ms，画好 ${elapsed()} ms`);
     await api.screenshotReady();
   } catch (caught) {
     console.error("[screenshot] 读取画面失败", caught);
-    cancel();
+    api.screenshotFailed(`读取画面失败：${errorMessage(caught)}`).catch(cancel);
     return;
   }
+  void reportPainted();
   try {
     unlisten = await listen<number>("screenshot-active", event => {
       if (event.payload !== info.index) reset();

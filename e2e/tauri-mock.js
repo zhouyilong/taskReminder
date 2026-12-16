@@ -327,6 +327,7 @@
     iceServers: []
   });
   const mockShotFrame = () => {
+    if (window.__TAURI_MOCK__.shot) return window.__TAURI_MOCK__.shot.buffer;
     const { width, height } = window.__SCREENSHOT__;
     const pixels = new Uint8ClampedArray(width * height * 4);
     for (let y = 0; y < height; y += 1) {
@@ -1956,6 +1957,8 @@
     screenshot_start: () => null,
     screenshot_frame: () => mockShotFrame(),
     screenshot_ready: () => null,
+    screenshot_log: () => null,
+    screenshot_failed: () => null,
     screenshot_cancel: () => null,
     screenshot_finish: png => {
       chat.lastShot = png;
