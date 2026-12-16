@@ -96,6 +96,9 @@ pub struct AppSettings {
     /// 提醒弹窗出现的屏幕（`attention::SCREEN_*`）。
     #[serde(default = "default_notification_screen")]
     pub notification_screen: String,
+    /// 提醒弹窗大小的百分比（v3.2.19，`NOTIFICATION_SCALE_*`），100 为默认大小。
+    #[serde(default = "default_notification_scale")]
+    pub notification_scale: i64,
     /// 凭据存放位置（`secrets::STORAGE_*`），只读：保存时由后端决定。
     #[serde(default)]
     pub secret_storage: String,
@@ -169,6 +172,23 @@ pub fn normalize_auto_backup_keep(value: i64) -> i64 {
     }
 }
 
+/// 提醒弹窗大小（v3.2.19）：相对默认大小的百分比，前端 `attentionEffect.ts` 须一致。
+pub const NOTIFICATION_SCALE_MIN: i64 = 80;
+pub const NOTIFICATION_SCALE_MAX: i64 = 200;
+pub const NOTIFICATION_SCALE_DEFAULT: i64 = 100;
+
+fn default_notification_scale() -> i64 {
+    NOTIFICATION_SCALE_DEFAULT
+}
+
+/// 没有设置时为默认大小，超出范围时取最近的可用值。
+pub fn normalize_notification_scale(value: i64) -> i64 {
+    if value <= 0 {
+        return NOTIFICATION_SCALE_DEFAULT;
+    }
+    value.clamp(NOTIFICATION_SCALE_MIN, NOTIFICATION_SCALE_MAX)
+}
+
 /// 提醒弹出与再次提醒用到的本机设置（`DbManager::notification_prefs` 只读这几列）。
 #[derive(Clone, Debug, Default)]
 pub struct NotificationPrefs {
@@ -184,6 +204,7 @@ pub struct NotificationPrefs {
     pub attention_repeat_minutes: i64,
     pub attention_repeat_limit: i64,
     pub notification_screen: String,
+    pub notification_scale: i64,
 }
 
 impl From<&AppSettings> for NotificationPrefs {
@@ -201,6 +222,7 @@ impl From<&AppSettings> for NotificationPrefs {
             attention_repeat_minutes: settings.attention_repeat_minutes,
             attention_repeat_limit: settings.attention_repeat_limit,
             notification_screen: settings.notification_screen.clone(),
+            notification_scale: settings.notification_scale,
         }
     }
 }

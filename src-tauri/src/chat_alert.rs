@@ -33,6 +33,9 @@ pub const DIGEST_VISIBLE_ITEMS: usize = 3;
 /// 最后一条消息被撤回后卡片上显示的文字。
 const RECALLED_PREVIEW: &str = "撤回了一条消息";
 
+/// 设置为不显示消息内容时的摘要（v3.2.19）。
+pub const HIDDEN_PREVIEW: &str = "发来新消息";
+
 /// 一个会话里未查看的新消息。
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -125,6 +128,16 @@ impl ChatDigest {
         item.preview = RECALLED_PREVIEW.to_string();
         item.image = None;
         true
+    }
+
+    /// 去掉全部会话的消息内容与缩略图，只保留“发来新消息”（v3.2.19），返回是否有变化。
+    pub fn hide_content(&mut self) -> bool {
+        let mut changed = false;
+        for item in &mut self.items {
+            changed |= item.image.take().is_some() || item.preview != HIDDEN_PREVIEW;
+            item.preview = HIDDEN_PREVIEW.to_string();
+        }
+        changed
     }
 
     pub fn clear(&mut self) -> bool {
@@ -365,6 +378,11 @@ impl ChatAlertCenter {
         self.lock().digest.retract(conversation_id, message_id)
     }
 
+    /// 用户关掉了“显示消息内容”，返回是否有变化（v3.2.19）。
+    pub fn hide_content(&self) -> bool {
+        self.lock().digest.hide_content()
+    }
+
     /// 全部看过 / 打开了聊天：清空摘要并收起卡片。
     pub fn clear(&self) {
         let mut inner = self.lock();
@@ -482,6 +500,28 @@ mod tests {
             "看到了吗",
         ));
         assert!(digest.view(true).items[0].image.is_none(), "只看最后一条");
+    }
+
+    #[test]
+    fn hiding_content_drops_text_and_image_but_keeps_names_and_counts() {
+        let mut digest = ChatDigest::default();
+        digest.add(&incoming("a", "张三", ChatConversationKind::Direct, "在吗"));
+        digest.add(&incoming("a", "张三", ChatConversationKind::Direct, "密码"));
+        assert!(digest.hide_content());
+        assert!(!digest.hide_content(), "已经隐藏时没有变化");
+        let view = digest.view(true);
+        assert_eq!(
+            (
+                view.items[0].name.as_str(),
+                view.items[0].count,
+                view.items[0].preview.as_str()
+            ),
+            ("张三", 2, HIDDEN_PREVIEW)
+        );
+        assert_eq!(
+            digest.native_text().unwrap().1,
+            format!("[2 条] {}", HIDDEN_PREVIEW)
+        );
     }
 
     #[test]

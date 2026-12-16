@@ -34,7 +34,10 @@ import {
   mondayOf,
   recurringModeChoices,
   usesRepeatOptions,
-  weekAnchorOptions
+  weekAnchorOptions,
+  MAX_REST_PERIODS,
+  REPEAT_OPTIONS_UNSUPPORTED_HINT,
+  nextRestPeriod
 } from "./recurring";
 import type { RecurringTask } from "./types";
 
@@ -154,6 +157,38 @@ describe("unsupported recurring modes", () => {
     expect(formatRecurringRule({ ...base, repeatMode: "INTERVAL_RANGE", startTime: "08:00", endTime: "18:00" })).toBe(
       "每 45 分钟（08:00 - 18:00）"
     );
+  });
+});
+
+describe("休息时段（v3.2.19）", () => {
+  const draft = () => ({ ...createRecurringDraft(), description: "喝水", restPeriods: [{ start: "12:00", end: "14:00" }] });
+
+  it("写入附加参数，编辑时还原，规则里注明", () => {
+    const payload = buildRecurringPayload(draft());
+    expect(payload.repeatOptions).toEqual({ restPeriods: [{ start: "12:00", end: "14:00" }] });
+    const task = { ...base, repeatMode: "INTERVAL_RANGE", startTime: "08:00", endTime: "18:00", repeatOptions: payload.repeatOptions } as RecurringTask;
+    expect(formatRecurringRule(task)).toBe("每 45 分钟（08:00 - 18:00，12:00 - 14:00 不提醒）");
+    const editing = draftFromRecurringTask(task);
+    expect(editing.restPeriods).toEqual([{ start: "12:00", end: "14:00" }]);
+    // 编辑草稿不影响原提醒；全部移除后不再提交。
+    editing.restPeriods.splice(0);
+    expect(task.repeatOptions?.restPeriods).toHaveLength(1);
+    expect(buildRecurringPayload(editing).repeatOptions).toBeNull();
+  });
+
+  it("其他模式不写入，旧服务端不能保存", () => {
+    expect(buildRecurringPayload({ ...draft(), mode: "DAILY" }).repeatOptions).toBeNull();
+    expect(validateRecurringForSave(draft(), false)).toBe(REPEAT_OPTIONS_UNSUPPORTED_HINT);
+    expect(validateRecurringForSave(draft(), true)).toBeNull();
+  });
+
+  it("校验空值、相同时间与段数，跨午夜有效", () => {
+    const check = (restPeriods: { start: string; end: string }[]) => validateRecurringDraft({ ...draft(), restPeriods });
+    expect(check([{ start: "", end: "14:00" }])).toContain("请填写");
+    expect(check([{ start: "12:00", end: "12:00" }])).toContain("不能相同");
+    expect(check([{ start: "22:00", end: "07:00" }])).toBeNull();
+    expect(check(Array.from({ length: MAX_REST_PERIODS + 1 }, () => ({ start: "12:00", end: "13:00" })))).toContain("最多");
+    expect(nextRestPeriod([{ start: "12:00", end: "14:00" }])).toEqual({ start: "18:00", end: "19:00" });
   });
 });
 

@@ -10,9 +10,11 @@ use crate::models::{RecurringTask, RepeatOptions};
 use crate::time;
 
 mod extended;
+mod rest;
 mod todo;
 
 pub use extended::{advance_alert_time, anniversary};
+pub use rest::describe_rest;
 pub use todo::{is_todo_on_trigger, recurring_todo_due, recurring_todo_id};
 
 /// 重复次数的上限（“共 N 次”）。
@@ -241,7 +243,7 @@ fn compute_by_mode(
     base: NaiveDateTime,
 ) -> Result<NaiveDateTime, AppError> {
     Ok(match &normalized.repeat_mode {
-        RepeatMode::IntervalRange => compute_interval_next(normalized, base)?,
+        RepeatMode::IntervalRange => rest::compute_next(normalized, base)?,
         RepeatMode::Daily => compute_daily_next(normalized, base)?,
         RepeatMode::Weekly => compute_weekly_next(normalized, base)?,
         RepeatMode::Monthly => compute_monthly_next(normalized, base)?,
@@ -542,7 +544,10 @@ pub fn should_trigger_now(task: &RecurringTask, now: NaiveDateTime) -> Result<bo
             return Ok(false);
         }
     }
-    Ok(true)
+    // 休息时段（v3.2.19）：此刻在休息，或这一次本来就落在休息时段（旧版本设备写来的）时不提醒，也不补。
+    let occurrence = time::parse_datetime_any(&normalized.next_trigger).unwrap_or(now);
+    Ok(!rest::is_resting(&normalized, now_time)?
+        && !rest::is_resting(&normalized, occurrence.time())?)
 }
 
 fn compute_interval_next(

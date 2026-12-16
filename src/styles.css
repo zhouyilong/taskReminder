@@ -2402,6 +2402,14 @@ label:has(> input[type="checkbox"]) {
 
 .modal-actions .button {
   min-width: 78px;
+  flex-shrink: 0;
+}
+
+.modal-error {
+  flex: 1;
+  min-width: 0;
+  align-self: center;
+  overflow-wrap: anywhere;
 }
 
 .modal-delete {
@@ -2567,6 +2575,10 @@ label:has(> input[type="checkbox"]) {
 /* 再次提醒（v2.2.1）：在窗口范围内轻摇并闪一下描边（不放大，避免被窗口边缘裁掉）。 */
 .notification-window.is-nudging {
   animation: notification-nudge 0.8s ease-in-out;
+}
+
+.notification-window.is-preview {
+  cursor: pointer;
 }
 
 .notification-window.is-nudging::after {

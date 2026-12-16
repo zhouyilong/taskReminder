@@ -12,7 +12,8 @@ use crate::db::DbManager;
 use crate::errors::AppError;
 use crate::kinds::{ReminderAction, ReminderKind, TaskStatus};
 use crate::models::{
-    AppSettings, GeneratedTodo, NotificationPayload, NotificationPrefs, RecurringTask, Task,
+    normalize_notification_scale, AppSettings, GeneratedTodo, NotificationPayload,
+    NotificationPrefs, RecurringTask, Task, NOTIFICATION_SCALE_DEFAULT,
 };
 use crate::notification_queue::NotificationQueue;
 use crate::quiet_hours;
@@ -42,7 +43,11 @@ pub const NOTIFICATION_QUEUE_EVENT: &str = "notification-queue";
 pub const NOTIFICATION_NUDGE_EVENT: &str = "notification-nudge";
 /// 队列变化时更新已打开的全屏效果（“直到处理”时展示队首与数量）。
 pub const ATTENTION_QUEUE_EVENT: &str = "attention-queue";
-/// 提醒弹窗的逻辑尺寸与距工作区边缘的距离（v3.2.12 起为紧凑卡片，原为 392 × 248）。
+/// 设置中预览弹窗大小（v3.2.19）：载荷为是否显示示例卡片。
+pub const NOTIFICATION_PREVIEW_EVENT: &str = "notification-preview";
+const NOTIFICATION_PREVIEW_DURATION: std::time::Duration = std::time::Duration::from_secs(4);
+/// 提醒弹窗在 100% 大小时的逻辑尺寸与距工作区边缘的距离（v3.2.12 起为紧凑卡片，原为 392 × 248）。
+/// 实际大小再乘以设置中的弹窗大小（v3.2.19），页面用网页缩放同比放大，布局不变。
 const NOTIFICATION_WIDTH: f64 = 340.0;
 const NOTIFICATION_HEIGHT: f64 = 154.0;
 /// 聊天“新消息”卡片带图片缩略图时的高度（v3.2.16）。
@@ -70,6 +75,14 @@ pub struct ReminderScheduler {
     last_alert: Arc<Mutex<Option<NaiveDateTime>>>,
     /// 当前这批提醒已再次提醒的次数（v3.2.0）：有新提醒入队或队列清空时归零。
     nudge_count: Arc<AtomicU32>,
+    /// 正在预览的弹窗大小（v3.2.19）：序号与百分比。
+    popup_preview: Arc<Mutex<PopupPreview>>,
+}
+
+#[derive(Default)]
+struct PopupPreview {
+    sequence: u64,
+    scale: Option<i64>,
 }
 
 impl ReminderScheduler {
@@ -92,6 +105,7 @@ impl ReminderScheduler {
             quiet_held: Arc::new(AtomicBool::new(false)),
             last_alert: Arc::new(Mutex::new(None)),
             nudge_count: Arc::new(AtomicU32::new(0)),
+            popup_preview: Arc::default(),
         }
     }
 
@@ -335,6 +349,62 @@ impl ReminderScheduler {
         let prefs = self.db.notification_prefs()?;
         emit_notification(&self.app, &queue, &prefs.notification_screen, true)?;
         Ok(())
+    }
+
+    /// 设置中的“预览”（v3.2.19）：按所选大小显示几秒示例卡片；正在显示提醒时只临时改变它的大小。
+    /// 须在后台线程调用。
+    pub fn preview_popup(&self, scale: i64, screen_setting: &str) -> Result<(), AppError> {
+        let sequence = {
+            let mut preview = self.lock_preview();
+            preview.sequence += 1;
+            preview.scale = Some(normalize_notification_scale(scale));
+            preview.sequence
+        };
+        let window = match popup_window(&self.app, screen_setting) {
+            Ok((window, _)) => window,
+            Err(err) => {
+                self.lock_preview().scale = None;
+                return Err(err);
+            }
+        };
+        window.emit(NOTIFICATION_PREVIEW_EVENT, true).ok();
+        window.show().ok();
+        window.set_always_on_top(true).ok();
+        let scheduler = self.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(NOTIFICATION_PREVIEW_DURATION);
+            scheduler.end_preview(Some(sequence));
+        });
+        Ok(())
+    }
+
+    /// 结束预览；带序号时只结束那一次（之后又点了预览时不提前结束）。
+    pub fn end_preview(&self, sequence: Option<u64>) {
+        {
+            let mut preview = self.lock_preview();
+            if preview.scale.is_none() || sequence.is_some_and(|value| value != preview.sequence) {
+                return;
+            }
+            preview.scale = None;
+        }
+        let Some(window) = self.app.get_webview_window("notification") else {
+            return;
+        };
+        let chat_popup = self.sync.chat_alerts().popup_active();
+        if self.queue.snapshot().is_empty() && !chat_popup {
+            window.hide().ok();
+        } else {
+            fit_popup(&self.app);
+        }
+        window.emit(NOTIFICATION_PREVIEW_EVENT, false).ok();
+    }
+
+    pub fn previewing(&self) -> bool {
+        self.lock_preview().scale.is_some()
+    }
+
+    fn lock_preview(&self) -> std::sync::MutexGuard<'_, PopupPreview> {
+        self.popup_preview.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// 从弹窗队列中撤下某个任务的提醒（例如在主窗口中完成或删除了该任务），
@@ -897,7 +967,33 @@ fn current_popup_height(app: &AppHandle) -> f64 {
         .unwrap_or(NOTIFICATION_HEIGHT)
 }
 
-/// 已显示的弹窗在提醒卡片与聊天卡片之间切换时调整高度（v3.2.16）：底边不动，不换屏幕、不抢焦点。
+/// 弹窗现在应有的缩放（v3.2.19）：预览时用预览的大小，否则用设置。
+fn current_popup_scale(app: &AppHandle) -> f64 {
+    let percent = app
+        .try_state::<AppState>()
+        .and_then(|state| {
+            let preview = state.scheduler.lock_preview().scale;
+            preview.or_else(|| {
+                let prefs = state.db.notification_prefs().ok()?;
+                Some(prefs.notification_scale)
+            })
+        })
+        .unwrap_or(NOTIFICATION_SCALE_DEFAULT);
+    normalize_notification_scale(percent) as f64 / 100.0
+}
+
+/// 弹窗现在应有的逻辑尺寸与缩放。
+fn current_popup_size(app: &AppHandle) -> (f64, f64, f64) {
+    let scale = current_popup_scale(app);
+    (
+        NOTIFICATION_WIDTH * scale,
+        current_popup_height(app) * scale,
+        scale,
+    )
+}
+
+/// 已显示的弹窗在提醒卡片与聊天卡片之间切换（v3.2.16）或改了弹窗大小（v3.2.19）时调整尺寸：
+/// 右下角不动，不换屏幕、不抢焦点。
 /// 读取窗口尺寸要等主线程，放在独立线程里。
 pub fn fit_popup(app: &AppHandle) {
     let app = app.clone();
@@ -915,14 +1011,17 @@ pub fn fit_popup(app: &AppHandle) {
         ) else {
             return;
         };
-        let height = (current_popup_height(&app) * scale).round() as i32;
-        let delta = height - size.height as i32;
+        let (width, height, zoom) = current_popup_size(&app);
+        let width = (width * scale).round() as i32;
+        let height = (height * scale).round() as i32;
+        let (dx, dy) = (width - size.width as i32, height - size.height as i32);
         // 缩放取整可能差 1 像素，不必调整。
-        if delta.abs() <= 1 {
+        if dx.abs() <= 1 && dy.abs() <= 1 {
             return;
         }
-        let target = tauri::PhysicalPosition::new(position.x, position.y - delta);
-        let resized = tauri::PhysicalSize::new(size.width, height as u32);
+        let _ = window.set_zoom(zoom);
+        let target = tauri::PhysicalPosition::new(position.x - dx, position.y - dy);
+        let resized = tauri::PhysicalSize::new(width as u32, height as u32);
         let _ = window.set_position(target);
         let _ = window.set_size(resized);
     });
@@ -981,7 +1080,7 @@ fn popup_window(
     app: &AppHandle,
     screen_setting: &str,
 ) -> Result<(tauri::WebviewWindow, Option<Screen>), AppError> {
-    let notification_height = current_popup_height(app);
+    let (width, height, zoom) = current_popup_size(app);
     let window = if let Some(existing) = app.get_webview_window("notification") {
         existing
     } else {
@@ -996,33 +1095,23 @@ fn popup_window(
         .shadow(false)
         .always_on_top(true)
         .resizable(false)
-        .inner_size(NOTIFICATION_WIDTH, notification_height)
+        .inner_size(width, height)
         .build()
         .map_err(|e| AppError::System(e.to_string()))?
     };
     let _ = window.set_shadow(false);
+    let _ = window.set_zoom(zoom);
 
     let screen = attention::target_screen(app, screen_setting);
     if let Some(screen) = screen {
         // 先移到目标屏幕再按逻辑尺寸设大小（跨缩放比例的屏幕时系统会调整窗口大小），
         // 最后按目标屏幕的缩放把右下角对齐工作区。
-        let (x, y) = attention::popup_position(
-            &screen,
-            NOTIFICATION_WIDTH,
-            notification_height,
-            NOTIFICATION_MARGIN,
-        );
+        let (x, y) = attention::popup_position(&screen, width, height, NOTIFICATION_MARGIN);
         let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
-        let _ = window.set_size(tauri::LogicalSize::new(
-            NOTIFICATION_WIDTH,
-            notification_height,
-        ));
+        let _ = window.set_size(tauri::LogicalSize::new(width, height));
         let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
     } else {
-        let _ = window.set_size(tauri::LogicalSize::new(
-            NOTIFICATION_WIDTH,
-            notification_height,
-        ));
+        let _ = window.set_size(tauri::LogicalSize::new(width, height));
     }
     Ok((window, screen))
 }

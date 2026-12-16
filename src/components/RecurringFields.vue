@@ -15,6 +15,33 @@
     <DateTimeInput type="time" v-model="draft.startTime" label="开始时间" style="width: 120px" />
     <label class="field-label">结束</label>
     <DateTimeInput type="time" v-model="draft.endTime" label="结束时间" style="width: 120px" />
+    <!-- 休息时段（v3.2.19）：期间不提醒，可加多段。 -->
+    <div v-if="repeatOptionsSupported" class="rest-periods">
+      <label class="field-label">以下时段不提醒</label>
+      <span v-for="(period, index) in draft.restPeriods" :key="index" class="rest-period">
+        <DateTimeInput type="time" v-model="period.start" :label="`休息时段 ${index + 1} 开始`" style="width: 120px" />
+        <span class="field-hint">至</span>
+        <DateTimeInput type="time" v-model="period.end" :label="`休息时段 ${index + 1} 结束`" style="width: 120px" />
+        <button
+          type="button"
+          class="rest-remove"
+          title="移除这个时段"
+          :aria-label="`移除休息时段 ${index + 1}`"
+          @click="draft.restPeriods.splice(index, 1)"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17" /></svg>
+        </button>
+      </span>
+      <button
+        v-if="draft.restPeriods.length < MAX_REST_PERIODS"
+        type="button"
+        class="button secondary rest-add"
+        @click="draft.restPeriods.push(nextRestPeriod(draft.restPeriods))"
+      >
+        添加时段
+      </button>
+      <span class="field-hint">{{ draft.restPeriods.length ? REST_PERIODS_HINT : "例如午休 12:00 至 14:00，可以加多段" }}</span>
+    </div>
   </template>
   <template v-else-if="draft.mode === 'DAILY'">
     <label class="field-label">每天</label>
@@ -140,10 +167,14 @@ import { errorMessage } from "../format";
 import { LUNAR_DAY_OPTIONS, LUNAR_MONTH_OPTIONS } from "../lunar";
 import {
   MAX_MONTH_INTERVAL,
+  MAX_REST_PERIODS,
   MAX_WEEK_INTERVAL,
+  REST_PERIODS_HINT,
   MIN_REPEAT_INTERVAL,
   advanceDayChoices,
+  draftHasRest,
   draftWorkdayOnly,
+  nextRestPeriod,
   buildRecurringPayload,
   formatMonthEndWorkdayHint,
   formatTriggerPreview,
@@ -211,7 +242,7 @@ const refreshPreview = async () => {
   previewText.value = "";
   previewError.value = "";
   if (
-    !(usesRepeatOptions(props.draft.mode) || draftWorkdayOnly(props.draft)) ||
+    !(usesRepeatOptions(props.draft.mode) || draftWorkdayOnly(props.draft) || draftHasRest(props.draft)) ||
     validateRecurringDraft(props.draft)
   ) {
     return;
@@ -245,6 +276,48 @@ onBeforeUnmount(() => {
 <style scoped>
 .recurring-preview {
   flex-basis: 100%;
+}
+
+.rest-periods {
+  flex-basis: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+}
+
+.rest-period {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.rest-remove {
+  width: 24px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-faint);
+  cursor: pointer;
+}
+
+.rest-remove:hover {
+  background: var(--danger-soft);
+  color: var(--danger-text);
+}
+
+.rest-remove svg {
+  width: 13px;
+  height: 13px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
 }
 
 /* 与 .field-label / .field-hint 同级的字号，避免复选框文字比周围控件大一号（v3.2.4）。 */

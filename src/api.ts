@@ -424,6 +424,16 @@ export const api = {
   async applyQuickAddShortcut(): Promise<void> {
     return invoke("apply_quick_add_shortcut");
   },
+  /** 按所选大小显示几秒提醒弹窗示例（v3.2.19）。 */
+  async previewNotificationPopup(scale: number, screen: string): Promise<void> {
+    return invoke("preview_notification_popup", { scale, screen });
+  },
+  async endNotificationPreview(): Promise<void> {
+    return invoke("end_notification_preview");
+  },
+  async isNotificationPreviewing(): Promise<boolean> {
+    return invoke("is_notification_previewing");
+  },
   async previewAttention(payload: {
     effect: AttentionEffect;
     untilHandled: boolean;

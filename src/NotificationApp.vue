@@ -177,6 +177,22 @@
         <button class="button" type="button" @click="openChat(null)">查看</button>
       </div>
     </div>
+
+    <!-- 设置中预览弹窗大小（v3.2.19）：示例内容，几秒后自动收起，点一下立即收起。 -->
+    <div v-else-if="previewing" class="notification-window is-preview" role="status" title="点击收起" @click="endPreview">
+      <div class="notification-header">
+        <div class="notification-title">
+          <span class="notification-pulse-dot" aria-hidden="true"></span>
+          <span class="notification-kind">任务提醒</span>
+        </div>
+      </div>
+      <div class="notification-body">这是提醒弹窗的大小预览，文字与按钮会一起缩放</div>
+      <div class="notification-meta"><span class="notification-meta-text">几秒后自动收起，不写提醒记录</span></div>
+      <div class="notification-actions">
+        <button class="button secondary" type="button">知道了</button>
+        <button class="button" type="button">稍后提醒</button>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -235,6 +251,22 @@ let unlistenChatDigest: (() => void) | null = null;
 const chatDigest = ref<ChatDigestView | null>(null);
 const chatUnread = computed(() => (chatDigest.value?.items.length ? chatDigest.value.totalMessages : 0));
 const chatCardVisible = computed(() => Boolean(chatDigest.value?.popup && chatDigest.value.items.length));
+// 设置中的弹窗大小预览（v3.2.19）：窗口的显示、大小与收起都由后端负责。
+const previewing = ref(false);
+let unlistenPreview: (() => void) | null = null;
+const startPreview = async () => {
+  previewing.value = true;
+  await loadNotificationSettings();
+  await applyThemeByMode();
+};
+const endPreview = async () => {
+  try {
+    await api.endNotificationPreview();
+  } catch (error) {
+    console.error("[notification] 结束预览失败", error);
+  }
+};
+
 const moreConversations = computed(() =>
   chatDigest.value ? Math.max(0, chatDigest.value.totalConversations - chatDigest.value.items.length) : 0
 );
@@ -596,7 +628,7 @@ const hide = async () => {
   stopAutoClose();
   stopElapsedTicker();
   stopThemePolling();
-  if (appWindow) {
+  if (appWindow && !previewing.value) {
     await appWindow.hide();
   }
 };
@@ -816,6 +848,15 @@ onMounted(async () => {
   await loadNotificationSettings();
   await applyThemeByMode();
   try {
+    unlistenPreview = await listen<boolean>("notification-preview", event => {
+      if (event.payload) void startPreview();
+      else previewing.value = false;
+    });
+    if (await api.isNotificationPreviewing()) previewing.value = true;
+  } catch (error) {
+    console.error("[notification] 读取弹窗预览状态失败", error);
+  }
+  try {
     chatDigest.value = await api.chatAlertSnapshot();
   } catch (error) {
     console.error("[notification] 读取聊天新消息失败", error);
@@ -879,6 +920,7 @@ onBeforeUnmount(() => {
   }
   unlistenNudge?.();
   unlistenChatDigest?.();
+  unlistenPreview?.();
   unlistenSettings?.();
   if (nudgeTimer !== null) {
     clearTimeout(nudgeTimer);

@@ -1,7 +1,7 @@
 // 循环提醒的规则展示、表单草稿、校验与提交载荷，新建与编辑共用。
 import { lunarDayName, lunarMonthName, lunarYearOf } from "./lunar";
 import { normalizeTags } from "./tasks";
-import type { RecurringMode, RecurringTask, RepeatOptions } from "./types";
+import type { RecurringMode, RecurringTask, RepeatOptions, RestPeriod } from "./types";
 import {
   WEEKDAY_MASK_ALL,
   WEEKDAY_MASK_WORKDAYS,
@@ -63,7 +63,34 @@ const RULE_OPTION_KEYS = [
   "sinceYear",
   "workdayOnly",
   "todoOnTrigger",
+  "restPeriods",
 ];
+
+/** 休息时段（v3.2.19）最多几段，与后端 `recurrence::rest::MAX_REST_PERIODS` 一致。 */
+export const MAX_REST_PERIODS = 6;
+
+export const REST_PERIODS_HINT = "落在休息时段的提醒直接跳过，结束后不补，其余仍按原来的间隔";
+
+const DEFAULT_REST_PERIODS: RestPeriod[] = [
+  { start: "12:00", end: "14:00" },
+  { start: "18:00", end: "19:00" },
+  { start: "22:00", end: "08:00" },
+];
+
+/** 点“添加时段”时的初始值：依次给出午休、晚饭、夜间中还没用过的。 */
+export const nextRestPeriod = (current: RestPeriod[]): RestPeriod => ({
+  ...(DEFAULT_REST_PERIODS.find(item => !current.some(period => period.start === item.start)) ?? DEFAULT_REST_PERIODS[0]),
+});
+
+/** 从附加参数中读出休息时段，格式不对的忽略。 */
+export const restPeriodsOf = (options?: RepeatOptions | null): RestPeriod[] =>
+  (Array.isArray(options?.restPeriods) ? options.restPeriods : [])
+    .filter(item => typeof item?.start === "string" && typeof item?.end === "string")
+    .map(item => ({ start: item.start.slice(0, 5), end: item.end.slice(0, 5) }));
+
+/** 如“12:00 - 14:00、18:00 - 19:00 不提醒”，没有时为空；与后端 `describe_rest` 一致。 */
+export const formatRestPeriods = (periods: RestPeriod[]) =>
+  periods.length ? `${periods.map(item => `${item.start} - ${item.end}`).join("、")} 不提醒` : "";
 
 /**
  * 可以勾选“仅法定工作日生效”（v3.2.3）的模式：除法定工作日、每月最后一个工作日（本身已按工作日计算）
@@ -324,7 +351,8 @@ const formatBaseRule = (task: RecurringTask) => {
     case "INTERVAL_RANGE": {
       const start = task.startTime || "00:00";
       const end = task.endTime || "23:59";
-      return `每 ${task.intervalMinutes} 分钟（${start} - ${end}）`;
+      const rest = formatRestPeriods(restPeriodsOf(task.repeatOptions));
+      return `每 ${task.intervalMinutes} 分钟（${start} - ${end}${rest ? `，${rest}` : ""}）`;
     }
     default:
       return `不支持的循环模式（${task.repeatMode}），请升级应用`;
@@ -446,6 +474,8 @@ export interface RecurringDraft {
   workdayOnly: boolean;
   /** 到点生成便签待办（v3.2.8）；切到不支持的模式时保留勾选，提交时不写入。 */
   todoOnTrigger: boolean;
+  /** 区间间隔的休息时段（v3.2.19）；切到其他模式时保留，提交时不写入。 */
+  restPeriods: RestPeriod[];
   /** 编辑时原有的附加参数：提交时保留其中本版本不管理的键。 */
   baseOptions: RepeatOptions | null;
 }
@@ -529,6 +559,7 @@ export const createRecurringDraft = (now = new Date()): RecurringDraft => ({
   sinceYear: null,
   workdayOnly: false,
   todoOnTrigger: false,
+  restPeriods: [],
   baseOptions: null,
 });
 
@@ -567,6 +598,7 @@ export const draftFromRecurringTask = (task: RecurringTask, now = new Date()): R
   sinceYear: optionNumber(options, "sinceYear"),
   workdayOnly: options.workdayOnly === true,
   todoOnTrigger: options.todoOnTrigger === true,
+  restPeriods: restPeriodsOf(options),
   baseOptions: task.repeatOptions ? { ...task.repeatOptions } : null,
   };
 };
@@ -611,9 +643,16 @@ export const draftWorkdayOnly = (draft: RecurringDraft) => draft.workdayOnly && 
 /** 草稿是否勾选了“到点生成便签待办”且本模式支持（v3.2.8）。 */
 export const draftTodoOnTrigger = (draft: RecurringDraft) => draft.todoOnTrigger && supportsTodoOnTrigger(draft.mode);
 
-/** 草稿是否用到附加参数（新模式、设置了提前提醒、仅法定工作日或生成待办）。 */
+/** 草稿设置了休息时段且本模式支持（v3.2.19）。 */
+export const draftHasRest = (draft: RecurringDraft) => draft.mode === "INTERVAL_RANGE" && draft.restPeriods.length > 0;
+
+/** 草稿是否用到附加参数（新模式、设置了提前提醒、仅法定工作日、生成待办或休息时段）。 */
 const needsRepeatOptions = (draft: RecurringDraft) =>
-  usesRepeatOptions(draft.mode) || effectiveAdvanceDays(draft) > 0 || draftWorkdayOnly(draft) || draftTodoOnTrigger(draft);
+  usesRepeatOptions(draft.mode) ||
+  effectiveAdvanceDays(draft) > 0 ||
+  draftWorkdayOnly(draft) ||
+  draftTodoOnTrigger(draft) ||
+  draftHasRest(draft);
 
 /** 保存前的校验：在草稿校验之外，云端服务端不支持附加参数时不能保存新模式。 */
 export const validateRecurringForSave = (draft: RecurringDraft, repeatOptionsSupported: boolean): string | null =>
@@ -629,7 +668,9 @@ const validateRecurringRule = (draft: RecurringDraft): string | null => {
       if (draft.startTime && draft.endTime && draft.startTime > draft.endTime) {
         return "开始时间不能晚于结束时间";
       }
-      return null;
+      if (draft.restPeriods.some(item => !item.start || !item.end)) return "请填写休息时段的开始和结束时间";
+      if (draft.restPeriods.some(item => item.start === item.end)) return "休息时段的开始和结束不能相同";
+      return draft.restPeriods.length > MAX_REST_PERIODS ? `休息时段最多 ${MAX_REST_PERIODS} 段` : null;
     case "DAILY":
       return draft.scheduleTime ? null : "每日模式需要选择触发时间";
     case "WEEKLY":
@@ -721,6 +762,7 @@ const buildRepeatOptions = (draft: RecurringDraft): RepeatOptions | null => {
   if (advance) options.advanceDays = advance;
   if (draftWorkdayOnly(draft)) options.workdayOnly = true;
   if (draftTodoOnTrigger(draft)) options.todoOnTrigger = true;
+  if (draftHasRest(draft)) options.restPeriods = draft.restPeriods.map(item => ({ ...item }));
   return Object.keys(options).length ? options : null;
 };
 

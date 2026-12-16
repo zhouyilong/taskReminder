@@ -129,13 +129,10 @@ test("聊天：发送文件与图片，图片可放大，Esc 先关预览再隐�
 
   // 超过上限的不发送并提示。
   await setPickFiles(page, [{ path: "C:/big.png", name: "big.png", size: 11 * 1024 * 1024 }]);
-  const messages: string[] = [];
-  page.once("dialog", dialog => {
-    messages.push(dialog.message());
-    void dialog.dismiss();
-  });
   await page.getByRole("button", { name: "添加图片" }).click();
-  await expect.poll(() => messages[0] ?? "").toContain("图片不能超过 10.0 MB");
+  await expect
+    .poll(async () => String((await invokeCalls(page, "plugin:dialog|message"))[0]?.args.message ?? ""))
+    .toContain("图片不能超过 10.0 MB");
 
   await setPickFiles(page, [{ path: "C:/pics/截图.png", name: "截图.png", size: 4096 }]);
   await page.getByRole("button", { name: "添加图片" }).click();

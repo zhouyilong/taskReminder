@@ -5,7 +5,7 @@ use tauri::{Emitter, State};
 use crate::commands::{into_api, ApiResult};
 use crate::models::AppSettings;
 use crate::state::AppState;
-use crate::{autostart, shortcuts};
+use crate::{autostart, scheduler, shortcuts};
 
 const STICKY_NOTE_MIN_OPACITY: f64 = 0.3;
 const STICKY_NOTE_MAX_OPACITY: f64 = 1.0;
@@ -43,8 +43,16 @@ pub fn save_settings(
     sanitized_settings.window_opacity = normalize_window_opacity(sanitized_settings.window_opacity);
     let _ = app.emit("sticky-note-settings-updated", sanitized_settings.clone());
     let _ = app.emit("settings-updated", sanitized_settings);
-    // 关闭或调整勿扰时段后，立即弹出积压的提醒。
-    into_api(state.scheduler.release_quiet_hold())?;
+    // 弹窗正在显示时立即按新的大小调整（v3.2.19）。
+    scheduler::fit_popup(&app);
+    // 关闭或调整勿扰时段后，立即弹出积压的提醒。同步命令在主线程执行，
+    // 在这里直接建弹窗窗口会让 Windows 卡死，放到独立线程。
+    let scheduler = state.scheduler.clone();
+    std::thread::spawn(move || {
+        if let Err(err) = scheduler.release_quiet_hold() {
+            eprintln!("[settings] 弹出勿扰期间的提醒失败: {}", err);
+        }
+    });
     Ok(())
 }
 

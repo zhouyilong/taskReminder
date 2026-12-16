@@ -31,6 +31,15 @@ describe("labels", () => {
     expect(describeRepeatRule({ ...base, repeatMode: "INTERVAL_RANGE", startTime: "09:00" })).toBe(
       "每 60 分钟（09:00 - 23:59）"
     );
+    // v3.2.19：休息时段。
+    expect(
+      describeRepeatRule({
+        ...base,
+        repeatMode: "INTERVAL_RANGE",
+        startTime: "09:00",
+        repeatOptions: '{"restPeriods":[{"start":"12:00","end":"14:00"},{"start":"18:00","end":"19:00"}]}'
+      })
+    ).toBe("每 60 分钟（09:00 - 23:59，12:00 - 14:00、18:00 - 19:00 不提醒）");
     expect(describeRepeatRule({ ...base, repeatMode: "FUTURE" })).toBe("不支持的循环模式（FUTURE）");
   });
 

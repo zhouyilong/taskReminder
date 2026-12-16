@@ -1,5 +1,13 @@
 <template>
-  <Modal :open="settingsOpen" title="应用设置" size="wide" @close="settingsOpen = false" @confirm="saveSettings">
+  <Modal
+    :open="settingsOpen"
+    title="应用设置"
+    size="wide"
+    :busy="saving"
+    :error="saveError"
+    @close="settingsOpen = false"
+    @confirm="saveSettings"
+  >
     <div class="settings-layout">
       <nav class="settings-nav" role="tablist" aria-label="设置分类">
         <button
@@ -307,6 +315,33 @@
               </select>
               <span class="field-hint">显示在该屏幕右下角，避开任务栏</span>
             </div>
+            <!-- 弹窗大小（v3.2.19）：以默认大小为 100%，文字与按钮同比缩放。 -->
+            <div class="form-row compact">
+              <label for="notification-scale">提醒弹窗大小</label>
+              <input
+                id="notification-scale"
+                class="settings-range"
+                type="range"
+                :min="NOTIFICATION_SCALE_MIN"
+                :max="NOTIFICATION_SCALE_MAX"
+                step="10"
+                v-model.number="settingsDraft.notificationScale"
+                style="flex: 1"
+              />
+              <span class="tag">{{ settingsDraft.notificationScale }}%</span>
+              <button
+                v-if="settingsDraft.notificationScale !== NOTIFICATION_SCALE_DEFAULT"
+                type="button"
+                class="button secondary"
+                @click="settingsDraft.notificationScale = NOTIFICATION_SCALE_DEFAULT"
+              >
+                恢复默认
+              </button>
+              <button type="button" class="button secondary" title="按当前大小显示几秒示例弹窗" @click="handlePreviewPopup">预览弹窗</button>
+            </div>
+            <div v-if="popupPreviewError" class="form-row compact">
+              <span class="field-hint is-error">{{ popupPreviewError }}</span>
+            </div>
             <div class="form-row compact">
               <label>提醒弹窗主题</label>
               <select class="select" v-model="settingsDraft.notificationTheme">
@@ -579,6 +614,9 @@ import {
   ATTENTION_INTENSITY_MIN,
   ATTENTION_REPEAT_LIMIT_OPTIONS,
   ATTENTION_REPEAT_OPTIONS,
+  NOTIFICATION_SCALE_DEFAULT,
+  NOTIFICATION_SCALE_MAX,
+  NOTIFICATION_SCALE_MIN,
   NOTIFICATION_SCREEN_OPTIONS,
   attentionColorLabel,
   attentionEffectHint,
@@ -657,6 +695,10 @@ const handleProxyModeChange = async (mode: ProxyMode) => {
 };
 
 const { loadStatus: loadReviewStatus, saveReviewPrefs, openReview } = useReview();
+const saving = ref(false);
+const saveError = ref("");
+// 打开设置时的开机自启状态：没改就不再写一次系统自启项（可能被安全软件拦截）。
+let savedAutoStart = false;
 const reviewDraft = ref<ReviewPrefs>({ onFirstOpen: true, weekly: true, offworkTime: "", workdaysOnly: true });
 
 watch(settingsOpen, open => {
@@ -667,6 +709,9 @@ watch(settingsOpen, open => {
 });
 watch(settingsOpen, async open => {
   if (open) {
+    saveError.value = "";
+    popupPreviewError.value = "";
+    savedAutoStart = settingsDraft.autoStartEnabled;
     serverUrlInput.value = settingsDraft.cloudServerUrl || "";
     serverHint.value = "";
     serverHintError.value = false;
@@ -719,7 +764,8 @@ const handleManualSync = async () => {
 };
 
 const handleLogout = async () => {
-  if (!confirm("退出登录将吊销当前会话并清理本机账号缓存，确认退出？")) {
+  // 桌面端的 confirm 由对话框插件接管，返回 Promise；不等待的话会直接当成已确认。
+  if (!(await confirm("退出登录将吊销当前会话并清理本机账号缓存，确认退出？"))) {
     return;
   }
   try {
@@ -861,6 +907,15 @@ watch(
   () => [settingsDraft.attentionEffect, settingsDraft.attentionUntilHandled],
   () => (attentionPreviewError.value = "")
 );
+const popupPreviewError = ref("");
+const handlePreviewPopup = async () => {
+  popupPreviewError.value = "";
+  try {
+    await api.previewNotificationPopup(settingsDraft.notificationScale, settingsDraft.notificationScreen);
+  } catch (error) {
+    popupPreviewError.value = `预览失败：${errorMessage(error)}`;
+  }
+};
 const quietHoursHint = computed(() =>
   formatQuietHoursHint(settingsDraft.quietHoursStart, settingsDraft.quietHoursEnd)
 );
@@ -889,21 +944,61 @@ const handleShortcutKeydown = (event: KeyboardEvent, field: ShortcutField) => {
   target?.blur();
 };
 
+// 保存（v3.2.19 重写）：任何一步失败都在按钮旁写明原因。主体没保存成功时停在原处；
+// 主体已保存、附带的几步（快捷键、开机自启、回顾）失败时列出来，其余照常生效。
 const saveSettings = async () => {
-  settingsDraft.windowOpacity = windowOpacity.value;
-  settingsDraft.stickyNoteOpacity = stickyNoteOpacity.value;
-  await api.saveSettings({ ...settingsDraft });
-  if (!(await applyQuickAddShortcut())) {
-    alert(`设置已保存，但${quickAddShortcutError.value}`);
+  if (saving.value) return;
+  saveError.value = "";
+  if (!Number.isInteger(settingsDraft.snoozeMinutes) || settingsDraft.snoozeMinutes < 1) {
+    settingsTab.value = "reminder";
+    saveError.value = "“稍后提醒分钟数”需为不小于 1 的整数";
+    return;
   }
-  await api.setAutoStart(settingsDraft.autoStartEnabled);
+  saving.value = true;
   try {
-    await saveReviewPrefs({ ...reviewDraft.value });
-  } catch (error) {
-    alert(`回顾设置保存失败：${errorMessage(error)}`);
+    settingsDraft.windowOpacity = windowOpacity.value;
+    settingsDraft.stickyNoteOpacity = stickyNoteOpacity.value;
+    const autoStart = settingsDraft.autoStartEnabled;
+    try {
+      // 自启项由后面单独的一步写入，失败时不能先记成已开启。
+      await api.saveSettings({ ...settingsDraft, autoStartEnabled: savedAutoStart });
+    } catch (error) {
+      saveError.value = `保存失败：${errorMessage(error)}`;
+      return;
+    }
+    const failures: string[] = [];
+    // 已经提示过的同一个快捷键冲突不再拦着不关（原因仍显示在“快捷键”分页）。
+    const knownShortcutError = quickAddShortcutError.value;
+    if (!(await applyQuickAddShortcut()) && quickAddShortcutError.value !== knownShortcutError) {
+      failures.push(quickAddShortcutError.value);
+    }
+    if (autoStart !== savedAutoStart) {
+      try {
+        await api.setAutoStart(autoStart);
+        savedAutoStart = autoStart;
+      } catch (error) {
+        settingsDraft.autoStartEnabled = savedAutoStart;
+        failures.push(`开机自启修改失败（可能被安全软件拦截）：${errorMessage(error)}`);
+      }
+    }
+    try {
+      await saveReviewPrefs({ ...reviewDraft.value });
+    } catch (error) {
+      failures.push(`回顾设置保存失败：${errorMessage(error)}`);
+    }
+    if (failures.length) {
+      saveError.value = `其他设置已保存，但${failures.join("；")}`;
+      return;
+    }
+    settingsOpen.value = false;
+  } finally {
+    saving.value = false;
   }
-  settingsOpen.value = false;
-  await refreshCloudStatus();
+  try {
+    await refreshCloudStatus();
+  } catch (error) {
+    console.error("[settings] 刷新云端状态失败", error);
+  }
 };
 </script>
 

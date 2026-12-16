@@ -19,8 +19,9 @@
           <slot />
         </div>
         <div v-if="!hideFooter" class="modal-actions">
+          <span v-if="error" class="field-hint is-error modal-error" role="alert">{{ error }}</span>
           <button class="button secondary" type="button" @click="onClose">取消</button>
-          <button class="button" type="button" @click="onConfirm">确认</button>
+          <button class="button" type="button" :disabled="busy" @click="onConfirm">{{ busy ? "保存中…" : "确认" }}</button>
         </div>
       </div>
     </div>
@@ -35,6 +36,10 @@ const props = defineProps<{
   title: string;
   showDelete?: boolean;
   hideFooter?: boolean;
+  /** 确认的操作进行中：按钮不可点并显示“保存中…”（v3.2.19）。 */
+  busy?: boolean;
+  /** 显示在按钮左侧的错误（v3.2.19）。 */
+  error?: string;
   /** `wide`：宽内容（管理列表），宽度随窗口伸缩，小窗口下贴边显示。 */
   size?: "default" | "wide";
 }>();
