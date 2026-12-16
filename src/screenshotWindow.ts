@@ -1,5 +1,6 @@
 import { createApp } from "vue";
 import { api } from "./api";
+import { errorMessage } from "./format";
 import { safeStorage } from "./safeStorage";
 import "./styles.css";
 
@@ -17,8 +18,8 @@ const bootstrap = async () => {
   createApp(App).mount("#screenshot");
 };
 
-// 截图窗口铺满屏幕，出错时不能留在那里挡住桌面：直接取消。
+// 截图窗口铺满屏幕，出错时不能留在那里挡住桌面：交给后端关掉。
 void bootstrap().catch(error => {
   console.error("[screenshot] 初始化失败", error);
-  void api.screenshotCancel();
+  void api.screenshotFailed(`打开截图页面失败：${errorMessage(error)}`);
 });

@@ -74,7 +74,7 @@
   - `focus.rs`（专注计时，v3.2.2）、`review.rs`（下班时间触发回顾，v3.2.2）。
   - `local_api/`（本地接口，v3.2.3）：`mod.rs`（服务启停、令牌、最近调用与 `logs/local-api.log`）、`http.rs`（前置校验、REST、MCP）、`tools.rs`（工具定义、权限与执行，`Backend` 抽象便于单测）、`backend.rs`（调用界面同款 Tauri 命令）、`query.rs`（搜索、筛选、日程等纯函数）、`inventory*.rs`（物品收纳工具，v3.2.10）、`reading.rs` / `reading_query.rs`（阅读成长工具与纯函数，v3.2.15）。
   - `updater/`（`mod.rs` 状态与后台检查、`client.rs` 查询与下载、`cache.rs` 安装包缓存、`installer.rs` 安装辅助进程，v3.0.2）。
-  - `windows/`（`mod.rs`、`main_window.rs`、`standalone.rs`（独立聊天与工作台应用窗口）、`sticky.rs`、`placement.rs`、`todo_sticky.rs`）、`quick_add.rs`、`tray.rs`、`shortcuts.rs`、`autostart.rs`、`single_instance.rs`、`paths.rs`、`backup.rs`、`maintenance.rs`。
+  - `windows/`（`mod.rs`、`main_window.rs`、`standalone.rs`（独立聊天与工作台应用窗口）、`sticky.rs`、`placement.rs`、`todo_sticky.rs`）、`quick_add.rs`、`tray.rs`、`shortcuts.rs`、`autostart.rs`、`single_instance.rs`、`paths.rs`、`diagnostics.rs`（诊断日志）、`backup.rs`、`maintenance.rs`。
   - `holidays.rs` / `holiday_update.rs` 与 `src-tauri/data/holidays-cn.json`（法定节假日与调休）。
 - **打包与资源**：
   - `src-tauri/capabilities/default.json`：窗口权限定义。
@@ -341,7 +341,7 @@
 - **独立聊天窗口（v3.2.11）**：标签 `chat`，由聊天页“独立窗口”或托盘“打开独立聊天”打开。关闭只是隐藏（`windows::handle_window_event`），以保留草稿与正在进行的上传；改动 `ChatView` 时两个窗口都要验证。附件草稿只在内存中，按会话保存，切换账号即清除。
 - **左栏收起（v3.2.15）**：`ChatView` 的 `chatAsideCollapsed`（本机，主窗口与独立聊天窗口经 `storage` 事件同步）；收起后为头像窄栏 `.chat-rail`（未读角标 `.chat-unread.is-corner`）。`Ctrl+B` 只在聊天页的监听里处理（不进全局快捷键，避免和编辑器加粗冲突）；`Ctrl+F` 先经视图级 `search` 事件让收起的左栏展开再聚焦（打开会话时 `Ctrl+F` 仍是 `ChatThread` 的搜索聊天记录）；容器宽度 ≤ 690px 的单栏布局不收起。
 - **头像（v3.2.16）**：健康接口 `chatFeatures` 含 `chat.avatars` 才显示入口。客户端裁成 256 × 256 JPEG 再传（`PUT /chat/avatar`、`PUT /chat/conversations/{id}/avatar`，请求体为原始字节，≤ 256 KB，只收 WebP / JPEG / PNG），内容存 MySQL `chat_avatars`（按 SHA-256 去重，不占文件卷）；换掉、移除、删账号时须在同一事务里清引用后调 `avatars::release`。消息不带头像，前端用 `useChat().avatars` 按发送人取。群头像只有群主能改，会发系统消息。
-- **截图（v3.2.16）**：仅 Windows（`screenshot::supported`，不支持时不显示入口、不注册快捷键）。先截屏再开窗口，`ScreenshotService` 同时只有一个会话；发起、建窗口都须在后台线程。任何结束路径都经 `close()`（关窗口、丢弃画面、恢复为截图隐藏的窗口），页面 10 秒没准备好自动取消。完成后写剪贴板，有发起窗口时发 `screenshot-finished`，由 `ChatThread` 经 `screenshot_take` 取图放进草稿（不直接发送）。全局快捷键 `settings.screenshot_shortcut`（默认 `CommandOrControl+Alt+X`）：聊天在最前面且打开了会话时放进草稿，否则只复制。前端坐标一律用画面物理像素。
+- **截图（v3.2.16）**：仅 Windows（`screenshot::supported`，不支持时不显示入口、不注册快捷键）。先截屏再开窗口，`ScreenshotService` 同时只有一个会话；发起、建窗口都须在后台线程。任何结束路径都经 `close(原因)`（关窗口、丢弃画面、恢复为截图隐藏的窗口）。某块屏幕截取、建窗口、页面出错（`screenshot_failed`）或 10 秒没准备好时只经 `drop_shot` / `fail` 放弃这一块，全部失败才结束并弹出系统提示；页面出错不要调 `screenshot_cancel`。每一步写 `<数据目录>/logs/screenshot.log`（只记状态与错误），新增诊断日志一律用 `diagnostics::append`。完成后写剪贴板，有发起窗口时发 `screenshot-finished`，由 `ChatThread` 经 `screenshot_take` 取图放进草稿（不直接发送）。全局快捷键 `settings.screenshot_shortcut`（默认 `CommandOrControl+Alt+X`）：聊天在最前面且打开了会话时放进草稿，否则只复制。前端坐标一律用画面物理像素。
 - **托盘闪动（v3.2.17）**：只经 `tray_flash::update(choose(…))` 切换，`choose` 决定闪什么（聊天的发送人 / 群头像优先，其次未处理提醒的应用图标；勿扰时段不因提醒闪）；其他代码不要直接改托盘图标，`tray::refresh` 会重新判断。“空白”帧必须用 `blank_pixels`（每像素透明度 1/255）：透明度全为 0 的图标会被 Windows 画成两条黑色竖块。
 - **滚动截图（v3.2.17）**：从截图选区开始，截图窗口只留遮罩与边框（边框在选区外 1 像素），按钮在不抢焦点、不会被截到的面板窗口里。拼接规则只改 `stitch.rs` 并补单测：对不上时返回 `Lost`，不要硬拼。期间临时占用全局 `Esc`，结束路径仍一律经 `close()`。
 - **特效（v3.2.17）**：由 `useChat().liveMessage`（刚到达或刚发出的消息，不含历史与补拉）触发，`ChatThread` 按消息 ID 去重；新特效在 `chatEffects.ts` 加触发规则，遵守开关 `chatEffects` 与 `prefers-reduced-motion`。

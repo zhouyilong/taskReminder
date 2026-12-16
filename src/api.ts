@@ -751,6 +751,14 @@ export const api = {
   async screenshotReady(): Promise<void> {
     return invoke("screenshot_ready");
   },
+  /** 写进诊断日志 `logs/screenshot.log`。 */
+  async screenshotLog(message: string): Promise<void> {
+    return invoke("screenshot_log", { message });
+  },
+  /** 本窗口出错：后端只放弃这块屏幕，全部失败才结束截图并提示。 */
+  async screenshotFailed(message: string): Promise<void> {
+    return invoke("screenshot_failed", { message });
+  },
   async screenshotCancel(): Promise<void> {
     return invoke("screenshot_cancel");
   },

@@ -4,6 +4,9 @@
 //! 滚动截图（v3.2.17）见 `scroll.rs`（过程）与 `stitch.rs`（拼接）。
 //!
 //! 画面只在内存里，截图结束立即丢弃；只有用户点“保存”才写文件。
+//!
+//! 某块屏幕截取、建窗口或页面出错时只放弃这一块，全部失败才结束并提示用户；
+//! 每一步写一行到 `<数据目录>/logs/screenshot.log`（只记状态与错误，不含画面）。
 
 mod capture;
 mod scroll;
@@ -11,7 +14,7 @@ mod stitch;
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl};
@@ -31,8 +34,9 @@ pub const FINISHED_EVENT: &str = "screenshot-finished";
 const CANCEL_KEY: &str = "Escape";
 /// 隐藏自己的窗口后等系统的淡出动画播完再截屏。
 const HIDE_SETTLE: Duration = Duration::from_millis(260);
-/// 截图页面这么久还没准备好就放弃，避免隐藏了的窗口回不来。
+/// 截图页面这么久还没准备好就放弃那块屏幕，避免隐藏了的窗口回不来。
 const READY_TIMEOUT: Duration = Duration::from_secs(10);
+const LOG_FILE: &str = "screenshot.log";
 
 pub fn supported() -> bool {
     cfg!(target_os = "windows")
@@ -45,6 +49,11 @@ pub struct LocalRect {
     pub y: i32,
     pub width: i32,
     pub height: i32,
+}
+
+/// 滚动截图面板的窗口标签。
+fn panel_label(id: u64) -> String {
+    format!("{LABEL_PREFIX}scroll-{id}")
 }
 
 /// 窗口在某块屏幕内的部分；完全不在这块屏幕上时为空。
@@ -94,13 +103,52 @@ struct Session {
     target: Option<String>,
     /// 为截图而隐藏的窗口，结束时恢复。
     hidden: Option<String>,
-    /// 正在截屏、还没有画面时为空。
+    /// 还有效的屏幕：出错的会去掉。正在截屏、还没有画面时为空。
     shots: Vec<Arc<Shot>>,
     /// 鼠标所在屏幕的截图窗口，准备好后取得焦点。
     primary: Option<String>,
-    ready: bool,
+    /// 已经显示出来的截图窗口。
+    ready: Vec<String>,
+    started: Instant,
     /// 正在进行的滚动截图。
     scroll: Option<ScrollCapture>,
+}
+
+/// 放弃一块屏幕之后的情况。
+#[derive(Debug, PartialEq, Eq)]
+enum Dropped {
+    /// 不是当前会话的屏幕，或已经放弃过。
+    Unknown,
+    /// 还有其他屏幕；带标签时由这个已显示的窗口接手焦点。
+    Remaining(Option<String>),
+    /// 没有可用的屏幕了。
+    Last,
+}
+
+impl Session {
+    fn has(&self, label: &str) -> bool {
+        self.shots.iter().any(|shot| shot.label == label)
+    }
+
+    fn drop_shot(&mut self, label: &str) -> Dropped {
+        if !self.has(label) {
+            return Dropped::Unknown;
+        }
+        self.shots.retain(|shot| shot.label != label);
+        self.ready.retain(|ready| ready != label);
+        if self.shots.is_empty() {
+            return Dropped::Last;
+        }
+        if self.primary.as_deref() != Some(label) {
+            return Dropped::Remaining(None);
+        }
+        // 优先交给已经显示的；都还没显示时，由第一块在准备好时取得焦点。
+        let shown = self.ready.first().cloned();
+        self.primary = shown
+            .clone()
+            .or_else(|| self.shots.first().map(|shot| shot.label.clone()));
+        Dropped::Remaining(shown)
+    }
 }
 
 /// 已完成、等发起窗口取走的 PNG。
@@ -141,7 +189,10 @@ impl ScreenshotService {
         let hidden = target.clone().filter(|_| hide_target);
         let id = {
             let mut session = self.lock();
-            if session.is_some() {
+            if let Some(current) = session.as_ref() {
+                let id = current.id;
+                drop(session);
+                self.log(&format!("#{id} 还在进行，忽略这次截图"));
                 return Ok(());
             }
             let id = self.next_id.fetch_add(1, Ordering::SeqCst);
@@ -151,16 +202,39 @@ impl ScreenshotService {
                 hidden: hidden.clone(),
                 shots: Vec::new(),
                 primary: None,
-                ready: false,
+                ready: Vec::new(),
+                started: Instant::now(),
                 scroll: None,
             });
             id
         };
+        self.log(&format!(
+            "#{id} 开始：v{} WebView2 {} 来源={} 隐藏窗口={}",
+            env!("CARGO_PKG_VERSION"),
+            tauri::webview_version().unwrap_or_else(|e| format!("未知（{e}）")),
+            target.as_deref().unwrap_or("快捷键"),
+            hidden.is_some(),
+        ));
         let opened = self.capture_and_open(id, target.is_some(), hidden.as_deref());
-        if opened.is_err() {
-            self.close();
+        if let Err(err) = &opened {
+            self.close(&format!("失败：{err}"));
         }
         opened
+    }
+
+    fn log(&self, message: &str) {
+        crate::diagnostics::append(&self.app, LOG_FILE, message);
+    }
+
+    /// 截图窗口页面写的诊断信息。
+    pub fn log_page(&self, label: &str, message: &str) {
+        // 页面内容不可信：限制长度、去掉换行。
+        let message: String = message
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(500)
+            .collect();
+        self.log(&format!("{label} 页面：{message}"));
     }
 
     fn capture_and_open(
@@ -178,14 +252,47 @@ impl ScreenshotService {
             .available_monitors()
             .map_err(|e| AppError::System(e.to_string()))?;
         let windows = capture::visible_windows();
-        let mut shots = Vec::new();
+        let mut shots: Vec<Arc<Shot>> = Vec::new();
+        let mut last_error = None;
         for (index, monitor) in monitors.iter().enumerate() {
             let (position, size) = (monitor.position(), monitor.size());
             let bounds = PhysRect::new(position.x, position.y, size.width, size.height);
+            let label = format!("{}{}-{}", LABEL_PREFIX, id, index);
+            let screen = format!(
+                "{label} 屏幕 {},{} {}x{} 缩放 {}",
+                bounds.x,
+                bounds.y,
+                bounds.width,
+                bounds.height,
+                monitor.scale_factor()
+            );
+            // 远程控制软件的镜像显示器与真实屏幕完全重合，不重复开窗口。
+            if shots.iter().any(|shot| shot.bounds == bounds) {
+                self.log(&format!("{screen}：与其他屏幕重合，跳过"));
+                continue;
+            }
+            let began = Instant::now();
+            let frame = match capture::capture(bounds) {
+                Ok(frame) => frame,
+                Err(err) => {
+                    self.log(&format!("{screen}：{err}"));
+                    last_error = Some(err);
+                    continue;
+                }
+            };
+            self.log(&format!(
+                "{screen}：已截取 {} ms{}",
+                began.elapsed().as_millis(),
+                if frame.is_black() {
+                    "，画面全黑"
+                } else {
+                    ""
+                }
+            ));
             shots.push(Arc::new(Shot {
-                label: format!("{}{}-{}", LABEL_PREFIX, id, index),
+                label,
                 bounds,
-                frame: capture::capture(bounds)?,
+                frame,
                 windows: windows
                     .iter()
                     .filter_map(|rect| clip_to(&bounds, rect))
@@ -200,8 +307,10 @@ impl ScreenshotService {
                     .find(|shot| contains(&shot.bounds, cursor.x, cursor.y))
             })
             .or_else(|| shots.first())
-            .map(|shot| shot.label.clone())
-            .ok_or_else(|| AppError::System("没有找到屏幕".to_string()))?;
+            .map(|shot| shot.label.clone());
+        let Some(primary) = primary else {
+            return Err(last_error.unwrap_or_else(|| AppError::System("没有找到屏幕".to_string())));
+        };
         {
             let mut session = self.lock();
             let Some(session) = session.as_mut().filter(|s| s.id == id) else {
@@ -211,6 +320,7 @@ impl ScreenshotService {
             session.primary = Some(primary);
         }
         for (index, shot) in shots.iter().enumerate() {
+            let began = Instant::now();
             let opened = self.open_window(index, shot, insert);
             // 创建窗口期间已经取消：关掉刚创建的这个，不再继续。
             if self.lock().as_ref().is_none_or(|s| s.id != id) {
@@ -219,7 +329,16 @@ impl ScreenshotService {
                 }
                 return Ok(());
             }
-            opened?;
+            let elapsed = began.elapsed().as_millis();
+            let Err(err) = opened else {
+                self.log(&format!("{} 已创建窗口 {elapsed} ms", shot.label));
+                continue;
+            };
+            self.log(&format!("{} 创建窗口失败 {elapsed} ms：{err}", shot.label));
+            // 这次失败由调用方提示，不经 `fail`，避免提示两次。
+            if self.drop_shot(&shot.label) == Dropped::Last {
+                return Err(err);
+            }
         }
         self.watch_ready(id);
         Ok(())
@@ -263,15 +382,69 @@ impl ScreenshotService {
         let service = self.clone();
         std::thread::spawn(move || {
             std::thread::sleep(READY_TIMEOUT);
-            let stuck = service
+            let stuck: Vec<String> = service
                 .lock()
                 .as_ref()
-                .is_some_and(|s| s.id == id && !s.ready);
-            if stuck {
-                eprintln!("[screenshot] 截图页面没有准备好，已取消");
-                service.close();
+                .filter(|s| s.id == id)
+                .map(|s| {
+                    s.shots
+                        .iter()
+                        .map(|shot| shot.label.clone())
+                        .filter(|label| !s.ready.contains(label))
+                        .collect()
+                })
+                .unwrap_or_default();
+            for label in stuck {
+                service.fail(&label, "截图页面没有响应");
             }
         });
+    }
+
+    /// 去掉一块出错的屏幕并关掉它的窗口，必要时把焦点交给另一块。
+    fn drop_shot(&self, label: &str) -> Dropped {
+        let dropped = self
+            .lock()
+            .as_mut()
+            .map_or(Dropped::Unknown, |session| session.drop_shot(label));
+        if let Dropped::Remaining(focus) = &dropped {
+            if let Some(window) = self.app.get_webview_window(label) {
+                let _ = window.destroy();
+            }
+            if let Some(window) = focus
+                .as_deref()
+                .and_then(|label| self.app.get_webview_window(label))
+            {
+                let _ = window.set_focus();
+            }
+        }
+        dropped
+    }
+
+    /// 截图页面出错或没有响应：放弃这块屏幕；没有可用的屏幕（或出错的是滚动截图面板）时
+    /// 结束截图并提示用户。
+    pub fn fail(&self, label: &str, reason: &str) {
+        self.log(&format!("{label} 失败：{reason}"));
+        let panel = self
+            .lock()
+            .as_ref()
+            .is_some_and(|s| s.scroll.is_some() && label == panel_label(s.id));
+        if panel || self.drop_shot(label) == Dropped::Last {
+            self.close("没有可用的截图窗口");
+            self.notify_failure(reason);
+        }
+    }
+
+    /// 用户主动发起的操作失败了，用系统对话框说明（此时不一定有能显示提示的窗口）。
+    fn notify_failure(&self, reason: &str) {
+        use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+        self.app
+            .dialog()
+            .message(format!(
+                "{reason}\n\n详细记录在数据目录的 logs\\{LOG_FILE}，反馈问题时请附上。"
+            ))
+            .title("截图失败")
+            .kind(MessageDialogKind::Warning)
+            .show(|_| {});
     }
 
     fn shot(&self, label: &str) -> Option<Arc<Shot>> {
@@ -292,28 +465,43 @@ impl ScreenshotService {
 
     /// 截图页面画好了画面：显示窗口，鼠标所在的屏幕取得焦点。
     pub fn window_ready(&self, label: &str) {
-        let focus = {
+        let (focus, elapsed) = {
             let mut session = self.lock();
-            let Some(session) = session
-                .as_mut()
-                .filter(|s| s.shots.iter().any(|shot| shot.label == label))
-            else {
+            let Some(session) = session.as_mut().filter(|s| s.has(label)) else {
                 return;
             };
-            session.ready = true;
-            session.primary.as_deref() == Some(label)
-        };
-        if let Some(window) = self.app.get_webview_window(label) {
-            let _ = window.show();
-            if focus {
-                let _ = window.set_focus();
+            if !session.ready.iter().any(|ready| ready == label) {
+                session.ready.push(label.to_string());
             }
+            (
+                session.primary.as_deref() == Some(label),
+                session.started.elapsed().as_millis(),
+            )
+        };
+        let Some(window) = self.app.get_webview_window(label) else {
+            return;
+        };
+        let shown = window.show();
+        if focus {
+            let _ = window.set_focus();
         }
+        self.log(&format!(
+            "{label} 显示窗口：{} 距开始 {elapsed} ms visible={} pos={:?} size={:?} 焦点={focus}",
+            shown.map_or_else(|e| format!("失败（{e}）"), |_| "成功".to_string()),
+            window.is_visible().unwrap_or(false),
+            window.outer_position().map(|p| (p.x, p.y)).ok(),
+            window.outer_size().map(|s| (s.width, s.height)).ok(),
+        ));
     }
 
-    /// 结束截图：关掉截图窗口、丢弃画面、恢复隐藏的窗口，返回发起窗口的标签。
-    pub fn close(&self) -> Option<String> {
+    /// 结束截图：关掉截图窗口、丢弃画面、恢复隐藏的窗口，返回发起窗口的标签。`reason` 只写日志。
+    pub fn close(&self, reason: &str) -> Option<String> {
         let session = self.lock().take()?;
+        self.log(&format!(
+            "#{} 结束：{reason}，历时 {} ms",
+            session.id,
+            session.started.elapsed().as_millis()
+        ));
         if let Some(scroll) = &session.scroll {
             scroll.stop();
             let _ = self.app.global_shortcut().unregister(CANCEL_KEY);
@@ -345,11 +533,12 @@ impl ScreenshotService {
             .shot(label)
             .ok_or_else(|| AppError::Invalid("截图已结束".to_string()))?;
         let id = {
-            let session = self.lock();
+            let mut session = self.lock();
             let session = session
-                .as_ref()
+                .as_mut()
                 .filter(|s| s.scroll.is_none())
                 .ok_or_else(|| AppError::Invalid("截图已结束".to_string()))?;
+            session.shots.retain(|shot| shot.label == label);
             session.id
         };
         // 其他屏幕的截图窗口不再需要；选区窗口改为鼠标穿透，滚轮直接作用到下面的窗口。
@@ -374,7 +563,7 @@ impl ScreenshotService {
         );
         // 等透明的选区窗口重画完，第一帧里不能有静止画面。
         std::thread::sleep(Duration::from_millis(120));
-        let panel = format!("{}scroll-{}", LABEL_PREFIX, id);
+        let panel = panel_label(id);
         let capture = ScrollCapture::start(&self.app, region, panel.clone())?;
         {
             let mut session = self.lock();
@@ -392,16 +581,16 @@ impl ScreenshotService {
                 if event.state == ShortcutState::Pressed {
                     // 快捷键回调在主线程，关窗口放到后台。
                     let service = service.clone();
-                    std::thread::spawn(move || service.close());
+                    std::thread::spawn(move || service.close("滚动截图按 Esc 取消"));
                 }
             });
         if let Err(err) = registered {
             // 被其他程序占用时仍可用面板上的“取消”。
-            eprintln!("[screenshot] 注册 Esc 失败: {}", err);
+            self.log(&format!("#{id} 注册 Esc 失败：{err}"));
         }
         let opened = self.open_panel(&panel, &shot, &region);
-        if opened.is_err() {
-            self.close();
+        if let Err(err) = &opened {
+            self.close(&format!("打开滚动截图面板失败：{err}"));
         }
         opened
     }
@@ -466,7 +655,7 @@ impl ScreenshotService {
             return Err(AppError::Invalid("截图已结束".to_string()));
         }
         // 先关掉截图窗口再做耗时的解码与剪贴板写入。
-        if let Some(target) = self.close() {
+        if let Some(target) = self.close("完成") {
             *self.result.lock().unwrap_or_else(|e| e.into_inner()) = Some(Finished {
                 target: target.clone(),
                 png: png.clone(),
@@ -497,7 +686,8 @@ pub fn start_from_shortcut(app: &AppHandle) {
         };
         let target = state.sync.focused_chat_window().map(str::to_string);
         if let Err(err) = state.screenshot.start(target, false) {
-            eprintln!("[screenshot] 截图失败: {}", err);
+            // 没有界面可以显示原因（从聊天发起的由聊天窗口提示）。
+            state.screenshot.notify_failure(&err.to_string());
         }
     });
 }
@@ -505,7 +695,7 @@ pub fn start_from_shortcut(app: &AppHandle) {
 /// 截图窗口被系统关闭（如 Alt+F4）时按取消处理。
 pub fn handle_close_requested(app: &AppHandle) {
     if let Some(state) = app.try_state::<AppState>() {
-        state.screenshot.close();
+        state.screenshot.close("窗口被关闭");
     }
 }
 
@@ -538,6 +728,56 @@ mod tests {
                 height: 200
             })
         );
+    }
+
+    fn session(labels: &[&str], primary: &str) -> Session {
+        Session {
+            id: 1,
+            target: None,
+            hidden: None,
+            shots: labels
+                .iter()
+                .map(|label| {
+                    Arc::new(Shot {
+                        label: label.to_string(),
+                        bounds: PhysRect::new(0, 0, 1, 1),
+                        frame: capture::Frame {
+                            width: 1,
+                            height: 1,
+                            pixels: vec![0, 0, 0, 255],
+                        },
+                        windows: Vec::new(),
+                    })
+                })
+                .collect(),
+            primary: Some(primary.to_string()),
+            ready: Vec::new(),
+            started: Instant::now(),
+            scroll: None,
+        }
+    }
+
+    #[test]
+    fn one_failed_screen_keeps_the_others() {
+        let mut current = session(&["a", "b", "c"], "a");
+        current.ready.push("c".to_string());
+        // 不是焦点所在的屏幕：不动焦点。
+        assert_eq!(current.drop_shot("b"), Dropped::Remaining(None));
+        assert_eq!(current.drop_shot("b"), Dropped::Unknown);
+        // 焦点所在的屏幕失败：已经显示的那块接手。
+        assert_eq!(
+            current.drop_shot("a"),
+            Dropped::Remaining(Some("c".to_string()))
+        );
+        assert_eq!(current.primary.as_deref(), Some("c"));
+        assert_eq!(current.drop_shot("c"), Dropped::Last);
+    }
+
+    #[test]
+    fn focus_waits_for_a_screen_that_is_not_shown_yet() {
+        let mut current = session(&["a", "b"], "a");
+        assert_eq!(current.drop_shot("a"), Dropped::Remaining(None));
+        assert_eq!(current.primary.as_deref(), Some("b"));
     }
 
     #[test]

@@ -9,6 +9,7 @@ mod clipboard;
 mod cloud;
 mod commands;
 mod db;
+mod diagnostics;
 mod errors;
 mod focus;
 mod holiday_update;
@@ -262,6 +263,8 @@ fn main() {
             screenshot_cmd::screenshot_start,
             screenshot_cmd::screenshot_frame,
             screenshot_cmd::screenshot_ready,
+            screenshot_cmd::screenshot_log,
+            screenshot_cmd::screenshot_failed,
             screenshot_cmd::screenshot_cancel,
             screenshot_cmd::screenshot_finish,
             screenshot_cmd::screenshot_save,

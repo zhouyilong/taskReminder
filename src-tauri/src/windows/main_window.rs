@@ -6,7 +6,6 @@
 //! - 显示后给页面发一次心跳，几秒内没有回应（渲染进程卡死或崩溃）就重新加载页面；
 //! - 每次处理写一行到 `<数据目录>/logs/window.log`，便于下次排查。
 
-use std::io::Write;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
@@ -21,8 +20,6 @@ pub const MAIN_LABEL: &str = "main";
 pub const PING_EVENT: &str = "main-window-ping";
 /// 等页面回应心跳的时间。
 const PONG_TIMEOUT: Duration = Duration::from_secs(5);
-/// 诊断日志超过这么大就清空重写。
-const LOG_LIMIT_BYTES: u64 = 256 * 1024;
 
 static PING_SEQ: AtomicU64 = AtomicU64::new(0);
 static PONG_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -191,22 +188,5 @@ fn describe(window: &tauri::WebviewWindow) -> String {
 }
 
 fn log(app: &AppHandle, message: &str) {
-    eprintln!("[main-window] {message}");
-    let Ok(dir) = paths::resolve_data_dir(app).map(|dir| dir.join("logs")) else {
-        return;
-    };
-    let _ = std::fs::create_dir_all(&dir);
-    let path = dir.join("window.log");
-    let too_big = std::fs::metadata(&path)
-        .map(|m| m.len() > LOG_LIMIT_BYTES)
-        .unwrap_or(false);
-    let file = std::fs::OpenOptions::new()
-        .create(true)
-        .append(!too_big)
-        .write(true)
-        .truncate(too_big)
-        .open(&path);
-    if let Ok(mut file) = file {
-        let _ = writeln!(file, "{} {}", crate::time::now_string(), message);
-    }
+    crate::diagnostics::append(app, "window.log", message);
 }

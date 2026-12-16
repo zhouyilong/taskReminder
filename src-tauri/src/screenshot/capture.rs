@@ -7,6 +7,17 @@ pub struct Frame {
     pub pixels: Vec<u8>,
 }
 
+impl Frame {
+    /// 整个画面都是黑色：多半是被安全软件拦截了截屏。
+    pub fn is_black(&self) -> bool {
+        self.pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|pixel| pixel[..3] == [0, 0, 0])
+    }
+}
+
 /// GDI 返回 BGRX（第四个字节没有意义），换成不透明的 RGBA。
 #[cfg_attr(not(windows), allow(dead_code))]
 fn bgrx_to_rgba(pixels: &mut [u8]) {
@@ -212,6 +223,18 @@ mod tests {
         let mut pixels = vec![1, 2, 3, 0, 10, 20, 30, 7];
         bgrx_to_rgba(&mut pixels);
         assert_eq!(pixels, vec![3, 2, 1, 255, 30, 20, 10, 255]);
+    }
+
+    #[test]
+    fn black_frames_are_recognized() {
+        let mut frame = Frame {
+            width: 2,
+            height: 1,
+            pixels: vec![0, 0, 0, 255, 0, 0, 0, 255],
+        };
+        assert!(frame.is_black());
+        frame.pixels[5] = 1;
+        assert!(!frame.is_black());
     }
 
     /// 真机检查：截取主屏左上角一块，只看尺寸与是否全黑，不保存画面。
