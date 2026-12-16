@@ -69,7 +69,7 @@ const RULE_OPTION_KEYS = [
 /** 休息时段（v3.2.19）最多几段，与后端 `recurrence::rest::MAX_REST_PERIODS` 一致。 */
 export const MAX_REST_PERIODS = 6;
 
-export const REST_PERIODS_HINT = "落在休息时段的提醒推到休息结束时，之后重新按间隔计时";
+export const REST_PERIODS_HINT = "落在休息时段的提醒直接跳过，结束后不补，其余仍按原来的间隔";
 
 const DEFAULT_REST_PERIODS: RestPeriod[] = [
   { start: "12:00", end: "14:00" },

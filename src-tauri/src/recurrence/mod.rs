@@ -544,8 +544,10 @@ pub fn should_trigger_now(task: &RecurringTask, now: NaiveDateTime) -> Result<bo
             return Ok(false);
         }
     }
-    // 休息时段（v3.2.19）：例如旧版本设备写来的下次触发时间，或休眠唤醒后补触发时正在休息。
-    Ok(!rest::is_resting(&normalized, now_time)?)
+    // 休息时段（v3.2.19）：此刻在休息，或这一次本来就落在休息时段（旧版本设备写来的）时不提醒，也不补。
+    let occurrence = time::parse_datetime_any(&normalized.next_trigger).unwrap_or(now);
+    Ok(!rest::is_resting(&normalized, now_time)?
+        && !rest::is_resting(&normalized, occurrence.time())?)
 }
 
 fn compute_interval_next(

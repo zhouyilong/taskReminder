@@ -228,7 +228,7 @@ fn recurring_fields() -> Map<String, Value> {
                 "required": ["start", "end"],
                 "additionalProperties": false
             },
-            "description": "INTERVAL_RANGE：休息时段，期间不提醒，落在其中的那一次推到休息结束时，如 [{\"start\":\"12:00\",\"end\":\"14:00\"}]；null 为清除"
+            "description": "INTERVAL_RANGE：休息时段，落在其中的提醒跳过、结束时不补，其余仍按原间隔，如 [{\"start\":\"12:00\",\"end\":\"14:00\"}]；null 为清除"
         },
         "cronExpression": { "type": "string", "description": "CRON：5 段表达式“分 时 日 月 周”，如 0 9 * * 1-5" },
         "tags": { "type": "array", "items": { "type": "string" }, "description": "标签（不带 #）" },

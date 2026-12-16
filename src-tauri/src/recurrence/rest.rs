@@ -1,12 +1,12 @@
 //! 区间间隔提醒的休息时段（v3.2.19）：`repeatOptions.restPeriods`，如 `[{"start":"12:00","end":"14:00"}]`。
 //!
-//! 时段含开始、不含结束（12:00 不提醒，14:00 提醒）；开始晚于结束表示跨午夜。落在休息时段里的
-//! 那一次推到休息结束时提醒，之后从那一刻起重新按间隔计时，与每天的开始时间规则一致。
+//! 时段含开始、不含结束（12:00 不提醒，14:00 可以提醒）；开始晚于结束表示跨午夜。落在休息时段里的
+//! 那几次直接跳过、休息结束时不补，其余各次仍按原来的间隔排。
 
 use chrono::{NaiveDateTime, NaiveTime};
 use serde_json::{json, Value};
 
-use super::{compute_interval_next, midnight_time, minute_of_day, next_date, parse_time};
+use super::{compute_interval_next, minute_of_day, parse_time};
 use crate::errors::AppError;
 use crate::kinds::RepeatMode;
 use crate::models::{RecurringTask, RepeatOptions};
@@ -14,7 +14,10 @@ use crate::models::{RecurringTask, RepeatOptions};
 /// 最多可以设置的休息时段数，前端 `recurring.ts` 的 `MAX_REST_PERIODS` 须一致。
 pub const MAX_REST_PERIODS: usize = 6;
 
-const ALL_RESTING: &str = "休息时段覆盖了全部提醒时间，请缩短休息时段";
+const ALL_RESTING: &str = "按这个间隔，提醒全部落在休息时段内，请调整间隔或休息时段";
+
+/// 找下一次时最多看多少步：按分钟算，各次的钟点最多一天内循环一遍，两天足够。
+const MAX_STEPS: usize = 2 * 24 * 60 + 1;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct RestPeriod {
@@ -31,17 +34,6 @@ impl RestPeriod {
         } else {
             minute >= start || minute < end
         }
-    }
-
-    /// `at`（在本时段内）之后休息结束的时刻；跨午夜且还没过零点时在第二天。
-    fn end_after(self, at: NaiveDateTime) -> NaiveDateTime {
-        let date = if self.start > self.end && minute_of_day(at.time()) >= minute_of_day(self.start)
-        {
-            next_date(at.date())
-        } else {
-            at.date()
-        };
-        NaiveDateTime::new(date, self.end)
     }
 }
 
@@ -134,48 +126,20 @@ pub(super) fn is_resting(task: &RecurringTask, time: NaiveTime) -> Result<bool, 
     Ok(periods_of(task)?.iter().any(|period| period.contains(time)))
 }
 
-/// 区间间隔的下一次：在 [`compute_interval_next`] 之上避开休息时段。
+/// 区间间隔的下一次：按 [`compute_interval_next`] 逐次往后推，跳过休息时段内的。
 pub(super) fn compute_next(
     task: &RecurringTask,
     base: NaiveDateTime,
 ) -> Result<NaiveDateTime, AppError> {
     let periods = periods_of(task)?;
-    let rest_end = |at: NaiveDateTime| {
-        periods
-            .iter()
-            .find(|period| period.contains(at.time()))
-            .map(|period| period.end_after(at))
-    };
-    // 现在就在休息：休息结束时提醒，不再多等一个间隔。
-    let mut next = match rest_end(base) {
-        Some(end) => clamp_to_range(task, end)?,
-        None => compute_interval_next(task, base)?,
-    };
-    // 每一步至少推到一个时段的结束或第二天的开始，两天之内还找不到就是全部被覆盖。
-    for _ in 0..=3 * (periods.len() + 1) {
-        match rest_end(next) {
-            Some(end) => next = clamp_to_range(task, end)?,
-            None => return Ok(next),
+    let mut next = compute_interval_next(task, base)?;
+    for _ in 0..MAX_STEPS {
+        if !periods.iter().any(|period| period.contains(next.time())) {
+            return Ok(next);
         }
+        next = compute_interval_next(task, next)?;
     }
     Err(AppError::Invalid(ALL_RESTING.to_string()))
-}
-
-/// 不在每天的起止时间内时，推到当天或第二天的开始时间。
-fn clamp_to_range(task: &RecurringTask, at: NaiveDateTime) -> Result<NaiveDateTime, AppError> {
-    let start = task.start_time.as_deref().map(parse_time).transpose()?;
-    let end = task.end_time.as_deref().map(parse_time).transpose()?;
-    let minute = minute_of_day(at.time());
-    if let Some(start) = start.filter(|start| minute < minute_of_day(*start)) {
-        return Ok(NaiveDateTime::new(at.date(), start));
-    }
-    if end.is_some_and(|end| minute > minute_of_day(end)) {
-        return Ok(NaiveDateTime::new(
-            next_date(at.date()),
-            start.unwrap_or_else(midnight_time),
-        ));
-    }
-    Ok(at)
 }
 
 #[cfg(test)]
@@ -231,30 +195,36 @@ mod tests {
         compute_next_trigger(task, Some(dt(base))).unwrap()
     }
 
-    #[test]
-    fn occurrences_inside_rest_move_to_its_end() {
-        let task = task(60, Some(("08:00", "17:30")), lunch());
-        assert_eq!(next(&task, "2026-12-16T10:00"), "2026-12-16T11:00:00");
-        assert_eq!(next(&task, "2026-12-16T11:00"), "2026-12-16T14:00:00");
-        assert_eq!(next(&task, "2026-12-16T14:00"), "2026-12-16T15:00:00");
-        // 休息期间保存或改规则：休息结束就提醒。
-        assert_eq!(next(&task, "2026-12-16T13:50"), "2026-12-16T14:00:00");
-        // 一天的预估里没有 12 点与 13 点。
-        let clocks: Vec<String> = upcoming_triggers(&task, dt("2026-12-16T23:59"), 20)
+    fn clocks(task: &RecurringTask) -> Vec<String> {
+        upcoming_triggers(task, dt("2026-12-16T23:59"), 50)
             .unwrap()
             .iter()
             .map(|at| at[11..16].to_string())
-            .collect();
+            .collect()
+    }
+
+    #[test]
+    fn occurrences_inside_rest_are_skipped_without_changing_the_rhythm() {
+        let hourly = task(60, Some(("08:00", "17:30")), lunch());
+        // 14:00 本来就是每小时的一次，不是补的。
         assert_eq!(
-            clocks,
+            clocks(&hourly),
             ["08:00", "09:00", "10:00", "11:00", "14:00", "15:00", "16:00", "17:00"]
         );
+        // 12:10、13:00、13:50 跳过，休息结束的 14:00 不补，下一次是 13:50 + 50 分钟。
+        let every_50 = task(50, Some(("08:00", "17:30")), lunch());
+        assert_eq!(
+            clocks(&every_50),
+            ["08:00", "08:50", "09:40", "10:30", "11:20", "14:40", "15:30", "16:20", "17:10"]
+        );
+        // 休息期间保存：从现在起按间隔算，不在休息结束时提醒。
+        assert_eq!(next(&hourly, "2026-12-16T13:50"), "2026-12-16T14:50:00");
     }
 
     #[test]
     fn several_and_adjacent_periods_are_all_skipped() {
         let task = task(
-            30,
+            25,
             Some(("08:00", "20:00")),
             json!([
                 { "start": "18:00", "end": "19:00" },
@@ -262,21 +232,27 @@ mod tests {
                 { "start": "13:00", "end": "14:00" }
             ]),
         );
-        assert_eq!(next(&task, "2026-12-16T11:30"), "2026-12-16T14:00:00");
-        assert_eq!(next(&task, "2026-12-16T17:30"), "2026-12-16T19:00:00");
+        assert_eq!(next(&task, "2026-12-16T11:45"), "2026-12-16T14:15:00");
+        assert_eq!(next(&task, "2026-12-16T17:50"), "2026-12-16T19:05:00");
     }
 
     #[test]
     fn overnight_rest_and_rest_past_the_daily_end() {
         let overnight = task(90, None, json!([{ "start": "22:00", "end": "07:00" }]));
-        assert_eq!(next(&overnight, "2026-12-16T21:00"), "2026-12-17T07:00:00");
-        assert_eq!(next(&overnight, "2026-12-17T03:00"), "2026-12-17T07:00:00");
+        assert_eq!(next(&overnight, "2026-12-16T21:00"), "2026-12-17T07:30:00");
         let late = task(
             60,
             Some(("08:00", "17:30")),
             json!([{ "start": "17:00", "end": "19:00" }]),
         );
         assert_eq!(next(&late, "2026-12-16T16:00"), "2026-12-17T08:00:00");
+        // 每天的开始时间在休息：第一次也跳过，之后的照常。
+        let early = task(
+            60,
+            Some(("08:30", "17:30")),
+            json!([{ "start": "08:00", "end": "09:00" }]),
+        );
+        assert_eq!(next(&early, "2026-12-16T17:30"), "2026-12-17T09:30:00");
     }
 
     #[test]
@@ -297,6 +273,10 @@ mod tests {
         assert!(!should_trigger_now(&task, dt("2026-12-16T12:00")).unwrap());
         assert!(!should_trigger_now(&task, dt("2026-12-16T13:59")).unwrap());
         assert!(should_trigger_now(&task, dt("2026-12-16T14:00")).unwrap());
+        // 旧版本设备写来的 12:00 那一次，休息结束后才唤醒也不补。
+        let mut stale = task;
+        stale.next_trigger = "2026-12-16T12:00:00".to_string();
+        assert!(!should_trigger_now(&stale, dt("2026-12-16T14:30")).unwrap());
     }
 
     #[test]
@@ -305,9 +285,10 @@ mod tests {
             json!([{ "start": "08:00", "end": "18:00" }]),
             json!([{ "start": "00:00", "end": "12:00" }, { "start": "12:00", "end": "00:00" }]),
         ] {
-            let task = task(60, Some(("08:00", "17:30")), rest);
+            // 每分钟一次是步数最多的情况。
+            let task = task(1, Some(("08:00", "17:30")), rest);
             let error = compute_next_trigger(&task, Some(dt("2026-12-16T10:00"))).unwrap_err();
-            assert!(error.to_string().contains("覆盖了全部"));
+            assert!(error.to_string().contains("全部落在休息时段"));
         }
     }
 
