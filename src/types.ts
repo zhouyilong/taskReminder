@@ -230,6 +230,8 @@ export interface UiStatePayload {
   uiScale: number;
   theme: string;
   windowOpacity: number;
+  /** 便签透明度（v3.2.18 起独立于主窗口）。 */
+  stickyNoteOpacity: number;
 }
 
 export interface CloudStatus {
@@ -627,7 +629,11 @@ export interface ChatFavoritePage {
 }
 
 /** 图片或文件从哪里取：会话里的消息，或本人的收藏（v3.2.17）。 */
-export type ChatFileSource = { conversationId: string; messageId: number } | { favoriteId: number };
+export type ChatFileSource =
+  | { conversationId: string; messageId: number }
+  | { favoriteId: number }
+  /** 微盘（v3.2.18）：`driveKey` 为 `personal` 或会话 ID。 */
+  | { driveKey: string; nodeId: string };
 
 /** 一通语音通话（v3.2.17）。 */
 export interface ChatCall {

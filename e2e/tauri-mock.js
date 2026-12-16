@@ -125,7 +125,7 @@
     // 网络代理（v3.2.5）。
     network: { proxyMode: "none", effectiveProxy: null, serverUrl: "https://cloud.example.test", ...(seed.network ?? {}) },
     updater: {
-      revision: 0, phase: "idle", release: null, currentVersion: "3.2.17",
+      revision: 0, phase: "idle", release: null, currentVersion: "3.2.18",
       serverUrl: "https://updates.example.test", secureTransport: true, platformSupported: true,
       lastCheckAt: null, downloadedBytes: 0, error: null, ...(seed.updater ?? {})
     },
@@ -165,7 +165,7 @@
       stickyNoteHeight: 520,
       stickyNoteX: null,
       stickyNoteY: null,
-      stickyNoteOpacity: 0.95,
+      stickyNoteOpacity: 1,
       windowOpacity: 1,
       deviceId: "mock-device",
       notificationTheme: "app",
@@ -269,7 +269,7 @@
     });
     return {
       enabled: true,
-      features: ["chat.hide", "chat.search", "chat.files", "chat.typing", "chat.avatars", "chat.pins", "chat.conversation_pin", "chat.favorites", "chat.calls"],
+      features: ["chat.hide", "chat.search", "chat.files", "chat.typing", "chat.avatars", "chat.pins", "chat.conversation_pin", "chat.favorites", "chat.calls", "chat.drive"],
       fileLimits: { imageMaxBytes: 10 * 1024 * 1024, fileMaxBytes: 50 * 1024 * 1024 },
       // v3.2.6：选择文件对话框返回的文件与已上传的文件。
       pickFiles: [],
@@ -451,6 +451,7 @@
       ],
       apps: [
         { ...builtinApp("inventory", "物品收纳", "记录东西放在哪，家人一起查找", "life", "box", "amber", 5, true, ["wpsn"]), minClientVersion: "3.2.9" },
+        { ...builtinApp("drive", "微盘", "存放文件，与聊天会话共享", "efficiency", "folder", "blue", 4, true, ["wp"]), minClientVersion: "3.2.18" },
         { ...builtinApp("reading", "阅读成长", "读书计划与每日打卡，可为孩子代管", "life", "book", "green", 6, true, ["ydcz"]), minClientVersion: "3.2.14" },
         builtinApp("workday-calc", "工作日计算", "两个日期间的工作日数，加减 N 个工作日", "time", "calendar-check", "blue", 10, true, ["gzr"]),
         builtinApp("timestamp", "时间戳转换", "秒 / 毫秒时间戳与本地时间互转", "dev", "clock", "cyan", 20, true, ["unix"]),
@@ -463,6 +464,147 @@
     favorites: null,
     updatedAt: null
   };
+  // 微盘（v3.2.18）：内存版微盘服务端，`drive_api` 按方法与路径分发。
+  // 种子 `drive: { supported: false }` 模拟旧服务端；`drive.offline = true` 模拟连不上。
+  const drive = (() => {
+    const at = () => new Date().toISOString();
+    const file = (id, name, mime, size) => ({
+      id, name, size, mime, kind: mime.startsWith("image/") ? "image" : "file", sha256: id.replace(/[^0-9a-f]/g, "a").padEnd(64, "0"), available: true
+    });
+    let next = 1;
+    const node = (name, parentId, attachment, extra = {}) => ({
+      id: `n-${next++}`, parentId: parentId ?? null, kind: attachment ? "file" : "folder", name, size: attachment?.size ?? 0, file: attachment ?? null,
+      createdBy: "u-admin", createdByName: "管理员", createdAt: at(), updatedAt: at(), canManage: true, source: null, ...extra
+    });
+    const design = node("设计稿", null, null);
+    const shared = node("会议资料", null, null, { createdByName: "爱丽丝" });
+    return {
+      supported: true,
+      offline: false,
+      version: 1,
+      quotaBytes: 2 * 1024 * 1024 * 1024,
+      file,
+      node,
+      trash: {},
+      nodes: {
+        personal: [
+          design,
+          node("首页.png", design.id, file("fd1", "首页.png", "image/png", 20480)),
+          node("报价单.xlsx", null, file("fd2", "报价单.xlsx", "application/octet-stream", 4096)),
+          node("合影.png", null, file("fd3", "合影.png", "image/png", 10240))
+        ],
+        "c-alice": [shared, node("议程.docx", shared.id, file("fd4", "议程.docx", "application/octet-stream", 2048), { createdByName: "爱丽丝" })]
+      },
+      ...(seed.drive ?? {})
+    };
+  })();
+  const driveApi = (method, path, body) => {
+    if (drive.offline) throw "无法连接服务器";
+    const ok = value => ({ ok: true, status: 200, body: value });
+    const fail = (status, message) => ({ ok: false, status, body: { code: "error", message } });
+    const [pathname, search = ""] = path.split("?");
+    const query = new URLSearchParams(search);
+    const parts = pathname.split("/").map(decodeURIComponent);
+    const nodesOf = key => (drive.nodes[key] ??= []);
+    const spaceOf = key => {
+      const files = nodesOf(key).filter(item => item.kind === "file");
+      const conversation = chat.conversations.find(item => item.id === key);
+      return {
+        key, name: conversation?.name ?? "我的微盘", conversationKind: conversation?.kind ?? null, avatar: conversation?.avatar ?? null,
+        fileCount: files.length, usedBytes: files.reduce((sum, item) => sum + item.size, 0), quotaBytes: drive.quotaBytes, version: drive.version
+      };
+    };
+    if (pathname === "drive/spaces") return ok(["personal", ...chat.conversations.map(item => item.id)].map(spaceOf));
+    const key = parts[2];
+    const rest = parts.slice(3);
+    const route = `${method} ${rest[0]}${rest[1] && rest[0] !== "nodes" ? `/${rest[1]}` : ""}`;
+    const mutate = ids => {
+      drive.version += 1;
+      setTimeout(() => emit("drive-changed", { key, version: drive.version }), 0);
+      return ok({ version: drive.version, ids });
+    };
+    const withChildren = ids => {
+      const found = new Set(ids);
+      for (let grew = true; grew; ) {
+        grew = false;
+        for (const item of nodesOf(key)) if (found.has(item.parentId) && !found.has(item.id)) grew = Boolean(found.add(item.id));
+      }
+      return found;
+    };
+    const uniqueName = (parentId, name) => {
+      const used = new Set(nodesOf(key).filter(item => (item.parentId ?? null) === (parentId ?? null)).map(item => item.name));
+      if (!used.has(name)) return name;
+      const dot = name.lastIndexOf(".");
+      for (let index = 1; ; index += 1) {
+        const candidate = dot > 0 ? `${name.slice(0, dot)} (${index})${name.slice(dot)}` : `${name} (${index})`;
+        if (!used.has(candidate)) return candidate;
+      }
+    };
+    const add = (name, parentId, attachment, extra) => {
+      const created = drive.node(uniqueName(parentId, name), parentId, attachment, extra);
+      nodesOf(key).push(created);
+      return created.id;
+    };
+    if (route === "GET snapshot") return ok({ space: spaceOf(key), nodes: nodesOf(key) });
+    if (route === "GET trash") return ok(drive.trash[key] ?? []);
+    if (route === "GET chat-files") {
+      const keyword = query.get("q") ?? "";
+      const messages = chat.messages
+        .filter(item => item.conversationId === key && item.attachment && !item.recalledAt && item.content.includes(keyword))
+        .filter(item => !query.get("kind") || item.msgType === query.get("kind"))
+        .reverse();
+      return ok({ messages, hasMore: false });
+    }
+    if (route === "POST folders") return mutate([add(body.name.trim(), body.parentId, null)]);
+    if (route === "POST files") {
+      return mutate(body.files.map(item => add(item.name, body.parentId, { ...chat.files[item.fileId], name: item.name, available: true })));
+    }
+    if (route === "POST import") {
+      return mutate(
+        body.sources.map(source => {
+          if (source.type === "node") {
+            const origin = nodesOf(source.spaceKey).find(item => item.id === source.nodeId);
+            return add(origin.name, body.parentId, origin.file);
+          }
+          const origin =
+            source.type === "message"
+              ? chat.messages.find(item => item.id === source.messageId)
+              : chat.favorites.find(item => item.id === source.favoriteId);
+          return add(origin.content, body.parentId, origin.attachment, {
+            source: source.type === "message" ? { conversationId: source.conversationId, messageId: source.messageId } : null
+          });
+        })
+      );
+    }
+    if (rest[0] === "nodes" && rest[1] === "move") {
+      for (const item of nodesOf(key)) if (body.ids.includes(item.id)) item.parentId = body.parentId ?? null;
+      return mutate(body.ids);
+    }
+    if (rest[0] === "nodes" && rest[1] === "delete") {
+      const removed = withChildren(body.ids);
+      const rows = nodesOf(key).filter(item => body.ids.includes(item.id));
+      (drive.trash[key] ??= []).unshift(...rows.map(item => ({ ...item, deletedAt: at8601(), deletedByName: "管理员" })));
+      drive.nodes[key] = nodesOf(key).filter(item => !removed.has(item.id));
+      return mutate(body.ids);
+    }
+    if (method === "PATCH" && rest[0] === "nodes") {
+      const item = nodesOf(key).find(entry => entry.id === rest[1]);
+      if (!item) return fail(404, "文件不存在");
+      if (nodesOf(key).some(entry => entry !== item && (entry.parentId ?? null) === (item.parentId ?? null) && entry.name === body.name)) {
+        return fail(409, "同一位置已有同名的文件或文件夹");
+      }
+      item.name = body.name;
+      return mutate([item.id]);
+    }
+    if (route === "POST trash/restore" || route === "POST trash/purge") {
+      const rows = (drive.trash[key] ?? []).filter(item => body.ids.includes(item.id));
+      drive.trash[key] = (drive.trash[key] ?? []).filter(item => !body.ids.includes(item.id));
+      if (rest[1] === "restore") nodesOf(key).push(...rows.map(item => ({ ...item, deletedAt: null })));
+      return mutate(body.ids);
+    }
+    return fail(404, `未模拟的微盘接口：${method} ${path}`);
+  };
+  const at8601 = () => new Date().toISOString();
   // 物品收纳（v3.2.9）：内存版收纳服务端，`inventory_api` 按方法与路径分发。
   // 种子 `inventory: { supported: false }` 模拟旧服务端；`inventory.offline = true` 模拟连不上。
   const inventory = (() => {
@@ -1452,7 +1594,7 @@
     }),
     cloud_test_connection: () => ({
       status: "ok",
-      version: "3.2.17",
+      version: "3.2.18",
       schemaVersion: "3.0.0",
       syncFeatures: ["task.reminderOffsets", "recurring.repeatOptions", "time.sessions", "task.note"],
       authFeatures: ["auth.qr"]
@@ -1727,7 +1869,7 @@
     list_backups: () => ({ backups: [], dir: "" }),
     create_backup_now: () => null,
     open_backup_dir: () => null,
-    "plugin:app|version": () => "3.2.17",
+    "plugin:app|version": () => "3.2.18",
     "plugin:app|name": () => "任务提醒",
     "plugin:event|listen": ({ event, handler }) => {
       const list = listeners.get(event) ?? [];
@@ -1756,7 +1898,7 @@
     admin_list_releases: () => state.releases,
     admin_pick_release_file: () => ({
       path: "/mock/任务提醒_3.2.5_x64_zh-CN.msi",
-      fileName: "任务提醒_3.2.17_x64_zh-CN.msi", fileSize: 2048, guessedVersion: "3.2.17"
+      fileName: "任务提醒_3.2.18_x64_zh-CN.msi", fileSize: 2048, guessedVersion: "3.2.18"
     }),
     admin_upload_release: ({ upload }) => {
       const release = {
@@ -1797,6 +1939,13 @@
     chat_save_file: ({ name }) => `C:/Users/me/Downloads/${name}`,
     chat_copy_image: () => null,
     chat_reveal_file: () => null,
+    // v3.2.18：打开文件夹、定位消息、微盘。
+    chat_open_folder: ({ name }) => `C:/Users/me/Downloads/任务提醒/${name}`,
+    chat_locate_message: () => null,
+    drive_status: () => ({
+      cloud: state.cloud.mode === "cloud", userId: state.cloud.userId ?? "", online: !drive.offline, supported: drive.supported, fileLimits: chat.fileLimits
+    }),
+    drive_api: ({ method, path, body }) => driveApi(method, path, body),
     // 头像（v3.2.16）。`chat_set_avatar` 的请求体是原始字节，群聊 ID 在请求头里。
     chat_my_avatar: () => ({ avatar: chat.myAvatar ?? null }),
     chat_set_avatar: (_bytes, options) => saveMockAvatar(options?.headers?.["x-conversation-id"] ?? null, "e".repeat(64)),
@@ -2029,7 +2178,7 @@
     "save_settings"
   ]);
 
-  window.__TAURI_MOCK__ = { state, calls, emit, setUpdaterStatus, chat, qr, workbench, inventory, reading };
+  window.__TAURI_MOCK__ = { state, calls, emit, setUpdaterStatus, chat, qr, workbench, inventory, reading, drive };
   window.__TAURI_INTERNALS__ = {
     metadata: {
       currentWindow: { label: "main" },

@@ -6,6 +6,7 @@
 pub(crate) mod avatars;
 mod calls;
 mod conversations;
+mod drive;
 mod favorites;
 pub(crate) mod files;
 mod messages;
@@ -31,6 +32,14 @@ pub use calls::{
 pub use conversations::{
     add_members, create_group, dissolve_group, get_conversation, list_contacts, list_conversations,
     open_direct, remove_member, update_conversation,
+};
+pub use drive::{
+    add_files as drive_add_files, create_folder as drive_create_folder,
+    delete_nodes as drive_delete_nodes, download_node as drive_download_node,
+    import_files as drive_import_files, list_chat_files as drive_chat_files,
+    list_spaces as drive_spaces, list_trash as drive_trash, move_nodes as drive_move_nodes,
+    purge_drive_trash, purge_nodes as drive_purge_nodes, rename_node as drive_rename_node,
+    restore_nodes as drive_restore_nodes, snapshot as drive_snapshot, spawn_drive_cleanup_task,
 };
 pub use favorites::{add_favorite, download_favorite_file, list_favorites, remove_favorite};
 pub use files::{download_file, lookup_file, typing, upload_file};

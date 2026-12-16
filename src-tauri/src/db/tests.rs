@@ -1517,3 +1517,39 @@ fn recurring_todo_created_once_and_not_revived() {
         .is_none());
     assert!(db.get_task(&id).unwrap().unwrap().deleted_at.is_some());
 }
+
+/// v3.2.18：便签透明度拆出来单独设置，升级时沿用原来的整体透明度，外观不变。
+#[test]
+fn sticky_opacity_starts_from_the_old_window_opacity() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("taskreminder.db");
+    {
+        let conn = Connection::open(&path).unwrap();
+        create_schema_up_to(&conn, "3.2.16").unwrap();
+        conn.execute("INSERT OR IGNORE INTO settings (id) VALUES (1)", [])
+            .unwrap();
+        conn.execute(
+            "UPDATE settings SET sticky_note_opacity = 0.95, window_opacity = 0.6",
+            [],
+        )
+        .unwrap();
+    }
+    let db = DbManager::new(path.clone()).unwrap();
+    let mut settings = db.load_settings().unwrap();
+    assert_eq!(
+        (settings.sticky_note_opacity, settings.window_opacity),
+        (0.6, 0.6)
+    );
+    settings.window_opacity = 1.0;
+    settings.sticky_note_opacity = 0.4;
+    db.save_settings(&settings).unwrap();
+    drop(db);
+    let settings = DbManager::new(path).unwrap().load_settings().unwrap();
+    assert_eq!(
+        (settings.sticky_note_opacity, settings.window_opacity),
+        (0.4, 1.0)
+    );
+
+    let fresh = DbManager::new(dir.path().join("fresh.db")).unwrap();
+    assert_eq!(fresh.load_settings().unwrap().sticky_note_opacity, 1.0);
+}

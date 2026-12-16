@@ -73,6 +73,7 @@ import type {
   InventoryUploadedFile,
   TodoKind
 } from "./workbench/apps/inventory/types";
+import type { DriveStatus } from "./workbench/apps/drive/types";
 import type { ReadingStatus } from "./workbench/apps/reading/types";
 
 /** 新建循环提醒、按草稿预览时提交的字段（见 `recurring.ts` 的 `buildRecurringPayload`）。 */
@@ -439,8 +440,8 @@ export const api = {
   async isDevMode(): Promise<boolean> {
     return invoke("is_dev_mode");
   },
-  async emitUiStateChanged(uiScale: number, theme: string, windowOpacity: number): Promise<void> {
-    return invoke("emit_ui_state_changed", { uiScale, theme, windowOpacity });
+  async emitUiStateChanged(uiScale: number, theme: string, windowOpacity: number, stickyNoteOpacity: number): Promise<void> {
+    return invoke("emit_ui_state_changed", { uiScale, theme, windowOpacity, stickyNoteOpacity });
   },
   async getUiState(): Promise<UiStatePayload | null> {
     return invoke("get_ui_state");
@@ -648,17 +649,25 @@ export const api = {
     const hexName = Array.from(new TextEncoder().encode(name), byte => byte.toString(16).padStart(2, "0")).join("");
     return invoke("chat_upload_bytes", bytes, { headers: { "x-file-name": hexName, "x-upload-id": uploadId } });
   },
-  /** 消息或收藏里图片、文件的原始字节（先查本机缓存）。 */
+  /** 消息、收藏或微盘里图片、文件的原始字节（先查本机缓存）。 */
   async chatFileBytes(source: ChatFileSource, sha256: string, thumbnail = false): Promise<ArrayBuffer> {
-    return invoke("chat_file_bytes", { ...source, sha256, thumbnail });
+    return invoke("chat_file_bytes", { source, sha256, thumbnail });
   },
-  /** 另存消息或收藏里的文件，取消时返回 null。 */
+  /** 另存消息、收藏或微盘里的文件，取消时返回 null。 */
   async chatSaveFile(source: ChatFileSource, sha256: string, name: string): Promise<string | null> {
-    return invoke("chat_save_file", { ...source, sha256, name });
+    return invoke("chat_save_file", { source, sha256, name });
   },
   /** v3.2.14：把图片原图复制到系统剪贴板。 */
   async chatCopyImage(source: ChatFileSource, sha256: string): Promise<void> {
-    return invoke("chat_copy_image", { ...source, sha256 });
+    return invoke("chat_copy_image", { source, sha256 });
+  },
+  /** v3.2.18：在资源管理器中选中文件；本机没有时先存到下载目录。返回文件路径。 */
+  async chatOpenFolder(source: ChatFileSource, sha256: string, name: string): Promise<string> {
+    return invoke("chat_open_folder", { source, sha256, name });
+  },
+  /** v3.2.18：打开聊天并定位到某条消息（独立窗口里的微盘使用）。 */
+  async chatLocateMessage(conversationId: string, messageId: number): Promise<void> {
+    return invoke("chat_locate_message", { conversationId, messageId });
   },
   // ---------- 置顶与收藏（v3.2.17） ----------
   async chatListPins(conversationId: string): Promise<ChatPinnedMessage[]> {
@@ -868,6 +877,13 @@ export const api = {
   },
   // ---- 物品收纳（v3.2.9，只给工作台子应用经 sdk.ts 使用） ----
   /** 阅读成长（v3.2.14）：是否可用。 */
+  async driveStatus(): Promise<DriveStatus> {
+    return invoke("drive_status");
+  },
+  /** 转发 `/api/v1/<path>`（只允许 `drive/` 开头）；服务端的业务错误放在结果里。 */
+  async driveApi(method: string, path: string, body?: unknown): Promise<InventoryApiResponse> {
+    return invoke("drive_api", { method, path, body: body ?? null });
+  },
   async readingStatus(): Promise<ReadingStatus> {
     return invoke("reading_status");
   },

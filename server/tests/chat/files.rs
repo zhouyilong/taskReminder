@@ -107,7 +107,7 @@ impl Chat {
         parse_json(&body)
     }
 
-    async fn send_file(
+    pub(super) async fn send_file(
         &self,
         who: &Account,
         conversation: &str,

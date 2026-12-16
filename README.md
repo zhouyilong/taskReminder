@@ -39,6 +39,7 @@
 ### 在线聊天（云端模式）
 - 同一云端服务上的账号之间支持私聊、群聊与公共大厅，提供在线状态、正在输入、引用回复、撤回、转发、已读同步、历史搜索、消息与会话置顶、收藏和头像，任意消息可转为待办。
 - 支持表情、图片与文件（SHA-256 秒传与去重）；Windows 上可截图标注、滚动截长图，并支持一对一语音通话（需在服务端部署中继）。
+- **微盘**：每个账号有自己的微盘，每个会话有成员共享的微盘；聊天里的图片与文件可一键存入，也可从微盘选择文件发送，并能在工作台单独打开。
 - 新消息合并为右下角卡片提醒，聊天可在独立窗口打开。消息与文件保存在云端服务上，本机只缓存查看过的图片与文件，聊天内容不进入本地备份与导出。
 
 ### 工作台
@@ -169,7 +170,7 @@ curl -fsS http://127.0.0.1:8080/api/v1/health
   docker exec task-reminder-server task-reminder-server admin list
   docker exec task-reminder-server task-reminder-server admin reset-password --username admin
   ```
-- **功能开关与上限**：聊天、物品收纳、阅读成长默认开启，开关、文件大小上限与保留天数等见 [`deploy/.env.example`](deploy/.env.example)。
+- **功能开关与上限**：聊天、微盘、物品收纳、阅读成长默认开启，开关、文件大小与容量上限、保留天数等见 [`deploy/.env.example`](deploy/.env.example)。
 - **数据持久化**：除 MySQL 数据卷 `mysql_data` 外，更新包、聊天文件、收纳照片与阅读封面分别存放在 `updates_data`、`chat_files`、`inventory_files`、`reading_files` 卷中，备份时请一并考虑。
 - **反向代理**：经 Nginx 等代理访问时，`client_max_body_size` 需大于聊天文件与更新包的上限，并为事件流 `/api/v1/sync/events` 关闭缓冲。
 - **语音通话（可选）**：默认关闭。按 `deploy/.env.example` 中的步骤配置 `COMPOSE_PROFILES=calls` 与 `TURN_*`、放行端口后，启动 `coturn` 中继即可开启。

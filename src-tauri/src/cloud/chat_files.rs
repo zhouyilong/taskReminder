@@ -7,6 +7,7 @@ use std::time::{Duration, SystemTime};
 
 use axum::body::Bytes;
 use reqwest::{multipart, Method, StatusCode};
+use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use task_reminder_core::chat::{
     is_sha256_hex, normalize_file_name, ChatFileLookupRequest, ChatUploadedFile,
@@ -111,11 +112,17 @@ fn upload_body(bytes: Bytes, progress: impl Fn(usize) + Send + Sync + 'static) -
     reqwest::Body::wrap_stream(futures_util::stream::iter(chunks))
 }
 
-/// 文件从哪里取：会话里的消息，或本人的收藏（v3.2.17，原消息可能已看不到）。
-#[derive(Clone, Debug)]
+/// 文件从哪里取：会话里的消息、本人的收藏（v3.2.17，原消息可能已看不到），或微盘（v3.2.18）。
+#[derive(Clone, Debug, Deserialize)]
+#[serde(untagged, rename_all_fields = "camelCase")]
 pub enum ChatFileSource {
     Favorite {
         favorite_id: i64,
+    },
+    Drive {
+        /// `personal` 或会话 ID。
+        drive_key: String,
+        node_id: String,
     },
     Message {
         conversation_id: String,
@@ -124,27 +131,16 @@ pub enum ChatFileSource {
 }
 
 impl ChatFileSource {
-    /// 由命令参数得出来源：有收藏 ID 时取收藏，否则必须给出会话与消息。
-    pub fn from_args(
-        conversation_id: Option<String>,
-        message_id: Option<i64>,
-        favorite_id: Option<i64>,
-    ) -> Result<Self, AppError> {
-        match (favorite_id, conversation_id, message_id) {
-            (Some(favorite_id), ..) => Ok(Self::Favorite { favorite_id }),
-            (None, Some(conversation_id), Some(message_id)) => Ok(Self::Message {
-                conversation_id,
-                message_id,
-            }),
-            _ => Err(AppError::Invalid("没有指定文件来源".to_string())),
-        }
-    }
-
     fn path(&self) -> Result<String, AppError> {
         Ok(match self {
             Self::Favorite { favorite_id } => {
                 format!("/api/v1/chat/favorites/{}/file", favorite_id)
             }
+            Self::Drive { drive_key, node_id } => format!(
+                "/api/v1/drive/spaces/{}/nodes/{}/file",
+                super::chat::path_id(drive_key)?,
+                super::chat::path_id(node_id)?
+            ),
             Self::Message {
                 conversation_id,
                 message_id,
@@ -272,7 +268,12 @@ impl CloudSyncService {
         let bytes = tokio::fs::read(&path)
             .await
             .map_err(|e| AppError::Invalid(format!("读取文件失败：{}", e)))?;
-        self.chat_upload(&name, bytes, upload_id).await
+        let uploaded = self.chat_upload(&name, bytes, upload_id).await?;
+        // 记住原文件的位置，“打开文件夹”时直接定位到它。
+        if let Ok(dir) = paths::resolve_data_dir(&self.app) {
+            crate::local_files::remember(&dir, &uploaded.sha256, &path);
+        }
+        Ok(uploaded)
     }
 
     /// 取得消息或收藏里的文件内容：先查本机缓存，没有再下载并校验哈希。
@@ -353,6 +354,7 @@ impl CloudSyncService {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
     use std::time::Duration;
 
     #[tokio::test]
@@ -373,15 +375,25 @@ mod tests {
 
     #[test]
     fn file_sources_map_to_their_own_endpoints() {
-        let message = |id: &str| ChatFileSource::from_args(Some(id.to_string()), Some(7), None);
+        let path = |value: serde_json::Value| {
+            serde_json::from_value::<ChatFileSource>(value)
+                .map_err(|e| e.to_string())
+                .and_then(|source| source.path().map_err(|e| e.to_string()))
+        };
         assert_eq!(
-            message("c1").unwrap().path().unwrap(),
+            path(json!({ "conversationId": "c1", "messageId": 7 })).unwrap(),
             "/api/v1/chat/conversations/c1/messages/7/file"
         );
-        assert!(message("../x").unwrap().path().is_err());
-        let favorite = ChatFileSource::from_args(None, None, Some(3)).unwrap();
-        assert_eq!(favorite.path().unwrap(), "/api/v1/chat/favorites/3/file");
-        assert!(ChatFileSource::from_args(Some("c1".to_string()), None, None).is_err());
+        assert!(path(json!({ "conversationId": "../x", "messageId": 7 })).is_err());
+        assert_eq!(
+            path(json!({ "favoriteId": 3 })).unwrap(),
+            "/api/v1/chat/favorites/3/file"
+        );
+        assert_eq!(
+            path(json!({ "driveKey": "personal", "nodeId": "n-1" })).unwrap(),
+            "/api/v1/drive/spaces/personal/nodes/n-1/file"
+        );
+        assert!(path(json!({ "conversationId": "c1" })).is_err());
     }
 
     #[test]

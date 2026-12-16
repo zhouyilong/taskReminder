@@ -17,7 +17,7 @@ const settingsDraft = reactive<AppSettings>({
   stickyNoteHeight: 520,
   stickyNoteX: null,
   stickyNoteY: null,
-  stickyNoteOpacity: 0.95,
+  stickyNoteOpacity: 1.0,
   windowOpacity: 1.0,
   deviceId: "",
   notificationTheme: "app",
@@ -61,6 +61,7 @@ const loadSettings = async () => {
   const data = await api.getSettings();
   Object.assign(settingsDraft, data);
   useUiPrefs().windowOpacity.value = data.windowOpacity;
+  useUiPrefs().stickyNoteOpacity.value = data.stickyNoteOpacity;
 };
 
 // 按已保存的设置重新注册快速添加快捷键，并记录失败原因（如被其他程序占用）。

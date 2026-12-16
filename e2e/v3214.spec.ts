@@ -61,7 +61,7 @@ test("聊天：右键图片与图片查看器都能复制原图", async ({ page 
   await expect(page.locator(".chat-toast")).toHaveText("已复制图片");
   const calls = await invokeCalls(page, "chat_copy_image");
   expect(calls).toHaveLength(1);
-  expect(calls[0].args).toMatchObject({ conversationId: "c-alice" });
+  expect(calls[0].args).toMatchObject({ source: { conversationId: "c-alice" } });
   expect(String(calls[0].args.sha256)).toHaveLength(64);
 
   await image.click();
@@ -258,10 +258,13 @@ test("阅读成长：计时阅读结束后带入分钟数；离线只读；窄�
   const view = await openReading(page);
   await view.locator(".rd-reader", { hasText: "朵朵" }).click();
   await page.clock.install();
+  // 时钟停住，只按 runFor 前进，避免机器慢时多走一秒。
+  await page.clock.pauseAt(new Date(Date.now() + 60_000));
   await view.getByRole("button", { name: "计时阅读" }).click();
   await expect(view.locator(".rd-timer")).toBeVisible();
   await page.clock.runFor(125_000);
   await expect(view.locator(".rd-timer-clock")).toHaveText("02:05");
+  await page.clock.resume();
   await view.getByRole("button", { name: "读完了" }).click();
   const modal = page.locator(".modal", { has: page.locator(".modal-header", { hasText: "记录阅读" }) });
   await expect(modal.getByLabel("阅读分钟数")).toHaveValue("3");

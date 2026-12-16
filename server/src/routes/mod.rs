@@ -144,6 +144,40 @@ pub fn build_router(state: AppState) -> Router {
             "/chat/conversations/{id}/avatar",
             put(chat::set_group_avatar).delete(chat::remove_group_avatar),
         )
+        // v3.2.18：微盘（`{key}` 为 personal 或会话 ID）
+        .route("/drive/spaces", get(chat::drive_spaces))
+        .route("/drive/spaces/{key}/snapshot", get(chat::drive_snapshot))
+        .route(
+            "/drive/spaces/{key}/folders",
+            post(chat::drive_create_folder),
+        )
+        .route("/drive/spaces/{key}/files", post(chat::drive_add_files))
+        .route("/drive/spaces/{key}/import", post(chat::drive_import_files))
+        .route(
+            "/drive/spaces/{key}/nodes/move",
+            post(chat::drive_move_nodes),
+        )
+        .route(
+            "/drive/spaces/{key}/nodes/delete",
+            post(chat::drive_delete_nodes),
+        )
+        .route(
+            "/drive/spaces/{key}/nodes/{id}",
+            patch(chat::drive_rename_node),
+        )
+        .route("/drive/spaces/{key}/trash", get(chat::drive_trash))
+        .route(
+            "/drive/spaces/{key}/trash/restore",
+            post(chat::drive_restore_nodes),
+        )
+        .route(
+            "/drive/spaces/{key}/trash/purge",
+            post(chat::drive_purge_nodes),
+        )
+        .route(
+            "/drive/spaces/{key}/chat-files",
+            get(chat::drive_chat_files),
+        )
         // 管理员账号管理
         .route(
             "/admin/users",
@@ -397,6 +431,10 @@ pub fn build_router(state: AppState) -> Router {
         .route(
             "/chat/favorites/{id}/file",
             get(chat::download_favorite_file),
+        )
+        .route(
+            "/drive/spaces/{key}/nodes/{id}/file",
+            get(chat::drive_download_node),
         )
         .route("/admin/chat-files/{id}/download", get(chat_files::download))
         .route(

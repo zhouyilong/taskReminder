@@ -395,7 +395,7 @@ impl DbManager {
                 webdav_sync_interval_minutes, webdav_last_sync_time, webdav_last_local_change_time,
                 webdav_last_sync_status, webdav_last_sync_error, webdav_device_id, notification_theme
             )
-             VALUES (1, 0, 1, 5, 0, '', 360, 520, NULL, NULL, 0.95, 1.0, 0, '', '', '', '', 60, NULL, NULL, NULL, NULL, ?, 'app')",
+             VALUES (1, 0, 1, 5, 0, '', 360, 520, NULL, NULL, 1.0, 1.0, 0, '', '', '', '', 60, NULL, NULL, NULL, NULL, ?, 'app')",
             [Uuid::new_v4().to_string()],
         )?;
         Ok(())

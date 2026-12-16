@@ -32,6 +32,8 @@ export const WORKBENCH_ICON_PATHS: Record<string, string> = {
   star: "M12 3l2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3l-5.6 2.9 1.1-6.2L3 9.6l6.2-.9z",
   // v3.2.9
   box: "M21 8l-9-5-9 5v8l9 5 9-5V8zM3 8l9 5 9-5M12 13v8",
+  // v3.2.18
+  folder: "M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z",
 };
 
 /** 应用色板（深浅主题各有一套令牌 `--app-<色>-bg` / `--app-<色>-fg`）。 */

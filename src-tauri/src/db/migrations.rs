@@ -277,6 +277,11 @@ pub(super) fn migration_scripts() -> Vec<MigrationScript> {
             description: "add screenshot shortcut setting".to_string(),
             sql: include_str!("../../migrations/V3.2.16__add_screenshot_shortcut.sql"),
         },
+        MigrationScript {
+            version: "3.2.18".to_string(),
+            description: "split sticky note opacity from window opacity".to_string(),
+            sql: include_str!("../../migrations/V3.2.18__split_sticky_note_opacity.sql"),
+        },
     ]
 }
 

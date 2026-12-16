@@ -3,6 +3,7 @@
 mod avatars;
 mod chat;
 mod chat_files;
+mod drive;
 mod inventory;
 mod qr_login;
 mod reading;
@@ -11,10 +12,11 @@ mod token;
 mod workbench;
 
 pub use chat::{
-    open_chat_from_alert, toggle_chat, ChatPreferences, ChatServerInfo, FavoriteQuery,
-    MessageCursor,
+    locate_chat_message, open_chat_from_alert, toggle_chat, ChatPreferences, ChatServerInfo,
+    FavoriteQuery, MessageCursor,
 };
-pub use chat_files::ChatFileSource;
+pub use chat_files::{sha256_hex, ChatFileSource};
+pub use drive::DriveStatus;
 pub use inventory::{inventory_todo_id, InventoryApiResponse, InventoryStatus};
 pub use qr_login::{QrLoginProgress, QrLoginTicket};
 pub use reading::ReadingStatus;
@@ -1273,6 +1275,10 @@ impl CloudSyncService {
                     self.dispatch_reading_event(&data);
                     continue;
                 }
+                if event == "drive" {
+                    self.dispatch_drive_event(&data);
+                    continue;
+                }
                 if !matches!(event.as_str(), "sync" | "connected" | "resync" | "") {
                     continue;
                 }
@@ -1284,6 +1290,8 @@ impl CloudSyncService {
                     self.dispatch_inventory_event("");
                     // 阅读成长（v3.2.14）：同理重新拉取已加载的读者。
                     self.dispatch_reading_event("");
+                    // 微盘（v3.2.18）：同理重新拉取已打开的微盘。
+                    self.dispatch_drive_event("");
                 }
                 let should_pull = if event == "resync" {
                     true

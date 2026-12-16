@@ -19,7 +19,7 @@ services:
       retries: 10
 
   server:
-    image: ${SERVER_IMAGE:-ghcr.io/zhouyilong/task-reminder-server:3.2.17}
+    image: ${SERVER_IMAGE:-ghcr.io/zhouyilong/task-reminder-server:3.2.18}
     container_name: task-reminder-server
     restart: unless-stopped
     depends_on:
@@ -53,6 +53,10 @@ services:
       CHAT_CALLS_ENABLED: ${CHAT_CALLS_ENABLED:-}
       TURN_URLS: ${TURN_URLS:-}
       TURN_SECRET: ${TURN_SECRET:-}
+      # 微盘（v3.2.18）：文件与聊天共用 chat_files 卷，每个微盘的容量上限（MB，0 为不限）。
+      DRIVE_ENABLED: ${DRIVE_ENABLED:-true}
+      DRIVE_QUOTA_MB: ${DRIVE_QUOTA_MB:-2048}
+      DRIVE_TRASH_DAYS: ${DRIVE_TRASH_DAYS:-30}
       # 物品收纳（v3.2.9）：照片存储目录与单张上限（前端已压缩到约 200 KB）。
       INVENTORY_ENABLED: ${INVENTORY_ENABLED:-true}
       INVENTORY_FILES_STORAGE_DIR: /var/lib/task-reminder/inventory-files

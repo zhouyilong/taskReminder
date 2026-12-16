@@ -16,6 +16,7 @@ mod holidays;
 mod http;
 mod kinds;
 mod local_api;
+mod local_files;
 mod maintenance;
 mod models;
 mod notification_queue;
@@ -168,6 +169,8 @@ fn main() {
             crate::commands::workbench::workbench_get_prefs,
             crate::commands::workbench::workbench_save_prefs,
             crate::commands::inventory::inventory_status,
+            crate::commands::drive::drive_status,
+            crate::commands::drive::drive_api,
             crate::commands::reading::reading_status,
             crate::commands::reading::reading_api,
             crate::commands::reading::reading_upload_cover,
@@ -248,6 +251,8 @@ fn main() {
             chat::chat_save_file,
             chat::chat_copy_image,
             chat::chat_reveal_file,
+            chat::chat_open_folder,
+            chat::chat_locate_message,
             chat::chat_send_typing,
             chat::chat_my_avatar,
             chat::chat_set_avatar,

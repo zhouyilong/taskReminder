@@ -212,6 +212,7 @@ fn apply_ui_state_via_eval(window: &tauri::WebviewWindow, payload: &UiStatePaylo
       window.localStorage.setItem("appTheme", payload.theme);
       window.localStorage.setItem("uiScale", String(payload.uiScale));
       window.localStorage.setItem("windowOpacity", String(payload.windowOpacity));
+      window.localStorage.setItem("stickyNoteOpacity", String(payload.stickyNoteOpacity));
     }} catch (_storageError) {{}}
     window.dispatchEvent(new CustomEvent("taskreminder-ui-state", {{ detail: payload }}));
   }} catch (error) {{

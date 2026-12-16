@@ -5,6 +5,7 @@ use std::path::PathBuf;
 
 use chrono_tz::Tz;
 use task_reminder_core::chat::{DEFAULT_CHAT_FILE_MAX_MB, DEFAULT_CHAT_IMAGE_MAX_MB};
+use task_reminder_core::drive::{DEFAULT_QUOTA_MB, DEFAULT_TRASH_DAYS as DEFAULT_DRIVE_TRASH_DAYS};
 use task_reminder_core::inventory::{
     DEFAULT_ACTIVITY_RETENTION_DAYS, DEFAULT_PHOTO_MAX_MB, DEFAULT_TRASH_DAYS,
 };
@@ -85,6 +86,12 @@ pub struct ServerConfig {
     pub turn_urls: Vec<String>,
     /// 与 coturn `static-auth-secret` 相同的共享密钥（`TURN_SECRET`），用来签发限时凭据。
     pub turn_secret: Option<String>,
+    /// 微盘总开关（`DRIVE_ENABLED`，默认开启，v3.2.18）；聊天关闭时微盘也不可用。
+    pub drive_enabled: bool,
+    /// 每个微盘的容量上限（`DRIVE_QUOTA_MB`，默认 2048，0 为不限，含回收站）。
+    pub drive_quota_bytes: i64,
+    /// 微盘回收站保留天数（`DRIVE_TRASH_DAYS`，默认 30）。
+    pub drive_trash_days: i64,
     /// 物品收纳总开关（`INVENTORY_ENABLED`，默认开启，v3.2.9）。
     pub inventory_enabled: bool,
     /// 收纳照片存放目录（`INVENTORY_FILES_STORAGE_DIR`），同一内容按 SHA-256 只存一份。
@@ -201,6 +208,21 @@ impl ServerConfig {
             return Err("TURN_URLS 与 TURN_SECRET 需要同时配置".to_string());
         }
         let chat_calls_enabled = env_bool("CHAT_CALLS_ENABLED", turn_secret.is_some())?;
+        let drive_enabled = env_bool("DRIVE_ENABLED", true)?;
+        let drive_quota_bytes = match env::var("DRIVE_QUOTA_MB") {
+            Ok(value) if !value.trim().is_empty() => value
+                .trim()
+                .parse::<i64>()
+                .ok()
+                .filter(|size| (0..=1024 * 1024).contains(size))
+                .ok_or_else(|| "DRIVE_QUOTA_MB 必须是 0 到 1048576 之间的整数".to_string())?,
+            _ => DEFAULT_QUOTA_MB as i64,
+        } * MIB as i64;
+        let drive_trash_days = env::var("DRIVE_TRASH_DAYS")
+            .ok()
+            .and_then(|v| v.trim().parse::<i64>().ok())
+            .unwrap_or(DEFAULT_DRIVE_TRASH_DAYS)
+            .clamp(1, 365);
         let inventory_enabled = env_bool("INVENTORY_ENABLED", true)?;
         let inventory_files_storage_dir = env::var_os("INVENTORY_FILES_STORAGE_DIR")
             .filter(|value| !value.is_empty())
@@ -249,6 +271,9 @@ impl ServerConfig {
             chat_calls_enabled,
             turn_urls,
             turn_secret,
+            drive_enabled,
+            drive_quota_bytes,
+            drive_trash_days,
             inventory_enabled,
             inventory_files_storage_dir,
             inventory_photo_max_bytes,

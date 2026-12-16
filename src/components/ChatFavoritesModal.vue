@@ -63,6 +63,12 @@
           >
             转发
           </button>
+          <template v-if="item.attachment?.available">
+            <button class="chat-action" type="button" @click="openFolder(item)">打开文件夹</button>
+            <button v-if="canDrive" class="chat-action" type="button" :disabled="!online" @click="driveSources = [{ type: 'favorite', favoriteId: item.id }]">
+              存入微盘
+            </button>
+          </template>
           <button class="chat-action is-danger" type="button" :disabled="!online" @click="remove(item)">取消收藏</button>
         </footer>
       </article>
@@ -76,12 +82,13 @@
   </Modal>
 
   <ChatForwardModal :source="forwardSource" @close="forwardSource = null" @done="favoritesOpen = false" />
+  <DriveSaveModal v-if="driveSources" :sources="driveSources" :conversation-id="null" @close="driveSources = null" @done="notice('已存入微盘')" />
   <ImageViewer v-if="previewId !== null" :images="images" :initial="String(previewId)" @close="previewId = null" />
 </template>
 
 <script setup lang="ts">
 // 我的收藏（v3.2.17）：只对自己可见，内容是收藏时的快照，存在云端。
-import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { computed, defineAsyncComponent, onBeforeUnmount, ref, watch } from "vue";
 import ChatAttachmentView from "./ChatAttachmentView.vue";
 import ChatForwardModal from "./ChatForwardModal.vue";
 import ChatMessageContent from "./ChatMessageContent.vue";
@@ -95,6 +102,9 @@ import { errorMessage } from "../format";
 import type { ViewerImage } from "../imageViewer";
 import { useChat } from "../composables/useChat";
 import type { ChatFavorite } from "../types";
+import type { DriveImportSource } from "../workbench/apps/drive/types";
+
+const DriveSaveModal = defineAsyncComponent(() => import("../workbench/apps/drive/components/DriveSaveModal.vue"));
 
 type Kind = "" | "text" | "image" | "file";
 const KINDS: { key: Kind; label: string }[] = [
@@ -104,7 +114,7 @@ const KINDS: { key: Kind; label: string }[] = [
   { key: "file", label: "文件" }
 ];
 
-const { favoritesOpen, favoritesVersion, currentUserId, online, canSendFiles, openMessage } = useChat();
+const { favoritesOpen, favoritesVersion, currentUserId, online, canSendFiles, canDrive, openMessage } = useChat();
 
 const keyword = ref("");
 const kind = ref<Kind>("");
@@ -114,6 +124,7 @@ const loading = ref(false);
 const error = ref("");
 const forwardSource = ref<ChatFavorite | null>(null);
 const previewId = ref<number | null>(null);
+const driveSources = ref<DriveImportSource[] | null>(null);
 const toast = ref("");
 const filtered = computed(() => Boolean(keyword.value.trim() || kind.value));
 
@@ -163,6 +174,7 @@ watch(
     hasMore.value = false;
     forwardSource.value = null;
     previewId.value = null;
+    driveSources.value = null;
   },
   { immediate: true }
 );
@@ -207,6 +219,13 @@ const copyImage = async (item: ChatFavorite) => {
     notice("已复制图片");
   } catch (caught) {
     notice(`复制失败：${errorMessage(caught)}`);
+  }
+};
+const openFolder = async (item: ChatFavorite) => {
+  try {
+    await api.chatOpenFolder({ favoriteId: item.id }, item.attachment!.sha256, item.content);
+  } catch (caught) {
+    notice(`打开文件夹失败：${errorMessage(caught)}`);
   }
 };
 const remove = async (item: ChatFavorite) => {

@@ -297,7 +297,7 @@ const color = ref("");
 const colorMenuOpen = ref(false);
 const now = ref(new Date());
 const uiScale = ref(1);
-const windowOpacity = ref(1);
+const stickyOpacity = ref(1);
 let messageTimer = 0;
 let clockTimer = 0;
 const unlisteners: UnlistenFn[] = [];
@@ -308,7 +308,7 @@ const rootStyle = computed(() => ({
   width: "100%",
   height: "100%",
   "--sticky-ui-scale": `${uiScale.value}`,
-  opacity: windowOpacity.value,
+  opacity: stickyOpacity.value,
 }));
 
 const clamp = (value: number, min: number, max: number, fallback: number) =>
@@ -323,7 +323,7 @@ const applyUiState = (payload: Partial<UiStatePayload> | null | undefined) => {
   if (!payload) return;
   if (payload.theme) applyTheme(payload.theme === "light");
   if (payload.uiScale !== undefined) uiScale.value = clamp(Number(payload.uiScale), 0.8, 1.2, 1);
-  if (payload.windowOpacity !== undefined) windowOpacity.value = clamp(Number(payload.windowOpacity), 0.3, 1, 1);
+  if (payload.stickyNoteOpacity !== undefined) stickyOpacity.value = clamp(Number(payload.stickyNoteOpacity), 0.3, 1, 1);
 };
 
 const showMessage = (text: string, isError = false) => {
@@ -713,7 +713,7 @@ onMounted(async () => {
   applyTheme(safeStorage.getItem("appTheme") === "light");
   applyUiState({
     uiScale: Number(safeStorage.getItem("uiScale") ?? 1),
-    windowOpacity: Number(safeStorage.getItem("windowOpacity") ?? 1),
+    stickyNoteOpacity: Number(safeStorage.getItem("stickyNoteOpacity") ?? 1),
   });
   clockTimer = window.setInterval(() => {
     now.value = new Date();
@@ -731,7 +731,7 @@ onMounted(async () => {
   }
   try {
     const settings = await api.getSettings();
-    applyUiState({ windowOpacity: settings.windowOpacity ?? 1 });
+    applyUiState({ stickyNoteOpacity: settings.stickyNoteOpacity ?? 1 });
   } catch (error) {
     console.warn("[todo-sticky] 读取设置失败", error);
   }
@@ -740,7 +740,7 @@ onMounted(async () => {
   await listenSafely<TodoStickyState>("todo-sticky-changed", applyState);
   await listenSafely<UiStatePayload>("ui-state-changed", applyUiState);
   await listenSafely<AppSettings>("settings-updated", settings =>
-    applyUiState({ windowOpacity: settings.windowOpacity ?? 1 })
+    applyUiState({ stickyNoteOpacity: settings.stickyNoteOpacity ?? 1 })
   );
 });
 

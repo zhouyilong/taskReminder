@@ -5,8 +5,8 @@ use crate::cloud::ChatPreferences;
 use crate::models::LocalApiConfig;
 
 pub(super) fn normalize_sticky_note_opacity(opacity: Option<f64>) -> f64 {
-    let value = opacity.filter(|v| v.is_finite()).unwrap_or(0.95);
-    value.clamp(0.35, 1.0)
+    let value = opacity.filter(|v| v.is_finite()).unwrap_or(1.0);
+    value.clamp(0.3, 1.0)
 }
 
 pub(super) fn normalize_window_opacity(opacity: Option<f64>) -> f64 {

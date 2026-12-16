@@ -420,15 +420,12 @@ let saveTimer = 0;
 let saveCountdownTimer = 0;
 let lastSavedTitle = "";
 let lastSavedContent = "";
-const MIN_STICKY_OPACITY = 0.35;
+const MIN_STICKY_OPACITY = 0.3;
 const MAX_STICKY_OPACITY = 1;
-const DEFAULT_STICKY_OPACITY = 0.95;
+const DEFAULT_STICKY_OPACITY = 1;
 const MIN_UI_SCALE = 0.8;
 const MAX_UI_SCALE = 1.2;
 const DEFAULT_UI_SCALE = 1;
-const MIN_WINDOW_OPACITY = 0.3;
-const MAX_WINDOW_OPACITY = 1.0;
-const DEFAULT_WINDOW_OPACITY = 1.0;
 let storageHandler: ((event: StorageEvent) => void) | null = null;
 const preparingUpdate = ref(false);
 let unlistenPrepareQuit: UnlistenFn | null = null;
@@ -440,7 +437,6 @@ let unlistenUiStateChanged: UnlistenFn | null = null;
 let unlistenUiStateChangedWindow: UnlistenFn | null = null;
 let unlistenThemeChangedLegacy: UnlistenFn | null = null;
 let unlistenScaleChangedLegacy: UnlistenFn | null = null;
-let unlistenWindowOpacityChangedLegacy: UnlistenFn | null = null;
 let unlistenReminderUpdated: UnlistenFn | null = null;
 let unlistenColorUpdated: UnlistenFn | null = null;
 let unlistenNoteChanged: UnlistenFn | null = null;
@@ -812,9 +808,11 @@ const normalizeStickyOpacity = (value: number) => {
   return Math.min(MAX_STICKY_OPACITY, Math.max(MIN_STICKY_OPACITY, value));
 };
 
+// v3.2.18 起独立于主窗口透明度。
+const stickyOpacity = ref(DEFAULT_STICKY_OPACITY);
+
 const applyStickyOpacity = (value: number) => {
-  const normalized = normalizeStickyOpacity(value);
-  document.documentElement.style.setProperty("--sticky-note-opacity", normalized.toFixed(2));
+  stickyOpacity.value = normalizeStickyOpacity(value);
 };
 
 const normalizeUiScale = (value: number): number => {
@@ -834,20 +832,9 @@ const rootStyle = computed(() => {
     width: "100%",
     height: "100%",
     "--sticky-ui-scale": `${scale}`,
-    opacity: windowOpacity.value
+    opacity: stickyOpacity.value
   };
 });
-
-const normalizeWindowOpacity = (value: number): number => {
-  if (!Number.isFinite(value)) return DEFAULT_WINDOW_OPACITY;
-  return Math.min(MAX_WINDOW_OPACITY, Math.max(MIN_WINDOW_OPACITY, value));
-};
-
-const windowOpacity = ref(DEFAULT_WINDOW_OPACITY);
-
-const applyWindowOpacity = (value: number) => {
-  windowOpacity.value = normalizeWindowOpacity(value);
-};
 
 const normalizeTitle = (title: string) => {
   const resolved = title.trim();
@@ -1165,12 +1152,12 @@ const startResize = async (edge: ResizeDirection) => {
 const applyUiState = (payload: UiStatePayload) => {
   applyUiScale(payload.uiScale);
   applyTheme(payload.theme === "light");
-  applyWindowOpacity(payload.windowOpacity);
+  applyStickyOpacity(payload.stickyNoteOpacity);
 };
 
 const rememberUiState = (payload: UiStatePayload) => {
   applyUiState(payload);
-  lastUiStateKey = `${payload.uiScale}:${payload.theme}:${payload.windowOpacity}`;
+  lastUiStateKey = `${payload.uiScale}:${payload.theme}:${payload.stickyNoteOpacity}`;
 };
 
 const resolveUiStatePayload = (value: Partial<UiStatePayload> | null | undefined): UiStatePayload | null => {
@@ -1180,7 +1167,8 @@ const resolveUiStatePayload = (value: Partial<UiStatePayload> | null | undefined
   return {
     uiScale: Number(value.uiScale ?? DEFAULT_UI_SCALE),
     theme: value.theme === "light" ? "light" : "dark",
-    windowOpacity: Number(value.windowOpacity ?? DEFAULT_WINDOW_OPACITY)
+    windowOpacity: Number(value.windowOpacity ?? 1),
+    stickyNoteOpacity: Number(value.stickyNoteOpacity ?? DEFAULT_STICKY_OPACITY)
   };
 };
 
@@ -1374,7 +1362,7 @@ onMounted(async () => {
   document.addEventListener("visibilitychange", handleVisibilityChange);
   applyThemeFromStorage();
   applyUiScale(Number(safeStorage.getItem("uiScale") ?? DEFAULT_UI_SCALE));
-  applyWindowOpacity(Number(safeStorage.getItem("windowOpacity") ?? DEFAULT_WINDOW_OPACITY));
+  applyStickyOpacity(Number(safeStorage.getItem("stickyNoteOpacity") ?? DEFAULT_STICKY_OPACITY));
   const injectedUiState = readInjectedUiState();
   if (injectedUiState) {
     rememberUiState(injectedUiState);
@@ -1400,11 +1388,8 @@ onMounted(async () => {
   try {
     const settings = await api.getSettings();
     applyStickyOpacity(settings.stickyNoteOpacity ?? DEFAULT_STICKY_OPACITY);
-    applyWindowOpacity(settings.windowOpacity ?? DEFAULT_WINDOW_OPACITY);
   } catch (error) {
     console.error("[sticky-note-item] 读取透明度设置失败", error);
-    applyStickyOpacity(DEFAULT_STICKY_OPACITY);
-    applyWindowOpacity(DEFAULT_WINDOW_OPACITY);
   }
   reminderClockTimer = window.setInterval(() => {
     reminderClock.value = Date.now();
@@ -1455,10 +1440,8 @@ onMounted(async () => {
   unlistenSettingsUpdated = await listen<AppSettings>("sticky-note-settings-updated", event => {
     applyStickyOpacity(event.payload.stickyNoteOpacity ?? DEFAULT_STICKY_OPACITY);
   });
-  // Also listen for the generic settings-updated event (used for windowOpacity sync)
   unlistenSettingsUpdatedGeneric = await listen<AppSettings>("settings-updated", event => {
     applyStickyOpacity(event.payload.stickyNoteOpacity ?? DEFAULT_STICKY_OPACITY);
-    applyWindowOpacity(event.payload.windowOpacity ?? DEFAULT_WINDOW_OPACITY);
   });
   try {
     unlistenUiStateChanged = await listen<UiStatePayload>("ui-state-changed", event => {
@@ -1491,14 +1474,6 @@ onMounted(async () => {
     console.warn("[sticky-note-item] 监听缩放变更失败", error);
   }
   try {
-    unlistenWindowOpacityChangedLegacy = await listen<number>("window-opacity-changed", event => {
-      applyWindowOpacity(event.payload);
-      lastUiStateKey = "";
-    });
-  } catch (error) {
-    console.warn("[sticky-note-item] 监听透明度变更失败", error);
-  }
-  try {
     const uiState = await api.getUiState();
     if (uiState) {
       rememberUiState(uiState);
@@ -1511,7 +1486,7 @@ onMounted(async () => {
     try {
       const uiState = await api.getUiState();
       if (!uiState) return;
-      const key = `${uiState.uiScale}:${uiState.theme}:${uiState.windowOpacity}`;
+      const key = `${uiState.uiScale}:${uiState.theme}:${uiState.stickyNoteOpacity}`;
       if (key !== lastUiStateKey) {
         rememberUiState(uiState);
       }
@@ -1526,8 +1501,8 @@ onMounted(async () => {
     if (event.key === "uiScale") {
       applyUiScale(Number(event.newValue ?? DEFAULT_UI_SCALE));
     }
-    if (event.key === "windowOpacity") {
-      applyWindowOpacity(Number(event.newValue ?? DEFAULT_WINDOW_OPACITY));
+    if (event.key === "stickyNoteOpacity") {
+      applyStickyOpacity(Number(event.newValue ?? DEFAULT_STICKY_OPACITY));
     }
   };
   window.addEventListener("storage", storageHandler);
@@ -1585,9 +1560,6 @@ onBeforeUnmount(() => {
   }
   if (unlistenScaleChangedLegacy) {
     unlistenScaleChangedLegacy();
-  }
-  if (unlistenWindowOpacityChangedLegacy) {
-    unlistenWindowOpacityChangedLegacy();
   }
   clearAutoSaveTrackers();
 });
