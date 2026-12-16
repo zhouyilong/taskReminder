@@ -9,11 +9,12 @@ use task_reminder_core::chat::{
     MarkChatReadResponse, OpenDirectChatRequest, SendChatMessageRequest,
     UpdateChatConversationRequest,
 };
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 
 use crate::chat_alert::ChatDigestView;
 use crate::cloud::{ChatFileSource, ChatPreferences, ChatServerInfo, FavoriteQuery, MessageCursor};
 use crate::commands::{into_api, ApiResult};
+use crate::local_files;
 use crate::state::AppState;
 
 #[tauri::command]
@@ -410,21 +411,14 @@ pub async fn chat_upload_bytes(
     )
 }
 
-/// 消息或收藏（`favorite_id`）里图片或文件的原始字节（先查本机缓存）。
+/// 消息、收藏或微盘里图片或文件的原始字节（先查本机缓存）。
 #[tauri::command]
 pub async fn chat_file_bytes(
     state: State<'_, AppState>,
-    conversation_id: Option<String>,
-    message_id: Option<i64>,
-    favorite_id: Option<i64>,
+    source: ChatFileSource,
     sha256: String,
     thumbnail: Option<bool>,
 ) -> ApiResult<tauri::ipc::Response> {
-    let source = into_api(ChatFileSource::from_args(
-        conversation_id,
-        message_id,
-        favorite_id,
-    ))?;
     let bytes = into_api(
         state
             .sync
@@ -439,17 +433,10 @@ pub async fn chat_file_bytes(
 pub async fn chat_save_file(
     window: tauri::WebviewWindow,
     state: State<'_, AppState>,
-    conversation_id: Option<String>,
-    message_id: Option<i64>,
-    favorite_id: Option<i64>,
+    source: ChatFileSource,
     sha256: String,
     name: String,
 ) -> ApiResult<Option<String>> {
-    let source = into_api(ChatFileSource::from_args(
-        conversation_id,
-        message_id,
-        favorite_id,
-    ))?;
     let name = task_reminder_core::chat::normalize_file_name(&name);
     let Some(target) = window_dialog(&window)
         .set_title("保存文件")
@@ -463,6 +450,9 @@ pub async fn chat_save_file(
     tokio::fs::write(&target, bytes)
         .await
         .map_err(|e| format!("保存文件失败：{}", e))?;
+    if let Ok(dir) = crate::paths::resolve_data_dir(window.app_handle()) {
+        local_files::remember(&dir, &sha256, &target);
+    }
     Ok(Some(target.to_string_lossy().to_string()))
 }
 
@@ -470,16 +460,9 @@ pub async fn chat_save_file(
 #[tauri::command]
 pub async fn chat_copy_image(
     state: State<'_, AppState>,
-    conversation_id: Option<String>,
-    message_id: Option<i64>,
-    favorite_id: Option<i64>,
+    source: ChatFileSource,
     sha256: String,
 ) -> ApiResult<()> {
-    let source = into_api(ChatFileSource::from_args(
-        conversation_id,
-        message_id,
-        favorite_id,
-    ))?;
     let bytes = into_api(state.sync.chat_file_bytes(&source, &sha256, false).await)?;
     super::copy_image(bytes).await
 }
@@ -487,25 +470,47 @@ pub async fn chat_copy_image(
 /// 在系统文件管理器中显示已保存的文件。
 #[tauri::command]
 pub fn chat_reveal_file(path: String) -> ApiResult<()> {
-    let path = std::path::PathBuf::from(path);
-    if !path.is_file() {
-        return Err("文件不存在".to_string());
-    }
-    let result = if cfg!(target_os = "windows") {
-        let mut arg = std::ffi::OsString::from("/select,");
-        arg.push(path.as_os_str());
-        std::process::Command::new("explorer.exe").arg(arg).spawn()
-    } else if cfg!(target_os = "macos") {
-        std::process::Command::new("open")
-            .arg("-R")
-            .arg(&path)
-            .spawn()
-    } else {
-        std::process::Command::new("xdg-open")
-            .arg(path.parent().unwrap_or(&path))
-            .spawn()
+    local_files::reveal(std::path::Path::new(&path))
+}
+
+/// “打开文件夹”（v3.2.18）：本机已有这个文件时直接选中它，否则先存到下载目录。返回文件路径。
+#[tauri::command]
+pub async fn chat_open_folder(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    source: ChatFileSource,
+    sha256: String,
+    name: String,
+) -> ApiResult<String> {
+    let data_dir = into_api(crate::paths::resolve_data_dir(&app))?;
+    let path = match local_files::locate(&data_dir, &sha256) {
+        Some(path) => path,
+        None => {
+            let dir = local_files::download_dir().ok_or("找不到系统的下载文件夹")?;
+            let bytes = into_api(state.sync.chat_file_bytes(&source, &sha256, false).await)?;
+            let sha = sha256.clone();
+            let path = tauri::async_runtime::spawn_blocking(move || {
+                local_files::store(&dir, &name, &sha, &bytes)
+            })
+            .await
+            .map_err(|e| e.to_string())?
+            .map_err(|e| format!("保存文件失败：{}", e))?;
+            local_files::remember(&data_dir, &sha256, &path);
+            path
+        }
     };
-    result.map_err(|e| format!("打开文件夹失败：{}", e))?;
+    local_files::reveal(&path)?;
+    Ok(path.to_string_lossy().to_string())
+}
+
+/// 在聊天里打开会话并定位到某条消息（v3.2.18，微盘“定位到聊天”）。
+#[tauri::command]
+pub fn chat_locate_message(
+    app: AppHandle,
+    conversation_id: String,
+    message_id: i64,
+) -> ApiResult<()> {
+    crate::cloud::locate_chat_message(&app, &conversation_id, message_id);
     Ok(())
 }
 

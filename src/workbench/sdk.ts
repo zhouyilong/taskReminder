@@ -3,10 +3,13 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { api } from "../api";
 import { useWorkbench } from "../composables/useWorkbench";
+import type { DriveEventPayload } from "./apps/drive/types";
 import type { InventoryEventPayload, TodoKind } from "./apps/inventory/types";
 import type { ReadingEventPayload } from "./apps/reading/types";
+import { chatFileUrl } from "../chatFileCache";
 import { copyText } from "../clipboard";
 import { safeStorage } from "../safeStorage";
+import type { ChatAttachment, ChatConversation, ChatEvent, ChatFileSource } from "../types";
 
 /** 子应用自己的本机存储：键名带 `workbench:<应用>:` 前缀，不进业务库、不同步、不进备份。 */
 export const appStorage = (appKey: string) => {
@@ -134,6 +137,69 @@ export const reading = {
       endsOn: options.endsOn,
       remainingCount: null,
       repeatOptions: null
+    })
+};
+
+/** 微盘接口返回的业务错误（带 HTTP 状态码）。 */
+export class DriveApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number
+  ) {
+    super(message);
+    this.name = "DriveApiError";
+  }
+}
+
+/** 微盘（v3.2.18）：`apps/drive` 使用的云端能力，文件的上传、下载与聊天共用。 */
+export const drive = {
+  storage: appStorage("drive"),
+  status: () => api.driveStatus(),
+  async request<T>(method: "GET" | "POST" | "PATCH", path: string, body?: unknown): Promise<T> {
+    const response = await api.driveApi(method, `drive/${path}`, body);
+    if (!response.ok) throw new DriveApiError(errorMessage(response.body, response.status), response.status);
+    return response.body as T;
+  },
+  pickFiles: () => api.chatPickFiles(false),
+  /** 拖入的文件：补上大小，去掉目录。 */
+  inspectFiles: (paths: string[]) => api.chatInspectFiles(paths),
+  uploadPath: (path: string, uploadId: string) => api.chatUploadPath(path, uploadId),
+  /** 图片的对象 URL，`thumbnail` 时优先用服务端缩略图。 */
+  fileUrl: (source: ChatFileSource, file: ChatAttachment, thumbnail = false) => chatFileUrl(source, file, thumbnail),
+  saveFile: (source: ChatFileSource, sha256: string, name: string) => api.chatSaveFile(source, sha256, name),
+  openFolder: (source: ChatFileSource, sha256: string, name: string) => api.chatOpenFolder(source, sha256, name),
+  copyImage: (source: ChatFileSource, sha256: string) => api.chatCopyImage(source, sha256),
+  conversations: (): Promise<ChatConversation[]> => api.chatListConversations(),
+  sendFile: (conversationId: string, file: ChatAttachment, name: string, kind: "image" | "file", clientMsgId: string) =>
+    api.chatSendMessage(conversationId, { content: name, msgType: kind, fileId: file.id, clientMsgId }),
+  /** 打开聊天并定位到原消息。 */
+  locateMessage: (conversationId: string, messageId: number) => api.chatLocateMessage(conversationId, messageId),
+  /** 微盘有改动（`payload` 为空表示重新连上，全部重新拉取）。 */
+  onChanged: (handler: (payload: DriveEventPayload | null) => void): Promise<UnlistenFn> =>
+    listen<DriveEventPayload | null>("drive-changed", event => handler(event.payload ?? null)),
+  /** 会话增减、改名或换头像。 */
+  onConversationsChanged: (handler: () => void): Promise<UnlistenFn> =>
+    listen<ChatEvent>("chat-event", event => {
+      if (event.payload?.type === "conversation_updated") handler();
+    }),
+  /** 会话里发了图片、文件，或撤回、删除了消息。 */
+  onChatFilesChanged: (conversationId: string, handler: () => void): Promise<UnlistenFn> =>
+    listen<ChatEvent>("chat-event", ({ payload }) => {
+      if (payload?.type === "message_created") {
+        if (payload.message.conversationId === conversationId && payload.message.attachment) handler();
+      } else if (
+        (payload?.type === "message_recalled" || payload?.type === "messages_hidden" || payload?.type === "conversation_cleared") &&
+        payload.conversationId === conversationId
+      ) {
+        handler();
+      }
+    }),
+  onUploadProgress: (handler: (id: string, sent: number, total: number) => void): Promise<UnlistenFn> =>
+    listen<[string, number, number]>("chat-upload-progress", event => handler(...event.payload)),
+  onFileDrop: (handler: (event: { type: "over" | "leave" } | { type: "drop"; paths: string[] }) => void): Promise<UnlistenFn> =>
+    getCurrentWebview().onDragDropEvent(({ payload }) => {
+      if (payload.type === "drop") handler({ type: "drop", paths: payload.paths });
+      else handler({ type: payload.type === "leave" ? "leave" : "over" });
     })
 };
 

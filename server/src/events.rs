@@ -5,6 +5,7 @@ use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::Duration;
 
 use task_reminder_core::chat::ChatEventPayload;
+use task_reminder_core::drive::DriveEventPayload;
 use task_reminder_core::inventory::InventoryEventPayload;
 use task_reminder_core::protocol::SyncEventPayload;
 use task_reminder_core::reading::ReadingEventPayload;
@@ -27,6 +28,8 @@ pub enum ServerEvent {
     Inventory(InventoryEventPayload),
     /// 阅读成长读者有改动（SSE event 名 `reading`，v3.2.14），只发给该读者的管理人。
     Reading(ReadingEventPayload),
+    /// 微盘有改动（SSE event 名 `drive`，v3.2.18），只发给本人或该会话的成员。
+    Drive(DriveEventPayload),
 }
 
 type Channels = HashMap<String, broadcast::Sender<ServerEvent>>;

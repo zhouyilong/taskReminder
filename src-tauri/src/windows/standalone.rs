@@ -33,7 +33,7 @@ pub async fn open_standalone(
                 task_reminder_core::workbench::find_builtin_app(&key).ok_or("未知工作台应用")?;
             let width = match key.as_str() {
                 "inventory" => 1120.0,
-                "reading" => 1040.0,
+                "reading" | "drive" => 1040.0,
                 _ => 780.0,
             };
             (format!("workbench-{key}"), item.name, width, 680.0)

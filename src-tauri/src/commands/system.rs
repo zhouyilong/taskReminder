@@ -57,11 +57,13 @@ pub fn emit_ui_state_changed(
     ui_scale: f64,
     theme: String,
     window_opacity: f64,
+    sticky_note_opacity: f64,
 ) -> ApiResult<()> {
     let payload = UiStatePayload {
         ui_scale,
         theme,
         window_opacity,
+        sticky_note_opacity,
     };
     let mut snapshot = state.ui_state.lock().map_err(|e| e.to_string())?;
     *snapshot = Some(payload.clone());

@@ -7,9 +7,9 @@ use crate::models::AppSettings;
 use crate::state::AppState;
 use crate::{autostart, shortcuts};
 
-const STICKY_NOTE_MIN_OPACITY: f64 = 0.35;
+const STICKY_NOTE_MIN_OPACITY: f64 = 0.3;
 const STICKY_NOTE_MAX_OPACITY: f64 = 1.0;
-const STICKY_NOTE_DEFAULT_OPACITY: f64 = 0.95;
+const STICKY_NOTE_DEFAULT_OPACITY: f64 = 1.0;
 const WINDOW_MIN_OPACITY: f64 = 0.3;
 const WINDOW_MAX_OPACITY: f64 = 1.0;
 const WINDOW_DEFAULT_OPACITY: f64 = 1.0;

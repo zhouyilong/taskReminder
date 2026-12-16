@@ -473,9 +473,18 @@
               <span class="tag">{{ uiScalePercent }}%</span>
             </div>
             <div class="form-row compact">
-              <label>整体透明度</label>
-              <input class="settings-range" type="range" min="0.3" max="1" step="0.05" v-model.number="windowOpacity" style="flex: 1" />
+              <label>主窗口透明度</label>
+              <input class="settings-range" type="range" min="0.3" max="1" step="0.05" v-model.number="windowOpacity" aria-label="主窗口透明度" style="flex: 1" />
               <span class="tag">{{ windowOpacityPercent }}%</span>
+            </div>
+            <div class="form-row compact">
+              <label>便签透明度</label>
+              <input class="settings-range" type="range" min="0.3" max="1" step="0.05" v-model.number="stickyNoteOpacity" aria-label="便签透明度" style="flex: 1" />
+              <span class="tag">{{ stickyNoteOpacityPercent }}%</span>
+            </div>
+            <div class="form-row compact">
+              <label></label>
+              <span class="field-hint">便签透明度用于桌面便签与便签集合，拖动时已打开的便签立即变化；取消设置会恢复原来的透明度</span>
             </div>
           </div>
         </div>
@@ -650,6 +659,12 @@ const handleProxyModeChange = async (mode: ProxyMode) => {
 const { loadStatus: loadReviewStatus, saveReviewPrefs, openReview } = useReview();
 const reviewDraft = ref<ReviewPrefs>({ onFirstOpen: true, weekly: true, offworkTime: "", workdaysOnly: true });
 
+watch(settingsOpen, open => {
+  if (open) return;
+  // 透明度拖动时只是预览：没保存就关闭时恢复（保存时草稿已是新值）。
+  windowOpacity.value = settingsDraft.windowOpacity;
+  stickyNoteOpacity.value = settingsDraft.stickyNoteOpacity;
+});
 watch(settingsOpen, async open => {
   if (open) {
     serverUrlInput.value = settingsDraft.cloudServerUrl || "";
@@ -753,7 +768,7 @@ const handleRestoreDefaultServer = async () => {
   serverUrlInput.value = "";
   await handleSaveServerUrl();
 };
-const { uiScale, windowOpacity } = useUiPrefs();
+const { uiScale, windowOpacity, stickyNoteOpacity } = useUiPrefs();
 const { adminReleasesOpen } = useUpdater();
 
 type ShortcutField = "quickAdd" | "stickyToggle" | "mainWindow" | "chat" | "screenshot";
@@ -766,6 +781,7 @@ api
 const shortcutRecording = ref<ShortcutField | null>(null);
 const uiScalePercent = computed(() => Math.round(uiScale.value * 100));
 const windowOpacityPercent = computed(() => Math.round(windowOpacity.value * 100));
+const stickyNoteOpacityPercent = computed(() => Math.round(stickyNoteOpacity.value * 100));
 // 节假日数据：显示已覆盖的年份与最近一次手动检查的结果。
 const { holidayYears, loadHolidayYears } = useAppData();
 const holidayChecking = ref(false);
@@ -875,6 +891,7 @@ const handleShortcutKeydown = (event: KeyboardEvent, field: ShortcutField) => {
 
 const saveSettings = async () => {
   settingsDraft.windowOpacity = windowOpacity.value;
+  settingsDraft.stickyNoteOpacity = stickyNoteOpacity.value;
   await api.saveSettings({ ...settingsDraft });
   if (!(await applyQuickAddShortcut())) {
     alert(`设置已保存，但${quickAddShortcutError.value}`);

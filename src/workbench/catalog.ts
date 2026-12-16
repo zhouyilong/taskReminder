@@ -164,7 +164,7 @@ export const nextActiveAfterClose = (open: string[], closing: string, active: st
 export type AppOpenMode = "window" | "tab";
 
 /** 默认用独立窗口打开的应用；其他应用默认在工作台内打开。 */
-export const DEFAULT_WINDOW_APPS: readonly string[] = ["inventory"];
+export const DEFAULT_WINDOW_APPS: readonly string[] = ["inventory", "drive"];
 
 /** 本机保存的打开方式：只保留认识的值（v3.2.15 起所有应用都能设置）。 */
 export const normalizeOpenModes = (value: unknown): Record<string, AppOpenMode> => {

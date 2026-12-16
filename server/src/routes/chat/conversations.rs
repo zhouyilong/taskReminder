@@ -100,7 +100,7 @@ async fn load_peers(
 }
 
 /// 当前账号可见的会话摘要，按最后消息时间倒序；`only` 限定单个会话。
-async fn load_summaries(
+pub(super) async fn load_summaries(
     state: &AppState,
     user_id: &str,
     only: Option<&str>,
@@ -751,12 +751,15 @@ pub async fn dissolve_group(
     access.require_group_owner(&auth.user_id)?;
     let members = recipient_ids(&state, &access.id, access.kind).await?;
     let now = now_utc();
+    let mut tx = state.pool.begin().await?;
     sqlx::query("UPDATE chat_conversations SET dissolved_at = ?, updated_at = ? WHERE id = ?")
         .bind(now)
         .bind(now)
         .bind(&access.id)
-        .execute(&state.pool)
+        .execute(&mut *tx)
         .await?;
+    super::drive::delete_conversation_space(&mut tx, &access.id).await?;
+    tx.commit().await?;
     state.events.publish_chat_to_users(
         &members,
         conversation_updated(&access.id, ChatConversationChange::Dissolved),

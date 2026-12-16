@@ -14,6 +14,7 @@ export const WORKBENCH_APP_LOADERS: Record<string, AppLoader> = {
   "password-gen": () => import("./apps/password-gen/PasswordGenApp.vue"),
   inventory: () => import("./apps/inventory/InventoryApp.vue"),
   reading: () => import("./apps/reading/ReadingApp.vue"),
+  drive: () => import("./apps/drive/DriveApp.vue"),
 };
 
 export const REGISTERED_APP_KEYS = Object.keys(WORKBENCH_APP_LOADERS);

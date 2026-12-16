@@ -35,12 +35,22 @@
         群设置
       </button>
       <button
+        v-if="canDrive"
+        class="button secondary"
+        :class="{ 'is-active': driveOpen }"
+        type="button"
+        title="本会话的微盘与聊天文件"
+        @click="toggleDrive"
+      >
+        微盘
+      </button>
+      <button
         v-if="canSearch"
         class="button secondary"
         :class="{ 'is-active': searchOpen }"
         type="button"
         title="搜索本会话的历史消息（Ctrl+F）"
-        @click="searchOpen = !searchOpen"
+        @click="toggleSearch"
       >
         搜索
       </button>
@@ -67,6 +77,7 @@
         @close="searchOpen = false"
         @jump="jumpFromSearch"
       />
+      <ChatDrivePanel v-if="driveOpen" ref="drivePanel" :conversation="conversation" @close="driveOpen = false" @locate="locateFromDrive" />
 
       <div ref="scroller" class="chat-messages" @scroll="onScroll">
         <div v-if="thread?.capped" class="chat-load-more chat-capped">
@@ -211,6 +222,8 @@
     </div>
 
     <ChatForwardModal :source="forwardSource ?? null" :exclude-id="conversation.id" @close="forwardId = null" />
+    <DriveSaveModal v-if="driveSources" :sources="driveSources" :conversation-id="id" @close="driveSources = null" @done="notice('已存入微盘')" />
+    <DrivePickModal v-if="drivePicking" :conversation-id="id" @close="drivePicking = false" @pick="stageFromDrive" />
     <ChatImageViewer v-if="preview" :initial="preview" :images="images" @close="preview = null" />
     <div v-if="toast" class="chat-toast" role="status">{{ toast }}</div>
 
@@ -249,6 +262,9 @@
           </button>
           <button class="chat-tool" type="button" title="添加文件" aria-label="添加文件" :disabled="Boolean(blockedReason)" @click="pickFiles(false)">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3.5H7.5A2 2 0 0 0 5.5 5.5v13a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2V8z" /><path d="M14 3.5V8h4.5" /></svg>
+          </button>
+          <button v-if="canDrive" class="chat-tool" type="button" title="从微盘选择" aria-label="从微盘选择" :disabled="Boolean(blockedReason)" @click="drivePicking = true">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="WORKBENCH_ICON_PATHS.folder" /></svg>
           </button>
           <span v-if="screenshotSupported" class="chat-tool-split">
             <button class="chat-tool" type="button" title="截图" aria-label="截图" :disabled="Boolean(blockedReason) || capturing" @click="startScreenshot">
@@ -298,7 +314,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { UnlistenFn } from "@tauri-apps/api/event";
@@ -342,6 +358,13 @@ import { useDialogs } from "../composables/useDialogs";
 import { useNow } from "../composables/useNow";
 import type { ChatConversation, ChatMessage } from "../types";
 import type { PendingAttachment } from "../chat";
+import { WORKBENCH_ICON_PATHS } from "../workbench/icons";
+import type { DriveImportSource, DriveNode, DriveSource } from "../workbench/apps/drive/types";
+
+// 微盘界面较大，用到时才加载。
+const ChatDrivePanel = defineAsyncComponent(() => import("./ChatDrivePanel.vue"));
+const DriveSaveModal = defineAsyncComponent(() => import("../workbench/apps/drive/components/DriveSaveModal.vue"));
+const DrivePickModal = defineAsyncComponent(() => import("../workbench/apps/drive/components/DrivePickModal.vue"));
 
 // 由父组件按会话 ID 设置 key，切换会话即重新挂载。
 const props = defineProps<{ conversation: ChatConversation }>();
@@ -361,6 +384,8 @@ const {
   canPinMessage,
   canFavorite,
   canCall,
+  canDrive,
+  openMessage,
   pins,
   setPin,
   jumpRequest,
@@ -673,7 +698,8 @@ let unlistenDrop: UnlistenFn | null = null;
 const listenDrop = async () => {
   try {
     unlistenDrop = await getCurrentWebview().onDragDropEvent(async event => {
-      const usable = canSendFiles.value && !blockedReason.value;
+      // 微盘侧栏打开时，拖入的文件上传到微盘（由它自己处理）。
+      const usable = canSendFiles.value && !blockedReason.value && !driveOpen.value;
       if (event.payload.type === "enter" || event.payload.type === "over") {
         dragging.value = usable;
         return;
@@ -697,6 +723,54 @@ const listenDrop = async () => {
     if (disposed) unlistenDrop();
   } catch (error) {
     console.warn("[chat] 监听文件拖放失败", error);
+  }
+};
+
+// ---- v3.2.18：微盘。侧栏与搜索只开一个。 ----
+const driveOpen = ref(false);
+const drivePanel = ref<{ handleEscape?: () => boolean } | null>(null);
+const drivePicking = ref(false);
+const driveSources = ref<DriveImportSource[] | null>(null);
+const toggleDrive = () => {
+  driveOpen.value = !driveOpen.value;
+  if (driveOpen.value) searchOpen.value = false;
+};
+const toggleSearch = () => {
+  searchOpen.value = !searchOpen.value;
+  if (searchOpen.value) driveOpen.value = false;
+};
+const locateFromDrive = (source: DriveSource) => {
+  if (!openMessage(source.conversationId, source.messageId)) {
+    notice("你已不在原来的会话中");
+    return;
+  }
+  // 窄窗口里侧栏盖住了全部消息，收起才看得到。
+  if (window.innerWidth < 900) driveOpen.value = false;
+};
+/** 微盘里选中的文件放进草稿：内容已在服务端，发送时不再上传。 */
+const stageFromDrive = (driveKey: string, nodes: DriveNode[]) => {
+  const added = nodes.flatMap(node => {
+    const file = node.file;
+    if (!file?.available) return [];
+    const kind = file.mime.startsWith("image/") && node.size <= fileLimits.value.imageMaxBytes ? "image" as const : "file" as const;
+    const item: PendingAttachment = {
+      kind,
+      name: node.name,
+      size: node.size,
+      uploaded: { ...file, name: node.name, kind, deduplicated: true }
+    };
+    return [{ item, node, file }];
+  });
+  stageFiles(added.map(entry => entry.item));
+  for (const { item, node, file } of added) {
+    if (item.kind !== "image") continue;
+    const entry = staged[id]?.find(value => value.uploaded?.id === file.id && value.name === item.name && !value.previewUrl);
+    if (!entry) continue;
+    // 草稿会释放自己的预览地址，不能用共享缓存里的那个。
+    const thumbnail = Boolean(file.thumbnailSha256);
+    void api.chatFileBytes({ driveKey, nodeId: node.id }, file.thumbnailSha256 || file.sha256, thumbnail).then(bytes => {
+      if (staged[id]?.includes(entry)) entry.previewUrl = URL.createObjectURL(new Blob([bytes]));
+    }).catch(error => console.warn("[chat] 无法预览微盘图片", error));
   }
 };
 
@@ -756,6 +830,10 @@ const handleEscape = () => {
     searchOpen.value = false;
     return true;
   }
+  if (driveOpen.value) {
+    if (!drivePanel.value?.handleEscape?.()) driveOpen.value = false;
+    return true;
+  }
   if (reply.value) {
     replies[id] = null;
     return true;
@@ -794,6 +872,15 @@ const copyImage = async (messageId: number, sha256: string) => {
     notice("已复制图片");
   } catch (error) {
     alert(`复制图片失败：${errorMessage(error)}`);
+  }
+};
+
+// v3.2.18：本机已有时直接选中，没有则先存到下载目录。
+const openFolder = async (messageId: number, sha256: string, name: string) => {
+  try {
+    await api.chatOpenFolder({ conversationId: id, messageId }, sha256, name);
+  } catch (error) {
+    alert(`打开文件夹失败：${errorMessage(error)}`);
   }
 };
 
@@ -923,6 +1010,16 @@ const actionsFor = (message: ChatMessage): MessageAction[] => {
             .chatSaveFile({ conversationId: id, messageId: message.id }, attachment.sha256, message.content)
             .catch(error => alert(`保存文件失败：${errorMessage(error)}`))
       });
+      items.push({ label: "打开文件夹", menuOnly: true, action: () => void openFolder(message.id, attachment.sha256, message.content) });
+      if (canDrive.value && online.value) {
+        items.push({
+          label: "存入微盘…",
+          menuOnly: true,
+          action: () => {
+            driveSources.value = [{ type: "message", conversationId: id, messageId: message.id }];
+          }
+        });
+      }
     }
   }
   if (message.msgType === "text" || (canSendFiles.value && message.attachment?.available)) {
@@ -963,6 +1060,7 @@ const searchHistory = (event: KeyboardEvent) => {
   event.preventDefault();
   event.stopPropagation();
   searchOpen.value = true;
+  driveOpen.value = false;
   void nextTick(() => document.querySelector<HTMLInputElement>(".chat-search-field input")?.focus());
 };
 

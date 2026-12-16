@@ -46,9 +46,10 @@ fn grace_cutoff() -> NaiveDateTime {
     Utc::now().naive_utc() - Duration::hours(ORPHAN_GRACE_HOURS)
 }
 
-/// 引用数：消息与收藏（v3.2.17）都算，原消息被清理后收藏里的文件仍然保留。
+/// 引用数：消息、收藏（v3.2.17）与微盘（v3.2.18，含回收站）都算，原消息被清理后收藏与微盘里的文件仍然保留。
 const REF_COUNT: &str = "((SELECT COUNT(*) FROM chat_messages m WHERE m.file_id = f.id)
-    + (SELECT COUNT(*) FROM chat_favorites v WHERE v.file_id = f.id))";
+    + (SELECT COUNT(*) FROM chat_favorites v WHERE v.file_id = f.id)
+    + (SELECT COUNT(*) FROM drive_nodes d WHERE d.file_id = f.id))";
 
 pub async fn stats(
     State(state): State<AppState>,
@@ -371,7 +372,7 @@ pub async fn batch_delete(
     Ok(Json(result))
 }
 
-/// 一键清理：没有任何消息或收藏引用、且上传超过 24 小时的文件。
+/// 一键清理：没有任何消息、收藏或微盘引用、且上传超过 24 小时的文件。
 pub async fn cleanup(
     State(state): State<AppState>,
     auth: AuthUser,

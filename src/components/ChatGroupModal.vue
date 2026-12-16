@@ -85,7 +85,8 @@ const {
   addMembers,
   removeMember,
   leaveGroup,
-  dissolveGroup
+  dissolveGroup,
+  canDrive
 } = useChat();
 const { confirmAction } = useDialogs();
 
@@ -180,7 +181,7 @@ const dissolve = () => {
   if (!id) return;
   confirmAction({
     title: "解散群聊",
-    message: "解散后所有成员都无法再查看这个群聊，确定解散吗？",
+    message: `解散后所有成员都无法再查看这个群聊${canDrive.value ? "，群微盘里的文件也会一起删除且无法恢复" : ""}，确定解散吗？`,
     action: () => run(() => dissolveGroup(id))
   });
 };

@@ -19,6 +19,8 @@ use crate::tray_flash::FlashSource;
 pub const CHAT_DIGEST_EVENT: &str = "chat-digest";
 /// 请主窗口切到聊天页并打开某个会话。
 pub const CHAT_OPEN_EVENT: &str = "chat-open-conversation";
+/// 打开会话并定位到某条消息（v3.2.18）。
+pub const CHAT_LOCATE_EVENT: &str = "chat-locate-message";
 
 /// 关掉“新消息”卡片后，这段时间内的新消息不再弹出。
 pub const POPUP_COOLDOWN: Duration = Duration::from_secs(120);

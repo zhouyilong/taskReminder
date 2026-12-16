@@ -12,6 +12,7 @@ import {
   CHAT_FEATURE_AVATARS,
   CHAT_FEATURE_CALLS,
   CHAT_FEATURE_CONVERSATION_PIN,
+  CHAT_FEATURE_DRIVE,
   CHAT_FEATURE_FAVORITES,
   CHAT_FEATURE_FILES,
   CHAT_FEATURE_HIDE,
@@ -157,6 +158,7 @@ const canTyping = computed(() => features.value.includes(CHAT_FEATURE_TYPING));
 const canPinMessage = computed(() => features.value.includes(CHAT_FEATURE_PINS));
 const canPinConversation = computed(() => features.value.includes(CHAT_FEATURE_CONVERSATION_PIN));
 const canFavorite = computed(() => features.value.includes(CHAT_FEATURE_FAVORITES));
+const canDrive = computed(() => features.value.includes(CHAT_FEATURE_DRIVE));
 const canCall = computed(() => callSupported.value && features.value.includes(CHAT_FEATURE_CALLS));
 
 const applyServerInfo = (info: { features?: string[]; fileLimits?: ChatFileLimits | null }) => {
@@ -1030,11 +1032,20 @@ const initializeChat = async () => {
         const id = typeof payload === "string" ? payload : null;
         if (id && sessionKey.value) void openConversation(id);
       }
+    ],
+    // 独立的微盘窗口里点“定位到聊天”（v3.2.18）。
+    [
+      "chat-locate-message",
+      payload => {
+        if (!standalone) navigateTo("chat");
+        const { conversationId, messageId } = payload as { conversationId: string; messageId: number };
+        if (sessionKey.value) openMessage(conversationId, messageId);
+      }
     ]
   ];
   for (const [name, handler] of subscriptions) {
     try {
-      if (name === "chat-open-conversation" && currentWindow) await currentWindow.listen(name, event => handler(event.payload));
+      if ((name === "chat-open-conversation" || name === "chat-locate-message") && currentWindow) await currentWindow.listen(name, event => handler(event.payload));
       else await listen(name, event => handler(event.payload));
     } catch (error) {
       console.error(`[chat] 监听 ${name} 失败`, error);
@@ -1062,6 +1073,7 @@ export const useChat = () => ({
   canPinConversation,
   canFavorite,
   canCall,
+  canDrive,
   pins,
   setPin,
   setPinned,

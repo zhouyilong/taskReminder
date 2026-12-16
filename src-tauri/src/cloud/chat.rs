@@ -20,7 +20,7 @@ use task_reminder_core::kinds::AppMode;
 use tauri::{AppHandle, Emitter, Manager, UserAttentionType};
 
 use super::CloudSyncService;
-use crate::chat_alert::{IncomingAlert, PlanInput, CHAT_OPEN_EVENT};
+use crate::chat_alert::{IncomingAlert, PlanInput, CHAT_LOCATE_EVENT, CHAT_OPEN_EVENT};
 use crate::errors::AppError;
 use crate::scheduler;
 use crate::state::AppState;
@@ -160,6 +160,21 @@ pub fn open_chat_from_alert(app: &AppHandle, conversation_id: Option<String>) {
         crate::tray::show_main(app);
         let _ = app.emit_to("main", CHAT_OPEN_EVENT, target);
     }
+}
+
+/// 打开聊天并定位到一条消息（v3.2.18）。聊天页未必打开着该会话，所以由前端切换并滚动过去。
+pub fn locate_chat_message(app: &AppHandle, conversation_id: &str, message_id: i64) {
+    let label = if focus_chat(app, None) {
+        CHAT_LABEL
+    } else {
+        crate::tray::show_main(app);
+        "main"
+    };
+    let _ = app.emit_to(
+        label,
+        CHAT_LOCATE_EVENT,
+        serde_json::json!({ "conversationId": conversation_id, "messageId": message_id }),
+    );
 }
 
 /// 全局快捷键“呼出聊天”（v3.2.14）。聊天在最前面时隐藏，否则打开聊天（有未看的新消息时打开

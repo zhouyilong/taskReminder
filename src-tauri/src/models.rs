@@ -368,6 +368,8 @@ pub struct UiStatePayload {
     pub ui_scale: f64,
     pub theme: String,
     pub window_opacity: f64,
+    /// 桌面便签与便签集合的透明度（v3.2.18 起独立于主窗口）。
+    pub sticky_note_opacity: f64,
 }
 
 /// 本地接口（v3.2.3，AI 工具经 REST / MCP 访问待办）的本机设置，不同步。

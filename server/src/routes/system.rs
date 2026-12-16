@@ -3,6 +3,7 @@
 use axum::{extract::State, Json};
 use chrono::Utc;
 use task_reminder_core::chat::{CHAT_FEATURES, CHAT_FEATURE_CALLS};
+use task_reminder_core::drive::CHAT_FEATURE_DRIVE;
 use task_reminder_core::inventory::INVENTORY_FEATURES;
 use task_reminder_core::protocol::{
     HealthResponse, ServerTimeResponse, SCHEMA_VERSION, SYNC_FEATURES,
@@ -29,6 +30,7 @@ pub async fn health(State(state): State<AppState>) -> Json<HealthResponse> {
                     .chat_calls_enabled
                     .then_some(CHAT_FEATURE_CALLS),
             )
+            .chain(state.config.drive_enabled.then_some(CHAT_FEATURE_DRIVE))
             .map(str::to_string)
             .collect(),
         chat_file_limits: Some(super::chat::files::file_limits(&state.config)),

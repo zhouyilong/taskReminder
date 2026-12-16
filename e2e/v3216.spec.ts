@@ -251,7 +251,7 @@ test("新消息卡片：图片显示缩略图，多个会话时用小图", async
   const button = (await page.getByRole("button", { name: "查看", exact: true }).boundingBox())!;
   expect(button.y + button.height).toBeLessThanOrEqual(244);
   expect(box.y + box.height).toBeLessThanOrEqual(button.y);
-  expect((await invokeCalls(page, "chat_file_bytes"))[0].args).toMatchObject({ conversationId: "a", messageId: 7, thumbnail: true });
+  expect((await invokeCalls(page, "chat_file_bytes"))[0].args).toMatchObject({ source: { conversationId: "a", messageId: 7 }, thumbnail: true });
   await page.locator(".chat-alert-image").click();
   expect((await invokeCalls(page, "chat_alert_open"))[0].args).toEqual({ conversationId: "a" });
 

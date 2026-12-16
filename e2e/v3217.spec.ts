@@ -149,7 +149,7 @@ test("收藏的图片按收藏取原图，可以预览", async ({ page }) => {
   await page.getByRole("button", { name: "我的收藏" }).click();
   const item = page.locator(".chat-fav-item");
   await expect(item.locator("img")).toBeVisible();
-  expect((await invokeCalls(page, "chat_file_bytes"))[0].args).toMatchObject({ favoriteId: 7 });
+  expect((await invokeCalls(page, "chat_file_bytes"))[0].args).toMatchObject({ source: { favoriteId: 7 } });
   await item.getByRole("button", { name: "定位到原消息" }).click();
   await expect(page.locator(".chat-toast")).toHaveText("你已不在这个会话中");
   await item.locator("img").click();

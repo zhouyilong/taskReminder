@@ -940,6 +940,43 @@ textarea.chat-input {
   color: var(--warning-text);
 }
 
+/* ---------- v3.2.18：会话微盘侧栏 ---------- */
+
+.chat-drive-panel {
+  position: absolute;
+  inset: 0 0 0 auto;
+  z-index: 3;
+  display: flex;
+  width: min(440px, 100%);
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 14px 12px;
+  border-left: 1px solid var(--border);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-soft);
+}
+
+.chat-drive-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+}
+
+.chat-drive-title {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: baseline;
+  gap: 8px;
+  color: var(--text-title);
+  font-size: var(--font-meta);
+}
+
+.chat-drive-title strong {
+  font-size: 15px;
+}
+
 /* ---------- v3.2.6：正在输入、表情、图片与文件 ---------- */
 
 .chat-typing {
