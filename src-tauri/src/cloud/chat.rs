@@ -519,7 +519,7 @@ impl CloudSyncService {
             .await
     }
 
-    /// 删除消息，只对自己（v3.2.4）。
+    /// 删除消息，默认只对自己（v3.2.4），`for_everyone` 时从所有成员的聊天记录中删除。
     pub async fn chat_hide(
         &self,
         id: &str,
@@ -816,6 +816,13 @@ impl CloudSyncService {
                 message_id,
                 ..
             } if self.chat_alerts.retract(conversation_id, *message_id) => {
+                self.chat_alerts.publish(&self.app);
+            }
+            ChatEventPayload::MessagesHidden {
+                conversation_id,
+                message_ids,
+                ..
+            } if self.chat_alerts.forget(conversation_id, message_ids) => {
                 self.chat_alerts.publish(&self.app);
             }
             ChatEventPayload::ConversationCleared {

@@ -32,6 +32,9 @@ pub const MAX_SEARCH_TERMS: usize = 5;
 
 /// v3.2.4：删除消息（只对自己）与清空聊天记录。
 pub const CHAT_FEATURE_HIDE: &str = "chat.hide";
+/// 删除消息时可以同时从会话其他成员的聊天记录中删除（`forEveryone`）。旧服务端会忽略这个参数、
+/// 只对自己隐藏，因此客户端必须先确认服务端声明了这项能力。
+pub const CHAT_FEATURE_DELETE_FOR_EVERYONE: &str = "chat.delete_for_everyone";
 /// v3.2.4：历史消息搜索与按消息定位上下文（`aroundId`）。
 pub const CHAT_FEATURE_SEARCH: &str = "chat.search";
 /// 服务端经健康接口 `chatFeatures` 声明的聊天能力；旧服务端不返回，客户端据此隐藏对应入口。
@@ -41,6 +44,7 @@ pub const CHAT_FEATURE_FILES: &str = "chat.files";
 pub const CHAT_FEATURE_TYPING: &str = "chat.typing";
 pub const CHAT_FEATURES: &[&str] = &[
     CHAT_FEATURE_HIDE,
+    CHAT_FEATURE_DELETE_FOR_EVERYONE,
     CHAT_FEATURE_SEARCH,
     CHAT_FEATURE_FILES,
     CHAT_FEATURE_TYPING,
@@ -515,11 +519,14 @@ pub struct ChatSearchPage {
     pub has_more: bool,
 }
 
-/// v3.2.4：删除消息（只对自己隐藏，其他成员仍可见）。
+/// v3.2.4：删除消息，默认只对自己隐藏，其他成员仍可见。
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HideChatMessagesRequest {
     pub message_ids: Vec<i64>,
+    /// 同时从会话其他成员的聊天记录中删除：限自己发的消息，群主可以删除群内任何人的消息。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub for_everyone: bool,
 }
 
 /// v3.2.4：删除结果，只含确实属于该会话的消息。
@@ -656,9 +663,12 @@ pub enum ChatEventPayload {
         online: bool,
     },
     /// v3.2.4：本人在另一台设备上删除了消息（只发给本人）。旧客户端解析失败会忽略。
+    /// `for_everyone` 为真时是有人对所有成员删除了消息，发给会话的全部成员；不认识该字段的客户端同样会移除这些消息。
     MessagesHidden {
         conversation_id: String,
         message_ids: Vec<i64>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        for_everyone: bool,
     },
     /// v3.2.4：本人清空了该会话的聊天记录（只发给本人）。
     ConversationCleared {
@@ -917,10 +927,20 @@ mod tests {
         let event = ChatEventPayload::MessagesHidden {
             conversation_id: "c".into(),
             message_ids: vec![1, 2],
+            for_everyone: false,
         };
         let json = serde_json::to_value(&event).unwrap();
         assert_eq!(json["type"], "messages_hidden");
         assert_eq!(json["messageIds"], serde_json::json!([1, 2]));
+        assert!(json.get("forEveryone").is_none());
+        assert_eq!(
+            serde_json::from_value::<ChatEventPayload>(json).unwrap(),
+            event,
+            "旧服务端的事件没有 forEveryone"
+        );
+        let request: HideChatMessagesRequest =
+            serde_json::from_str(r#"{"messageIds":[1]}"#).unwrap();
+        assert!(!request.for_everyone, "旧客户端的请求只对自己删除");
         let cleared = ChatEventPayload::ConversationCleared {
             conversation_id: "c".into(),
             cleared_before_id: 9,

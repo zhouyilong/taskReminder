@@ -12,20 +12,19 @@
     </div>
   </Modal>
 
-  <Modal :open="confirmState.open" :title="confirmState.title" @close="closeConfirm" @confirm="runConfirm">
-    <div class="modal-text">{{ confirmState.message }}</div>
-  </Modal>
+  <ConfirmModal />
 
   <ContextMenu />
 </template>
 
 <script setup lang="ts">
 import Modal from "./Modal.vue";
+import ConfirmModal from "./ConfirmModal.vue";
 import ContextMenu from "./ContextMenu.vue";
 import TaskEditModal from "./TaskEditModal.vue";
 import RecurringEditModal from "./RecurringEditModal.vue";
 import RecurringTempModal from "./RecurringTempModal.vue";
 import { useDialogs } from "../composables/useDialogs";
 
-const { detailState, confirmState, closeConfirm, runConfirm } = useDialogs();
+const { detailState } = useDialogs();
 </script>

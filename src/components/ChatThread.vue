@@ -340,6 +340,7 @@ import {
   typingText,
   buildMessageRows,
   callResultText,
+  canDeleteForEveryone as canDeleteMessageForEveryone,
   canHide as canHideMessage,
   canRecall,
   MAX_MESSAGE_CHARS,
@@ -378,6 +379,7 @@ const {
   replies,
   groupInfoId,
   canHide,
+  canDeleteForEveryone,
   canSearch,
   canSendFiles,
   screenshotSupported,
@@ -892,18 +894,30 @@ const recallMessage = async (message: ChatMessage) => {
   }
 };
 
-const deleteMessage = (messageId: number) =>
+const isGroupOwner = computed(() => props.conversation.kind === "group" && props.conversation.myRole === "owner");
+
+/** `forEveryone`：这条消息可以同时从对方（群聊为所有成员）的聊天记录中删除，确认框里多一个勾选项，默认不勾选。 */
+const deleteMessage = (messageId: number, forEveryone = false) => {
+  const direct = props.conversation.kind === "direct";
+  const others = direct ? "对方" : "其他成员";
   confirmAction({
     title: "删除消息",
-    message: "只从你的聊天记录中删除（你的其他设备同步删除），对方仍能看到。确认删除？",
-    action: async () => {
+    message: `只从你的聊天记录中删除（你的其他设备同步删除），${others}仍能看到。确认删除？`,
+    option: forEveryone
+      ? {
+          label: direct ? "同时从对方的聊天记录中删除" : "同时从所有成员的聊天记录中删除",
+          message: `${direct ? "你和对方" : "所有成员"}的聊天记录中都会删除这条消息，不留撤回提示，且无法恢复。确认删除？`
+        }
+      : undefined,
+    action: async checked => {
       try {
-        await hideMessages(id, [messageId]);
+        await hideMessages(id, [messageId], checked);
       } catch (error) {
         alert(`删除失败：${errorMessage(error)}`);
       }
     }
   });
+};
 
 const openNoticeMenu = (event: MouseEvent, messageId: number) => {
   if (!canHide.value || !online.value) return;
@@ -1034,12 +1048,14 @@ const actionsFor = (message: ChatMessage): MessageAction[] => {
     if (!pinned) items.push({ label: "置顶", menuOnly: true, action: () => void togglePin(message.id, true) });
     else if (pinned.canUnpin) items.push({ label: "取消置顶", menuOnly: true, action: () => void togglePin(message.id, false) });
   }
-  const groupOwner = props.conversation.kind === "group" && props.conversation.myRole === "owner";
+  const groupOwner = isGroupOwner.value;
   if (online.value && canRecall(message, { currentUserId: currentUserId.value, groupOwner, now: now.value.getTime() })) {
     items.push({ label: "撤回", danger: true, action: () => void recallMessage(message) });
   }
   if (canHide.value && online.value && canHideMessage(message)) {
-    items.push({ label: "删除", danger: true, action: () => deleteMessage(message.id) });
+    const forEveryone =
+      canDeleteForEveryone.value && canDeleteMessageForEveryone(message, { currentUserId: currentUserId.value, groupOwner });
+    items.push({ label: "删除", danger: true, action: () => deleteMessage(message.id, forEveryone) });
   }
   return items;
 };

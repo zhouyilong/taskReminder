@@ -15,6 +15,7 @@ import {
   CHAT_FEATURE_DRIVE,
   CHAT_FEATURE_FAVORITES,
   CHAT_FEATURE_FILES,
+  CHAT_FEATURE_DELETE_FOR_EVERYONE,
   CHAT_FEATURE_HIDE,
   CHAT_FEATURE_PINS,
   CHAT_FEATURE_SEARCH,
@@ -25,6 +26,7 @@ import {
   TYPING_SEND_INTERVAL_MS,
   MAX_THREAD_MESSAGES,
   MESSAGE_PAGE,
+  dropDeleted,
   mergeMessages,
   withoutMessages,
   reconcilePending,
@@ -142,6 +144,7 @@ const online = computed(() => ["connected", "syncing"].includes(cloudStatus.valu
 const unreadTotal = computed(() => (sessionKey.value ? totalUnread(conversations.value) : 0));
 const activeConversation = computed(() => conversations.value.find(item => item.id === activeId.value) ?? null);
 const canHide = computed(() => features.value.includes(CHAT_FEATURE_HIDE));
+const canDeleteForEveryone = computed(() => features.value.includes(CHAT_FEATURE_DELETE_FOR_EVERYONE));
 const canSearch = computed(() => features.value.includes(CHAT_FEATURE_SEARCH));
 const canSendFiles = computed(() => features.value.includes(CHAT_FEATURE_FILES));
 const canAvatar = computed(() => features.value.includes(CHAT_FEATURE_AVATARS));
@@ -432,7 +435,7 @@ const backToLatest = async (id: string) => {
   await loadLatest(id);
 };
 
-/** 断线期间的消息按 `afterId` 补齐；再取一次最新页，应用期间发生的撤回。 */
+/** 断线期间的消息按 `afterId` 补齐；再取一次最新页，应用期间发生的撤回与删除。 */
 const catchUp = async (id: string) => {
   const thread = threads[id];
   if (!thread) return;
@@ -457,9 +460,11 @@ const catchUp = async (id: string) => {
     if (!page.hasMore || !page.messages.length) break;
     after = page.messages[page.messages.length - 1].id;
   }
+  const knownId = thread.messages[thread.messages.length - 1]?.id ?? 0;
   const latest = await api.chatListMessages(id, { limit: MESSAGE_PAGE });
-  if (gen !== generation) return;
-  thread.messages = mergeMessages(thread.messages, latest.messages);
+  // 请求期间切到了历史上下文：内存里已不是最新一段，不能拿最新一页去比对。
+  if (gen !== generation || thread.hasNewer) return;
+  thread.messages = mergeMessages(dropDeleted(thread.messages, latest, knownId), latest.messages);
   confirmPending(id, latest.messages);
 };
 
@@ -642,7 +647,7 @@ const handleEvent = (event: ChatEvent) => {
       setPresence(event.userId, event.online);
       break;
     case "messages_hidden":
-      applyHidden(event.conversationId, event.messageIds);
+      applyHidden(event.conversationId, event.messageIds, event.forEveryone);
       break;
     case "conversation_cleared":
       applyCleared(event.conversationId, event.clearedBeforeId);
@@ -676,13 +681,16 @@ const notifyTyping = (id: string) => {
   api.chatSendTyping(id).catch(error => console.warn("[chat] 上报正在输入失败", error));
 };
 
-/** 本人删除了消息（本机或其他设备）：从缓存中去掉，最后一条变化时刷新会话摘要。 */
-const applyHidden = (id: string, messageIds: readonly number[]) => {
+/**
+ * 消息被删除（本人在本机或其他设备上删除，或 `forEveryone`：有人对所有成员删除）：从缓存中去掉。
+ * 最后一条变化时刷新会话摘要；对所有人删除时未读数也可能变化，一律以服务端为准。
+ */
+const applyHidden = (id: string, messageIds: readonly number[], forEveryone = false) => {
   const thread = threads[id];
-  if (thread) thread.messages = withoutMessages(thread.messages, messageIds);
+  if (thread) thread.messages = withoutMessages(thread.messages, messageIds, forEveryone);
   if (replies[id] && messageIds.includes(replies[id]!.id)) replies[id] = null;
   const conversation = findConversation(id);
-  if (conversation?.lastMessage && messageIds.includes(conversation.lastMessage.id)) {
+  if (forEveryone || (conversation?.lastMessage && messageIds.includes(conversation.lastMessage.id))) {
     quietly(reloadConversations(), "刷新会话");
   }
 };
@@ -701,10 +709,10 @@ const applyCleared = (id: string, clearedBeforeId: number) => {
   }
 };
 
-/** 删除消息，只对自己（v3.2.4）。 */
-const hideMessages = async (id: string, messageIds: number[]) => {
-  const result = await api.chatHideMessages(id, messageIds);
-  applyHidden(id, result.messageIds);
+/** 删除消息（v3.2.4）：默认只对自己，`forEveryone` 时同时从其他成员的聊天记录中删除。 */
+const hideMessages = async (id: string, messageIds: number[], forEveryone = false) => {
+  const result = await api.chatHideMessages(id, messageIds, forEveryone);
+  applyHidden(id, result.messageIds, forEveryone);
 };
 
 /** 清空聊天记录，只对自己（v3.2.4）。 */
@@ -1057,6 +1065,7 @@ export const useChat = () => ({
   available,
   features,
   canHide,
+  canDeleteForEveryone,
   canSearch,
   canSendFiles,
   canTyping,

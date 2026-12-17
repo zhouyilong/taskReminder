@@ -711,7 +711,7 @@ export interface ChatSearchPage {
 /** 服务端的聊天能力（v3.2.4）。 */
 export interface ChatServerInfo {
   enabled: boolean;
-  /** `chat.hide`（删除、清空）、`chat.search`（历史搜索与上下文定位）、`chat.files`、`chat.typing`、`chat.avatars`，v3.2.17 起另有置顶、收藏与通话。 */
+  /** `chat.hide`（删除、清空）、`chat.delete_for_everyone`（同时从对方的记录中删除）、`chat.search`（历史搜索与上下文定位）、`chat.files`、`chat.typing`、`chat.avatars`，v3.2.17 起另有置顶、收藏与通话。 */
   features: string[];
   /** v3.2.6：图片与文件的大小上限；旧服务端为空。 */
   fileLimits?: ChatFileLimits | null;
@@ -774,7 +774,7 @@ export type ChatEvent =
   | { type: "conversation_updated"; conversationId: string; change: ChatConversationChange }
   | { type: "conversation_read"; conversationId: string; userId: string; lastReadMsgId: number }
   | { type: "presence_changed"; userId: string; online: boolean }
-  | { type: "messages_hidden"; conversationId: string; messageIds: number[] }
+  | { type: "messages_hidden"; conversationId: string; messageIds: number[]; forEveryone?: boolean }
   | { type: "conversation_cleared"; conversationId: string; clearedBeforeId: number }
   | { type: "typing"; conversationId: string; userId: string; userName: string }
   | { type: "user_avatar_changed"; userId: string; avatar?: string | null }

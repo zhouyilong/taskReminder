@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { expect, invokeCalls, test } from "./fixtures";
+import { expect, invokeCalls, openRecurringForm, test } from "./fixtures";
 
 // v3.2.3：本地接口设置、循环提醒“仅法定工作日生效”、登录失效原因。只断言界面与 invoke 参数。
 
@@ -48,9 +48,10 @@ test("设置页开启本地接口、复制 Claude Code 命令与调整权限", a
 
 test("循环提醒勾选仅法定工作日生效", async ({ app }) => {
   await app.locator(".sidebar").getByText("循环提醒").click();
-  const form = app.locator(".form-card");
-  await form.locator("input[data-shortcut='new']").fill("周例会");
+  const form = await openRecurringForm(app);
+  await form.getByPlaceholder("输入提醒描述").fill("周例会");
   await form.locator("select").first().selectOption({ label: "每周固定时间" });
+  await form.getByRole("button", { name: "更多选项" }).click();
   await form.getByText("仅法定工作日生效").click();
   await expect(form).toContainText("遇法定节假日和周末跳过");
   await form.getByRole("button", { name: "添加提醒" }).click();
@@ -59,7 +60,10 @@ test("循环提醒勾选仅法定工作日生效", async ({ app }) => {
   await expect(app.locator(".table-row", { hasText: "周例会" })).toContainText("· 仅工作日");
 
   // 法定工作日模式本身已按工作日计算，不显示该选项。
+  await openRecurringForm(app);
   await form.locator("select").first().selectOption({ label: "法定工作日" });
+  await form.getByRole("button", { name: "更多选项" }).click();
+  await expect(form.getByText("结束条件")).toBeVisible();
   await expect(form.getByText("仅法定工作日生效")).toHaveCount(0);
 });
 

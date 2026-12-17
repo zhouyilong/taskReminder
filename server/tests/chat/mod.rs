@@ -7,8 +7,8 @@ use std::time::Duration;
 use serde_json::{json, Value};
 use task_reminder_core::chat::{
     ChatContact, ChatConversationChange, ChatConversationDetail, ChatConversationKind,
-    ChatConversationSummary, ChatEventPayload, ChatMemberRole, ChatMessage, ChatMessagePage,
-    ChatMessageType, ChatSearchPage, ClearChatResponse, HideChatMessagesResponse,
+    ChatConversationSummary, ChatEventPayload, ChatFavoritePage, ChatMemberRole, ChatMessage,
+    ChatMessagePage, ChatMessageType, ChatSearchPage, ClearChatResponse, HideChatMessagesResponse,
     MarkChatReadResponse, CHAT_DISABLED_CODE, PUBLIC_LOBBY_ID,
 };
 use task_reminder_core::protocol::ApiErrorBody;
@@ -599,6 +599,155 @@ async fn hide_clear_search_and_context() {
     let after_clear = ctx.messages(bob, &id, "").await;
     assert_eq!(after_clear.messages.len(), 1);
     assert_eq!(after_clear.messages[0].id, fresh.id);
+}
+
+#[tokio::test]
+async fn delete_for_everyone_leaves_no_trace() {
+    chat_test!(ctx);
+    let Chat {
+        alice, bob, carol, ..
+    } = &ctx;
+    let id = ctx.direct(alice, bob).await.id;
+    let first = ctx.send(alice, &id, "第一条").await;
+    let from_bob = ctx.send(bob, &id, "对方发的").await;
+    let secret = ctx.send(alice, &id, "发错了").await;
+    let hide = format!("/conversations/{}/messages/hide", id);
+    let body = |ids: &[i64]| Some(json!({ "messageIds": ids, "forEveryone": true }));
+
+    // 引用、收藏与置顶都不能再带出原文。
+    let reply: ChatMessage = ctx
+        .ok(
+            Method::POST,
+            &format!("/conversations/{}/messages", id),
+            bob,
+            Some(json!({ "content": "什么？", "replyToId": secret.id })),
+        )
+        .await;
+    assert_eq!(reply.reply_to.unwrap().content, "发错了");
+    assert_eq!(
+        ctx.status(
+            Method::POST,
+            "/favorites",
+            bob,
+            Some(json!({ "conversationId": id, "messageId": secret.id }))
+        )
+        .await,
+        StatusCode::OK
+    );
+    let pin = format!("/conversations/{}/messages/{}/pin", id, secret.id);
+    assert!(ctx.status(Method::PUT, &pin, bob, None).await.is_success());
+
+    // 对方的消息只能对自己删除；夹带一条没有权限的，整批都不删。
+    assert_eq!(
+        ctx.status(Method::POST, &hide, alice, body(&[secret.id, from_bob.id]))
+            .await,
+        StatusCode::FORBIDDEN
+    );
+    assert!(ctx
+        .messages(bob, &id, "")
+        .await
+        .messages
+        .iter()
+        .any(|m| m.id == secret.id));
+    assert_eq!(
+        ctx.status(Method::POST, &hide, carol, body(&[secret.id]))
+            .await,
+        StatusCode::FORBIDDEN
+    );
+
+    // 没有两分钟时限。
+    sqlx::query("UPDATE chat_messages SET created_at = created_at - INTERVAL 3 DAY WHERE id = ?")
+        .bind(secret.id)
+        .execute(&ctx.state.pool)
+        .await
+        .unwrap();
+    let mut bob_events = ctx.listen(bob);
+    let deleted: HideChatMessagesResponse =
+        ctx.ok(Method::POST, &hide, alice, body(&[secret.id])).await;
+    assert_eq!(deleted.message_ids, vec![secret.id]);
+    let mut seen = Vec::new();
+    for _ in 0..3 {
+        seen.push(next_chat_event(&mut bob_events).await);
+    }
+    assert!(seen.contains(&ChatEventPayload::MessagesHidden {
+        conversation_id: id.clone(),
+        message_ids: vec![secret.id],
+        for_everyone: true,
+    }));
+    assert!(seen.contains(&ChatEventPayload::PinsChanged {
+        conversation_id: id.clone()
+    }));
+    assert!(seen.contains(&ChatEventPayload::FavoritesChanged {
+        message_id: secret.id,
+        favorited: false
+    }));
+    for who in [alice, bob] {
+        let messages = ctx.messages(who, &id, "").await.messages;
+        assert!(messages.iter().all(|m| m.id != secret.id));
+        let reply = messages.iter().find(|m| m.id == reply.id).unwrap();
+        assert!(reply.reply_to.is_none());
+    }
+    let favorites: ChatFavoritePage = ctx.ok(Method::GET, "/favorites", bob, None).await;
+    assert!(favorites.items.is_empty());
+    // 重试（消息已经不在）按成功处理，也不再发事件。
+    let again: HideChatMessagesResponse =
+        ctx.ok(Method::POST, &hide, alice, body(&[secret.id])).await;
+    assert_eq!(again.message_ids, vec![secret.id]);
+    assert_silent(&mut bob_events).await;
+
+    // 删除最后一条后，会话预览与未读数回到还存在的消息。
+    let last = ctx.send(alice, &id, "最后一条").await;
+    let before = ctx.conversation(bob, &id).await;
+    let _: HideChatMessagesResponse = ctx.ok(Method::POST, &hide, alice, body(&[last.id])).await;
+    let after = ctx.conversation(bob, &id).await;
+    assert_eq!(after.unread_count, before.unread_count - 1);
+    assert!(after.last_message.unwrap().id < last.id);
+    assert!(ctx.send(alice, &id, "继续聊").await.id > last.id);
+
+    // 其他会话的消息不受影响。
+    let other = ctx.direct(alice, carol).await.id;
+    let foreign = ctx.send(alice, &other, "别处").await;
+    let _: HideChatMessagesResponse = ctx
+        .ok(Method::POST, &hide, alice, body(&[foreign.id]))
+        .await;
+    assert_eq!(ctx.messages(carol, &other, "").await.messages.len(), 1);
+
+    // 群主可以删除成员的消息，成员不能删除群主的；系统消息不行。
+    let group: ChatConversationSummary = ctx
+        .ok(
+            Method::POST,
+            "/conversations/group",
+            alice,
+            Some(json!({ "name": "项目组", "memberIds": [bob.id, carol.id] })),
+        )
+        .await;
+    let hide = format!("/conversations/{}/messages/hide", group.id);
+    let system = ctx.messages(alice, &group.id, "").await.messages[0].id;
+    let by_owner = ctx.send(alice, &group.id, "群主").await;
+    let by_member = ctx.send(bob, &group.id, "成员").await;
+    for (who, target, expected) in [
+        (bob, by_owner.id, StatusCode::FORBIDDEN),
+        (alice, system, StatusCode::BAD_REQUEST),
+        (alice, by_member.id, StatusCode::OK),
+    ] {
+        assert_eq!(
+            ctx.status(Method::POST, &hide, who, body(&[target])).await,
+            expected
+        );
+    }
+    let left: Vec<i64> = ctx
+        .messages(carol, &group.id, "")
+        .await
+        .messages
+        .iter()
+        .map(|m| m.id)
+        .collect();
+    assert_eq!(left, vec![system, by_owner.id]);
+    assert_eq!(
+        ctx.messages(bob, &id, "").await.messages[0].id,
+        first.id,
+        "其余消息保留"
+    );
 }
 
 #[tokio::test]

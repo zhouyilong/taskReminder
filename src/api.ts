@@ -608,8 +608,12 @@ export const api = {
     return invoke("chat_search_messages", { conversationId, keyword, ...cursor });
   },
   /** 删除消息，只对自己（v3.2.4）。 */
-  async chatHideMessages(conversationId: string, messageIds: number[]): Promise<{ conversationId: string; messageIds: number[] }> {
-    return invoke("chat_hide_messages", { conversationId, payload: { messageIds } });
+  async chatHideMessages(
+    conversationId: string,
+    messageIds: number[],
+    forEveryone = false
+  ): Promise<{ conversationId: string; messageIds: number[] }> {
+    return invoke("chat_hide_messages", { conversationId, payload: { messageIds, forEveryone } });
   },
   /** 清空聊天记录，只对自己（v3.2.4）。 */
   async chatClearConversation(conversationId: string): Promise<{ conversationId: string; clearedBeforeId: number }> {

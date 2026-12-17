@@ -431,7 +431,7 @@ export type ChatEvent =
   | { type: "conversation_updated"; conversationId: string; change: string }
   | { type: "conversation_read"; conversationId: string; userId: string; lastReadMsgId: number }
   | { type: "presence_changed"; userId: string; online: boolean }
-  | { type: "messages_hidden"; conversationId: string; messageIds: number[] }
+  | { type: "messages_hidden"; conversationId: string; messageIds: number[]; forEveryone?: boolean }
   | { type: "conversation_cleared"; conversationId: string; clearedBeforeId: number };
 
 // ---------- 工作台应用（v3.2.8） ----------

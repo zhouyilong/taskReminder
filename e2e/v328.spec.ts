@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import type { Page } from "@playwright/test";
-import { expect, invokeCalls, test } from "./fixtures";
+import { expect, invokeCalls, openRecurringForm, test } from "./fixtures";
 
 // v3.2.8：循环提醒到点生成便签待办、工作台与子应用。
 
@@ -14,14 +14,14 @@ const openTab = async (app: Page, label: string) => {
 
 test("循环提醒：区间间隔不能生成待办，换成每天后勾选并保存到附加参数", async ({ app }) => {
   await openTab(app, "循环提醒");
-  const form = app.locator(".form-card");
+  const form = await openRecurringForm(app);
   await form.getByPlaceholder("输入提醒描述").fill("提交日报");
   const todo = form.getByRole("checkbox", { name: "生成便签待办" });
-  await expect(todo).toBeDisabled();
-  await expect(form).toContainText("区间间隔模式一天提醒多次，不支持生成待办");
+  await form.getByRole("button", { name: "更多选项" }).click();
+  await expect(form.getByText("结束条件")).toBeVisible();
+  await expect(todo).toHaveCount(0);
 
   await form.locator("select").first().selectOption("DAILY");
-  await expect(todo).toBeEnabled();
   await todo.check();
   await expect(form).toContainText("当天 17:30 截止");
   await form.getByRole("button", { name: "添加提醒" }).click();

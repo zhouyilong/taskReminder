@@ -44,6 +44,14 @@ export const openStickyNote = async (page: Page, noteId: string, stickyContent?:
   await expect(page.locator(".paper-note-window .ProseMirror")).toBeVisible();
 };
 
+/** 在循环提醒页点“新建提醒”，返回打开的弹窗。 */
+export const openRecurringForm = async (page: Page) => {
+  await page.locator(".section-heading").getByRole("button", { name: "新建提醒" }).click();
+  const modal = page.locator(".modal", { has: page.locator(".modal-header", { hasText: "新建循环提醒" }) });
+  await expect(modal).toBeVisible();
+  return modal;
+};
+
 /** 读取模拟运行时记录的 invoke 调用（可按命令名过滤）。 */
 export const invokeCalls = async (page: Page, cmd?: string): Promise<InvokeCall[]> => {
   const calls = await page.evaluate(() => (window as unknown as { __TAURI_MOCK__: { calls: InvokeCall[] } }).__TAURI_MOCK__.calls);

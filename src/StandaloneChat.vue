@@ -7,9 +7,7 @@
     <AvatarEditModal />
     <ContextMenu />
     <TaskEditModal v-if="taskEditor.open" />
-    <Modal :open="confirmState.open" :title="confirmState.title" @close="closeConfirm" @confirm="runConfirm">
-      <div class="modal-text">{{ confirmState.message }}</div>
-    </Modal>
+    <ConfirmModal />
   </div>
 </template>
 
@@ -21,7 +19,7 @@ import ChatCreateGroupModal from "./components/ChatCreateGroupModal.vue";
 import ChatGroupModal from "./components/ChatGroupModal.vue";
 import AvatarEditModal from "./components/AvatarEditModal.vue";
 import ContextMenu from "./components/ContextMenu.vue";
-import Modal from "./components/Modal.vue";
+import ConfirmModal from "./components/ConfirmModal.vue";
 import { useChat } from "./composables/useChat";
 import { useCloud } from "./composables/useCloud";
 import { useAppData } from "./composables/useAppData";
@@ -31,7 +29,7 @@ import { resolveShortcut, VIEW_SHORTCUT_EVENT } from "./keyboard";
 import "./chat.css";
 
 const TaskEditModal = defineAsyncComponent(() => import("./components/TaskEditModal.vue"));
-const { taskEditor, confirmState, closeConfirm, runConfirm } = useDialogs();
+const { taskEditor } = useDialogs();
 const { cloudStatus } = useCloud();
 const ready = computed(() => cloudStatus.value?.mode === "cloud" && cloudStatus.value.loggedIn && !cloudStatus.value.mustChangePassword);
 const { initializeChat, openConversation, conversations, loading } = useChat();

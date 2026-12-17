@@ -296,6 +296,8 @@ export function useChatConsole() {
           const hidden = new Set(event.messageIds);
           messages.value = messages.value.filter((item) => !hidden.has(item.id));
         }
+        // 会话列表的预览与未读数以服务端为准。
+        void reloadConversations();
         break;
       case "conversation_cleared":
         if (activeId.value === event.conversationId) {
