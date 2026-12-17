@@ -190,7 +190,7 @@ const focusShortcutTarget = async (kind: "new" | "search") => {
   const selector = `.content [data-shortcut="${kind}"]`;
   // 优先可见的那个（工作台打开子应用时首页的搜索框被隐藏，v3.2.9）。
   const find = () => {
-    const all = [...document.querySelectorAll<HTMLInputElement>(selector)];
+    const all = [...document.querySelectorAll<HTMLInputElement | HTMLButtonElement>(selector)];
     return all.find(element => element.offsetParent !== null) ?? all[0] ?? null;
   };
   let target = find();
@@ -202,8 +202,13 @@ const focusShortcutTarget = async (kind: "new" | "search") => {
       target = find();
     }
   }
+  // 循环提醒页的新建是按钮：直接打开弹窗，由弹窗聚焦描述框。
+  if (target instanceof HTMLButtonElement) {
+    target.click();
+    return;
+  }
   target?.focus();
-  target?.select?.();
+  target?.select();
 };
 
 const handleShortcut = (event: KeyboardEvent) => {

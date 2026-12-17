@@ -1,7 +1,7 @@
 <template>
   <Transition name="modal">
     <div v-if="open" class="modal-mask" @click.self="onClose">
-      <div class="modal" :class="size === 'wide' ? 'modal-wide' : ''">
+      <div class="modal" :class="{ 'modal-wide': size === 'wide', 'modal-form': size === 'form' }">
         <div class="modal-header">
           <span>{{ title }}</span>
           <div class="modal-header-actions">
@@ -18,10 +18,12 @@
         <div class="modal-body">
           <slot />
         </div>
+        <!-- 固定在按钮上方、不随内容滚动的一行（如循环提醒的“接下来”预览）。 -->
+        <slot name="footer" />
         <div v-if="!hideFooter" class="modal-actions">
           <span v-if="error" class="field-hint is-error modal-error" role="alert">{{ error }}</span>
           <button class="button secondary" type="button" @click="onClose">取消</button>
-          <button class="button" type="button" :disabled="busy" @click="onConfirm">{{ busy ? "保存中…" : "确认" }}</button>
+          <button class="button" type="button" :disabled="busy" @click="onConfirm">{{ busy ? "保存中…" : confirmText }}</button>
         </div>
       </div>
     </div>
@@ -31,7 +33,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, watch } from "vue";
 import { pushModal } from "../modalStack";
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   open: boolean;
   title: string;
   showDelete?: boolean;
@@ -40,9 +42,11 @@ const props = defineProps<{
   busy?: boolean;
   /** 显示在按钮左侧的错误（v3.2.19）。 */
   error?: string;
-  /** `wide`：宽内容（管理列表），宽度随窗口伸缩，小窗口下贴边显示。 */
-  size?: "default" | "wide";
-}>();
+  /** 确认按钮的文字。 */
+  confirmText?: string;
+  /** `wide`：宽内容（管理列表），宽度随窗口伸缩，小窗口下贴边显示；`form`：左标签右控件的表单，略宽。 */
+  size?: "default" | "wide" | "form";
+}>(), { confirmText: "确认" });
 
 const emit = defineEmits(["close", "confirm", "delete"]);
 

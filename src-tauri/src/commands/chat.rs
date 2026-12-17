@@ -143,7 +143,7 @@ pub async fn chat_search_messages(
     )
 }
 
-/// 删除消息，只对自己（v3.2.4）。
+/// 删除消息，默认只对自己（v3.2.4）。
 #[tauri::command]
 pub async fn chat_hide_messages(
     state: State<'_, AppState>,

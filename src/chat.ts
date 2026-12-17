@@ -16,6 +16,8 @@ export const AROUND_PAGE = 40;
 export const SEARCH_PAGE = 20;
 /** v3.2.4：服务端聊天能力（健康接口 `chatFeatures`）。 */
 export const CHAT_FEATURE_HIDE = "chat.hide";
+/** 删除消息时可以同时从其他成员的聊天记录中删除；旧服务端会忽略这个参数，没有声明时不能显示该选项。 */
+export const CHAT_FEATURE_DELETE_FOR_EVERYONE = "chat.delete_for_everyone";
 export const CHAT_FEATURE_SEARCH = "chat.search";
 /** v3.2.6：图片与文件、正在输入。 */
 export const CHAT_FEATURE_FILES = "chat.files";
@@ -469,14 +471,41 @@ export const capMessages = (
   };
 };
 
-/** 去掉本人删除的消息（v3.2.4）。 */
-export const withoutMessages = (messages: readonly ChatMessage[], ids: readonly number[]) => {
+/** 去掉已删除的消息（v3.2.4）。`forEveryone` 时原消息已不存在，引用它的消息也不再显示引用内容。 */
+export const withoutMessages = (messages: readonly ChatMessage[], ids: readonly number[], forEveryone = false) => {
   const hidden = new Set(ids);
-  return messages.filter(message => !hidden.has(message.id));
+  const rest = messages.filter(message => !hidden.has(message.id));
+  return forEveryone
+    ? rest.map(message => (message.replyTo && hidden.has(message.replyTo.id) ? { ...message, replyTo: null } : message))
+    : rest;
+};
+
+/**
+ * 断线期间可能有消息被删除：用重新取到的最新一页 `page` 去掉这一页范围内已经不存在的消息。
+ * `knownId` 是请求前已有的最后一条；请求期间实时到达的新消息（ID 更大）不受影响。
+ */
+export const dropDeleted = (
+  messages: readonly ChatMessage[],
+  page: { messages: readonly ChatMessage[]; hasMore: boolean },
+  knownId: number
+) => {
+  const existing = new Set(page.messages.map(message => message.id));
+  const from = page.hasMore ? page.messages[0]?.id ?? Infinity : 0;
+  return messages.filter(message => message.id < from || message.id > knownId || existing.has(message.id));
 };
 
 /** 可以删除（只对自己）的消息：服务端已确认的任何消息都可以（v3.2.4）。 */
 export const canHide = (message: ChatMessage) => message.id > 0;
+
+/** 可以同时从其他成员的聊天记录中删除的消息：自己发的，群主另可删群内任何人的；没有时限。 */
+export const canDeleteForEveryone = (
+  message: ChatMessage,
+  options: { currentUserId: string; groupOwner: boolean }
+) =>
+  canHide(message) &&
+  !message.recalledAt &&
+  ["text", "image", "file"].includes(message.msgType) &&
+  (options.groupOwner || message.senderId === options.currentUserId);
 
 export type HighlightPart = { text: string; match: boolean };
 

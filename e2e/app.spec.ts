@@ -1,5 +1,5 @@
 import { fileURLToPath } from "node:url";
-import { expect, invokeCalls, openStickyNote, test } from "./fixtures";
+import { expect, invokeCalls, openRecurringForm, openStickyNote, test } from "./fixtures";
 
 // 主窗口的关键流程：只断言界面与 invoke 参数（Tauri 运行时由 tauri-mock.js 模拟）。
 
@@ -149,8 +149,8 @@ test("待办多次提醒：再提醒多选后提交提醒点，提醒时间只�
 
 test("每月提醒设置提前几天", async ({ app }) => {
   await app.locator(".sidebar").getByText("循环提醒").click();
-  const form = app.locator(".form-card");
-  await form.locator("input[data-shortcut='new']").fill("信用卡还款");
+  const form = await openRecurringForm(app);
+  await form.getByPlaceholder("输入提醒描述").fill("信用卡还款");
   await form.locator("select").first().selectOption({ label: "每月固定时间" });
   await form.getByLabel("提前提醒").selectOption({ label: "提前 3 天" });
   await form.getByRole("button", { name: "添加提醒" }).click();
@@ -161,12 +161,12 @@ test("每月提醒设置提前几天", async ({ app }) => {
 
 test("v3.2.1：区间间隔的间隔标明单位为分钟", async ({ app }) => {
   await app.locator(".sidebar").getByText("循环提醒").click();
-  const form = app.locator(".form-card");
+  const form = await openRecurringForm(app);
   await form.locator("select").first().selectOption({ label: "区间间隔" });
   const interval = form.getByLabel("间隔分钟数");
   await expect(interval).toBeVisible();
   await expect(form.locator(".field-unit", { hasText: "分钟" })).toBeVisible();
-  await form.locator("input[data-shortcut='new']").fill("活动一下");
+  await form.getByPlaceholder("输入提醒描述").fill("活动一下");
   await interval.fill("45");
   await form.getByRole("button", { name: "添加提醒" }).click();
   const [create] = await invokeCalls(app, "create_recurring_task");
@@ -435,9 +435,10 @@ test("循环提醒的结束条件", async ({ app }) => {
   expect(update.args.task).toMatchObject({ id: "r-camp", remainingCount: 3, endsOn: null });
 
   // 新建：每天提醒，共 7 次、到某天为止。
-  const form = app.locator(".form-card");
-  await form.locator("input[data-shortcut='new']").fill("吃药");
+  const form = await openRecurringForm(app);
+  await form.getByPlaceholder("输入提醒描述").fill("吃药");
   await form.locator("select").first().selectOption({ label: "每天固定时间" });
+  await form.getByRole("button", { name: "更多选项" }).click();
   await form.locator("input[type='date']").fill("2099-12-31");
   await form.locator("input[placeholder='不限']").fill("7");
   await form.getByRole("button", { name: "添加提醒" }).click();
@@ -448,8 +449,8 @@ test("循环提醒的结束条件", async ({ app }) => {
 
 test("新建每年农历提醒：预览下次日期并提交附加参数", async ({ app }) => {
   await app.locator(".sidebar").getByText("循环提醒").click();
-  const form = app.locator(".form-card");
-  await form.locator("input[data-shortcut='new']").fill("妈妈生日");
+  const form = await openRecurringForm(app);
+  await form.getByPlaceholder("输入提醒描述").fill("妈妈生日");
   await form.locator("select").first().selectOption({ label: "每年（农历）" });
   await form.getByLabel("农历月份").selectOption({ label: "八月" });
   await form.getByLabel("农历日期").selectOption({ label: "十五" });
@@ -470,8 +471,8 @@ test("新建每年农历提醒：预览下次日期并提交附加参数", async
 
 test("每年提醒填写起始年份，列表显示第几周年", async ({ app }) => {
   await app.locator(".sidebar").getByText("循环提醒").click();
-  const form = app.locator(".form-card");
-  await form.locator("input[data-shortcut='new']").fill("结婚纪念日");
+  const form = await openRecurringForm(app);
+  await form.getByPlaceholder("输入提醒描述").fill("结婚纪念日");
   await form.locator("select").first().selectOption({ label: "每年（公历）" });
   await form.getByLabel("起始年份").fill("2016");
   await form.getByRole("button", { name: "添加提醒" }).click();
@@ -484,8 +485,8 @@ test("每年提醒填写起始年份，列表显示第几周年", async ({ app }
 
 test("新建每隔几周提醒：选择间隔、周几与起始周", async ({ app }) => {
   await app.locator(".sidebar").getByText("循环提醒").click();
-  const form = app.locator(".form-card");
-  await form.locator("input[data-shortcut='new']").fill("双周例会");
+  const form = await openRecurringForm(app);
+  await form.getByPlaceholder("输入提醒描述").fill("双周例会");
   await form.locator("select").first().selectOption({ label: "每隔几周" });
   await form.getByLabel("间隔周数").fill("2");
   await form.getByLabel("起始周").selectOption({ label: "下周" });

@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import type { Page } from "@playwright/test";
-import { expect, invokeCalls, test } from "./fixtures";
+import { expect, invokeCalls, openRecurringForm, test } from "./fixtures";
 
 // v3.2.19：设置保存的错误提示、聊天设置、提醒弹窗大小、间隔提醒的休息时段。
 
@@ -128,8 +128,9 @@ test("聊天设置集中在一处，默认不在提醒框显示消息内容", as
 
 test("区间间隔可以加多段休息时段，提交到附加参数", async ({ page }) => {
   await open(page, "recurring");
-  const form = page.locator(".form-card");
+  const form = await openRecurringForm(page);
   await form.getByPlaceholder("输入提醒描述").fill("喝水");
+  await form.getByRole("button", { name: "更多选项" }).click();
   const add = form.getByRole("button", { name: "添加时段" });
   await add.click();
   await add.click();
@@ -145,7 +146,10 @@ test("区间间隔可以加多段休息时段，提交到附加参数", async ({
       repeatOptions: { restPeriods: [{ start: "12:00", end: "14:00" }, { start: "18:00", end: "19:00" }] }
     }
   });
-  // 新建后草稿复位。
+  // 再次新建时草稿复位，更多选项收起。
+  await openRecurringForm(page);
+  await expect(form.getByPlaceholder("输入提醒描述")).toHaveValue("");
+  await expect(form.getByRole("button", { name: "更多选项" })).toHaveAttribute("aria-expanded", "false");
   await expect(form.locator(".rest-period")).toHaveCount(0);
   await expect(page.locator(".col-rule", { hasText: "12:00 - 14:00、18:00 - 19:00 不提醒" })).toBeVisible();
 });

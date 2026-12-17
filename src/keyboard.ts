@@ -16,7 +16,7 @@ type KeyLike = Pick<KeyboardEvent, "key" | "code" | "ctrlKey" | "metaKey" | "alt
 
 /** 快捷键说明（设置中展示）。 */
 export const SHORTCUT_HELP: Array<{ keys: string; label: string }> = [
-  { keys: "Ctrl + N", label: "新建（聚焦当前页的新建输入框）" },
+  { keys: "Ctrl + N", label: "新建（聚焦当前页的新建输入框，或打开新建弹窗）" },
   { keys: "Ctrl + K", label: "全局搜索（待办、循环提醒、已办与便签内容）" },
   { keys: "Ctrl + F", label: "搜索（聚焦当前页的搜索框）" },
   { keys: "Alt + 1 … 9", label: "切换页签（今天 … 回收站，依次对应）" },

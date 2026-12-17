@@ -646,6 +646,22 @@ export const draftTodoOnTrigger = (draft: RecurringDraft) => draft.todoOnTrigger
 /** 草稿设置了休息时段且本模式支持（v3.2.19）。 */
 export const draftHasRest = (draft: RecurringDraft) => draft.mode === "INTERVAL_RANGE" && draft.restPeriods.length > 0;
 
+/** 编辑弹窗“更多选项”里当前模式可用的项（不适用的不列出），`active` 为已设置。 */
+export const recurringMoreOptions = (draft: RecurringDraft, repeatOptionsSupported: boolean) => {
+  const options: { label: string; active: boolean }[] = [];
+  if (repeatOptionsSupported && draft.mode === "INTERVAL_RANGE") {
+    options.push({ label: "休息时段", active: draftHasRest(draft) });
+  }
+  if (repeatOptionsSupported && supportsWorkdayOnly(draft.mode)) {
+    options.push({ label: "仅法定工作日", active: draftWorkdayOnly(draft) });
+  }
+  options.push({ label: "结束条件", active: Boolean(draft.endsOn) || normalizeCount(draft.count) !== null });
+  if (repeatOptionsSupported && supportsTodoOnTrigger(draft.mode)) {
+    options.push({ label: "生成便签待办", active: draftTodoOnTrigger(draft) });
+  }
+  return options;
+};
+
 /** 草稿是否用到附加参数（新模式、设置了提前提醒、仅法定工作日、生成待办或休息时段）。 */
 const needsRepeatOptions = (draft: RecurringDraft) =>
   usesRepeatOptions(draft.mode) ||
@@ -822,15 +838,27 @@ export const buildRecurringPayload = (draft: RecurringDraft) => {
 
 const WEEKDAY_SHORT = ["日", "一", "二", "三", "四", "五", "六"];
 
-/** 草稿预览的下次触发时间，如“2026-09-25 周五 09:00、2027-09-15 周三 09:00”。 */
-export const formatTriggerPreview = (times: string[]) =>
-  times
+/**
+ * 草稿预览的下次触发时间，如“2026-09-25 周五 09:00、2027-09-15 周三 09:00”；
+ * 今天、明天用相对说法，同一天的后几次只写时间，如“今天 15:00、16:00、明天 08:00”。
+ */
+export const formatTriggerPreview = (times: string[], now = new Date()) => {
+  const today = localDate(now);
+  const tomorrow = localDate(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1));
+  let previous = "";
+  return times
     .map(value => {
-      const [year, month, day] = value.slice(0, 10).split("-").map(Number);
-      const weekday = new Date(year, month - 1, day).getDay();
-      return `${value.slice(0, 10)} 周${WEEKDAY_SHORT[weekday]} ${value.slice(11, 16)}`;
+      const date = value.slice(0, 10);
+      const time = value.slice(11, 16);
+      if (date === previous) return time;
+      previous = date;
+      if (date === today) return `今天 ${time}`;
+      if (date === tomorrow) return `明天 ${time}`;
+      const [year, month, day] = date.split("-").map(Number);
+      return `${date} 周${WEEKDAY_SHORT[new Date(year, month - 1, day).getDay()]} ${time}`;
     })
     .join("、");
+};
 
 /**
  * 提前提醒（v3.2.0）弹窗中的说明，如“还有 3 天 · 12月8日 周二 20:00”；当天为“今天 20:00”。

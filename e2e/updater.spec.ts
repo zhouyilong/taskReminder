@@ -56,7 +56,7 @@ test("manual download can be cancelled and can become ready without installing",
 test("ready update is a quiet titlebar badge that installs on click", async ({ app }) => {
   await expect.poll(async () => (await invokeCalls(app, "get_updater_status")).length).toBeGreaterThan(0);
   const version = app.locator(".titlebar .app-version");
-  await expect(version).toHaveText("v3.2.19");
+  await expect(version).toHaveText("v3.2.20");
   await expect(version).not.toHaveClass(/has-update/);
   await app.evaluate(candidate => {
     (window as unknown as { __TAURI_MOCK__: UpdaterMock }).__TAURI_MOCK__
@@ -97,7 +97,7 @@ test("titlebar version click checks for updates and shows download progress", as
     mock.state.settings.autoUpdateEnabled = false;
   }, release);
   const version = app.locator(".titlebar .app-version");
-  await expect(version).toHaveText("v3.2.19");
+  await expect(version).toHaveText("v3.2.20");
   await version.click();
   const progress = version.getByRole("progressbar", { name: "更新包下载进度" });
   await expect(progress).toBeVisible();
@@ -151,7 +151,7 @@ test("administrator can upload, edit, take down and delete an MSI", async ({ app
   await app.getByRole("button", { name: "更新包管理" }).click();
   const manager = app.locator(".modal").filter({ hasText: "更新包管理" });
   await manager.getByRole("button", { name: "选择 MSI 安装包" }).click();
-  await expect(manager.getByLabel("版本号")).toHaveValue("3.2.19");
+  await expect(manager.getByLabel("版本号")).toHaveValue("3.2.20");
   await manager.getByLabel("更新说明", { exact: true }).fill("测试版说明");
   await manager.getByRole("button", { name: "上传更新包" }).click();
   await expect(manager.getByText("当前最新")).toBeVisible();
@@ -164,7 +164,7 @@ test("administrator can upload, edit, take down and delete an MSI", async ({ app
   await expect(manager.getByText("已下架")).toBeVisible();
   await manager.getByRole("button", { name: "删除", exact: true }).click();
   const confirmation = app.locator(".modal").filter({ hasText: "删除更新包" });
-  await expect(confirmation.getByText(/确定删除 v3.2.19/)).toBeVisible();
+  await expect(confirmation.getByText(/确定删除 v3.2.20/)).toBeVisible();
   await confirmation.getByRole("button", { name: "确认删除" }).click();
   await expect(manager.getByText("暂无更新包")).toBeVisible();
 });

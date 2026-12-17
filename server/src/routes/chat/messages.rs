@@ -390,7 +390,8 @@ pub async fn search_messages(
     Ok(Json(ChatSearchPage { messages, has_more }))
 }
 
-/// v3.2.4：删除消息，只对本人隐藏（其他成员仍可见），同步给本人的全部设备。
+/// v3.2.4：删除消息，默认只对本人隐藏（其他成员仍可见），同步给本人的全部设备；
+/// `forEveryone` 为真时从所有成员的聊天记录中删除。
 pub async fn hide_messages(
     State(state): State<AppState>,
     ChatUser(auth): ChatUser,
@@ -399,6 +400,13 @@ pub async fn hide_messages(
 ) -> ServerResult<Json<HideChatMessagesResponse>> {
     let access = require_access(&state, &auth.user_id, &id).await?;
     let ids = normalize_hide_ids(&payload.message_ids).map_err(ServerError::BadRequest)?;
+    if payload.for_everyone {
+        delete_for_everyone(&state, &auth.user_id, &access, &ids).await?;
+        return Ok(Json(HideChatMessagesResponse {
+            conversation_id: access.id,
+            message_ids: ids,
+        }));
+    }
     let mut qb = QueryBuilder::new("SELECT id FROM chat_messages WHERE conversation_id = ");
     qb.push_bind(&access.id);
     qb.push(" AND id IN (");
@@ -433,12 +441,102 @@ pub async fn hide_messages(
         ChatEventPayload::MessagesHidden {
             conversation_id: access.id.clone(),
             message_ids: found.clone(),
+            for_everyone: false,
         },
     );
     Ok(Json(HideChatMessagesResponse {
         conversation_id: access.id,
         message_ids: found,
     }))
+}
+
+/// 从所有成员的聊天记录中删除：直接删掉消息行（置顶与本人隐藏记录级联删除），不留“已撤回”的痕迹，也没有时限。
+/// 已经不存在的消息按成功处理，网络中断后的重试不会报错。任何一条没有权限时整批都不删除。
+async fn delete_for_everyone(
+    state: &AppState,
+    user_id: &str,
+    access: &Access,
+    ids: &[i64],
+) -> ServerResult<()> {
+    let matching = |sql: &str| {
+        let mut qb = QueryBuilder::<sqlx::MySql>::new(sql);
+        let mut list = qb.separated(", ");
+        for id in ids {
+            list.push_bind(*id);
+        }
+        qb.push(") AND conversation_id = ");
+        qb.push_bind(access.id.clone());
+        qb
+    };
+    let group_owner =
+        access.kind == ChatConversationKind::Group && access.owner_id.as_deref() == Some(user_id);
+
+    let mut tx = state.pool.begin().await?;
+    lock_conversation(&mut tx, &access.id).await?;
+    let rows = matching("SELECT id, sender_id, msg_type FROM chat_messages WHERE id IN (")
+        .push(" ORDER BY id")
+        .build()
+        .fetch_all(&mut *tx)
+        .await?;
+    let mut found: Vec<i64> = Vec::with_capacity(rows.len());
+    for row in &rows {
+        if matches!(
+            ChatMessageType::parse(&row.try_get::<String, _>("msg_type")?),
+            ChatMessageType::System | ChatMessageType::Call
+        ) {
+            return Err(ServerError::BadRequest(
+                "系统消息和通话记录只能从自己的聊天记录中删除".to_string(),
+            ));
+        }
+        let own = row.try_get::<Option<String>, _>("sender_id")?.as_deref() == Some(user_id);
+        if !own && !group_owner {
+            return Err(ServerError::Forbidden(
+                "别人发的消息只能从自己的聊天记录中删除".to_string(),
+            ));
+        }
+        found.push(row.try_get("id")?);
+    }
+    if found.is_empty() {
+        return Ok(());
+    }
+    let unpinned = !matching("SELECT message_id FROM chat_message_pins WHERE message_id IN (")
+        .build()
+        .fetch_all(&mut *tx)
+        .await?
+        .is_empty();
+    // 先删消息再清收藏：与“收藏”并发时，后到的收藏已经读不到原消息。
+    matching("DELETE FROM chat_messages WHERE id IN (")
+        .build()
+        .execute(&mut *tx)
+        .await?;
+    let unfavorited = super::favorites::remove_deleted(&mut tx, &found).await?;
+    sqlx::query(
+        "UPDATE chat_conversations
+         SET last_message_id = (SELECT MAX(m.id) FROM chat_messages m WHERE m.conversation_id = ?)
+         WHERE id = ?",
+    )
+    .bind(&access.id)
+    .bind(&access.id)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+
+    super::favorites::announce_deleted(state, &unfavorited);
+    publish_to_conversation(
+        state,
+        &access.id,
+        access.kind,
+        ChatEventPayload::MessagesHidden {
+            conversation_id: access.id.clone(),
+            message_ids: found,
+            for_everyone: true,
+        },
+    )
+    .await?;
+    if unpinned {
+        super::pins::announce_pins(state, access).await?;
+    }
+    Ok(())
 }
 
 /// v3.2.4：清空聊天记录（只对本人），已读水位同时推进到最后一条消息。

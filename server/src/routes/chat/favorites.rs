@@ -1,4 +1,4 @@
-//! 消息收藏（v3.2.17）：只对本人，保存收藏时的内容快照；原消息被清理、本人删除或退出会话后仍可查看，撤回时移除。
+//! 消息收藏（v3.2.17）：只对本人，保存收藏时的内容快照；原消息被清理、本人删除或退出会话后仍可查看，撤回或对所有人删除时移除。
 
 use axum::{
     extract::{Path, Query, State},
@@ -7,7 +7,7 @@ use axum::{
     Json,
 };
 use serde::Deserialize;
-use sqlx::{MySqlPool, QueryBuilder, Row};
+use sqlx::{MySqlConnection, MySqlPool, QueryBuilder, Row};
 use task_reminder_core::chat::{
     like_pattern, normalize_search_terms, AddChatFavoriteRequest, ChatAttachment,
     ChatConversationKind, ChatEventPayload, ChatFavorite, ChatFavoritePage, ChatMessageType,
@@ -269,4 +269,42 @@ pub(super) async fn remove_recalled(state: &AppState, message_id: i64) -> Server
         announce(state, &user_id, message_id, false);
     }
     Ok(())
+}
+
+/// 消息对所有人删除：从所有人的收藏里移除，返回受影响的 `(账号, 消息)`，提交后交给 [`announce_deleted`]。
+pub(super) async fn remove_deleted(
+    conn: &mut MySqlConnection,
+    message_ids: &[i64],
+) -> ServerResult<Vec<(String, i64)>> {
+    let matching = |sql: &str| {
+        let mut qb = QueryBuilder::<sqlx::MySql>::new(sql);
+        let mut list = qb.separated(", ");
+        for id in message_ids {
+            list.push_bind(*id);
+        }
+        qb.push(")");
+        qb
+    };
+    let rows = matching("SELECT user_id, message_id FROM chat_favorites WHERE message_id IN (")
+        .push(" FOR UPDATE")
+        .build()
+        .fetch_all(&mut *conn)
+        .await?;
+    if rows.is_empty() {
+        return Ok(Vec::new());
+    }
+    matching("DELETE FROM chat_favorites WHERE message_id IN (")
+        .build()
+        .execute(&mut *conn)
+        .await?;
+    Ok(rows
+        .iter()
+        .map(|row| Ok((row.try_get("user_id")?, row.try_get("message_id")?)))
+        .collect::<Result<_, sqlx::Error>>()?)
+}
+
+pub(super) fn announce_deleted(state: &AppState, removed: &[(String, i64)]) {
+    for (user_id, message_id) in removed {
+        announce(state, user_id, *message_id, false);
+    }
 }

@@ -130,6 +130,26 @@ impl ChatDigest {
         true
     }
 
+    /// 消息被删除：最后一条在其中时去掉它的内容，没有其他未看消息时连同会话一起移除。返回是否有变化。
+    pub fn forget(&mut self, conversation_id: &str, message_ids: &[i64]) -> bool {
+        let Some(index) = self.items.iter().position(|item| {
+            item.conversation_id == conversation_id && message_ids.contains(&item.message_id)
+        }) else {
+            return false;
+        };
+        let item = &mut self.items[index];
+        if item.count <= 1 {
+            self.items.remove(index);
+            return true;
+        }
+        item.count -= 1;
+        // 前一条的内容没有保留，只提示“发来新消息”；清掉 ID，重复的事件不会再减一次。
+        item.message_id = 0;
+        item.preview = HIDDEN_PREVIEW.to_string();
+        item.image = None;
+        true
+    }
+
     /// 去掉全部会话的消息内容与缩略图，只保留“发来新消息”（v3.2.19），返回是否有变化。
     pub fn hide_content(&mut self) -> bool {
         let mut changed = false;
@@ -378,6 +398,16 @@ impl ChatAlertCenter {
         self.lock().digest.retract(conversation_id, message_id)
     }
 
+    /// 消息被删除，返回是否有变化。
+    pub fn forget(&self, conversation_id: &str, message_ids: &[i64]) -> bool {
+        let mut inner = self.lock();
+        let changed = inner.digest.forget(conversation_id, message_ids);
+        if inner.digest.is_empty() {
+            inner.popup = false;
+        }
+        changed
+    }
+
     /// 用户关掉了“显示消息内容”，返回是否有变化（v3.2.19）。
     pub fn hide_content(&self) -> bool {
         self.lock().digest.hide_content()
@@ -455,6 +485,33 @@ mod tests {
             image: None,
             avatar: None,
         }
+    }
+
+    #[test]
+    fn deleted_messages_leave_no_content_in_the_digest() {
+        let mut digest = ChatDigest::default();
+        for (message_id, preview) in [(7, "第一条"), (8, "第二条")] {
+            digest.add(&IncomingAlert {
+                message_id,
+                ..incoming("a", "张三", ChatConversationKind::Direct, preview)
+            });
+        }
+        assert!(!digest.forget("b", &[8]), "其他会话不受影响");
+        assert!(!digest.forget("a", &[7]), "卡片上没有显示这一条");
+        assert!(digest.forget("a", &[8]));
+        let view = digest.view(true);
+        assert_eq!(
+            (view.items[0].count, view.items[0].preview.as_str()),
+            (1, HIDDEN_PREVIEW)
+        );
+        assert!(!digest.forget("a", &[8]), "重复的事件不再扣减");
+
+        digest.add(&IncomingAlert {
+            message_id: 9,
+            ..incoming("b", "李四", ChatConversationKind::Direct, "只有一条")
+        });
+        assert!(digest.forget("b", &[9]));
+        assert_eq!(digest.view(true).items.len(), 1);
     }
 
     #[test]

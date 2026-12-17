@@ -17,7 +17,9 @@ import {
   highlightParts,
   searchSnippet,
   withoutMessages,
+  canDeleteForEveryone,
   canRecall,
+  dropDeleted,
   conversationPreview,
   formatDividerTime,
   formatListTime,
@@ -232,6 +234,32 @@ describe("限量加载、删除与搜索（v3.2.4）", () => {
 
   it("删除只去掉指定的消息", () => {
     expect(withoutMessages(list(1, 4), [2, 4, 9]).map(item => item.id)).toEqual([1, 3]);
+  });
+
+  it("对所有人删除时引用它的消息不再显示引用内容", () => {
+    const reply = message(3, { replyToId: 1, replyTo: { id: 1, senderName: "张三", content: "原文", recalled: false } });
+    expect(withoutMessages([message(1), reply], [1])[0].replyTo?.content).toBe("原文");
+    expect(withoutMessages([message(1), reply], [1], true)[0].replyTo).toBeNull();
+  });
+
+  it("补拉时去掉断线期间被删除的消息", () => {
+    const ids = (page: { messages: ChatMessage[]; hasMore: boolean }, knownId: number) =>
+      dropDeleted(list(1, 6), page, knownId).map(item => item.id);
+    // 最新一页从 3 开始：3 以前的不在比对范围内，6 是请求期间才到的。
+    expect(ids({ messages: [message(3), message(5)], hasMore: true }, 5)).toEqual([1, 2, 3, 5, 6]);
+    expect(ids({ messages: [message(3), message(5)], hasMore: false }, 6)).toEqual([3, 5]);
+    expect(ids({ messages: [], hasMore: false }, 6)).toEqual([]);
+  });
+
+  it("只有自己发的消息可以对所有人删除，群主不限", () => {
+    const own = { currentUserId: "u2", groupOwner: false };
+    const other = { currentUserId: "me", groupOwner: false };
+    expect(canDeleteForEveryone(message(1), own)).toBe(true);
+    expect(canDeleteForEveryone(message(1), other)).toBe(false);
+    expect(canDeleteForEveryone(message(1), { ...other, groupOwner: true })).toBe(true);
+    expect(canDeleteForEveryone(message(1, { recalledAt: at(9), recalledBy: "u2" }), own)).toBe(false);
+    expect(canDeleteForEveryone(message(1, { msgType: "system" }), { ...own, groupOwner: true })).toBe(false);
+    expect(canDeleteForEveryone(message(1, { msgType: "call" }), own)).toBe(false);
   });
 
   it("搜索高亮忽略大小写并转义正则字符", () => {

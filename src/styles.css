@@ -1247,20 +1247,6 @@ textarea:focus-visible {
   height: 148px;
 }
 
-.form-card {
-  flex-shrink: 0;
-  margin-bottom: 14px;
-  padding: 14px 16px 2px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--bg-surface);
-  box-shadow: var(--shadow-soft);
-}
-
-.form-card .form-row > .field-label:first-child {
-  min-width: 56px;
-}
-
 .search-field {
   position: relative;
   flex-shrink: 0;
@@ -1338,6 +1324,54 @@ textarea:focus-visible {
 .form-row.compact {
   gap: 8px;
   align-items: center;
+}
+
+/* 两列表单：左列标签、右列控件，每行各一个 .form-grid-label 与 .form-grid-control。 */
+.form-grid {
+  display: grid;
+  grid-template-columns: 60px minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+
+/* 标签与控件同高（34px），控件换行时标签仍对齐第一行。 */
+.form-grid-label {
+  color: var(--text-muted);
+  font-size: var(--font-meta);
+  font-weight: 600;
+  line-height: 34px;
+  white-space: nowrap;
+}
+
+.form-grid-control {
+  min-width: 0;
+  min-height: 34px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+
+.form-grid-control .field-unit {
+  margin-left: 0;
+}
+
+.form-grid-control > .field-hint.is-block {
+  flex-basis: 100%;
+}
+
+.form-grid-full {
+  grid-column: 1 / -1;
+}
+
+.form-grid-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-base);
+  font-size: var(--font-meta);
+  white-space: nowrap;
+  cursor: pointer;
 }
 
 .filter-bar {
@@ -1501,7 +1535,8 @@ input[type="checkbox"] {
   transition: background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease, transform 0.12s ease;
 }
 
-input[type="checkbox"]:hover:not(:disabled) {
+/* 已勾选的保持实色，否则刚点完、鼠标还停在上面时看不出勾选了。 */
+input[type="checkbox"]:hover:not(:disabled):where(:not(:checked, :indeterminate)) {
   border-color: var(--primary);
   background-color: var(--primary-soft);
 }
@@ -2274,8 +2309,13 @@ label:has(> input[type="checkbox"]) {
   max-width: 920px;
 }
 
+.modal.modal-form {
+  width: min(560px, calc(100vw - 48px));
+}
+
 @media (max-width: 720px) {
   .modal,
+  .modal.modal-form,
   .modal.modal-wide {
     width: calc(100vw - 24px);
     min-width: 0;

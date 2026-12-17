@@ -3,33 +3,10 @@
     <div class="section-heading">
       <div class="section-title">循环提醒</div>
       <span class="section-meta">共 {{ recurringTasks.length }} 条配置</span>
-    </div>
-    <div class="form-card">
-      <div class="form-row compact">
-        <label class="field-label">描述</label>
-        <input data-shortcut="new" class="input" v-model="newRecurring.description" placeholder="输入提醒描述" style="flex: 1" />
-        <label class="field-label">模式</label>
-        <select class="select" v-model="newRecurring.mode" style="width: 140px">
-          <option v-for="mode in modeChoices" :key="mode.value" :value="mode.value" :disabled="mode.disabled">
-            {{ mode.label }}
-          </option>
-        </select>
-        <button class="button" @click="handleAddRecurring">添加提醒</button>
-      </div>
-      <div class="form-row compact">
-        <RecurringFields :draft="newRecurring" :repeat-options-supported="repeatOptionsSupported" />
-      </div>
-      <div class="form-row compact">
-        <label class="field-label">标签</label>
-        <TagInput v-model="newRecurring.tags" :suggestions="tagSuggestions" />
-      </div>
-      <div class="form-row compact">
-        <label class="field-label">结束条件</label>
-        <RecurringEndFields :draft="newRecurring" />
-      </div>
-      <div class="form-row compact">
-        <RecurringTodoField :draft="newRecurring" :repeat-options-supported="repeatOptionsSupported" />
-      </div>
+      <button data-shortcut="new" class="button recurring-new" type="button" title="新建循环提醒（Ctrl+N）" @click="openRecurringCreator">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+        新建提醒
+      </button>
     </div>
     <div class="task-toolbar">
       <div class="search-field">
@@ -101,9 +78,14 @@
             </tr>
             <tr v-if="!recurringPage.length" class="table-empty-row">
               <td colspan="5">
-                <div class="table-empty">
+                <div v-if="recurringTasks.length" class="table-empty">
+                  <span class="table-empty-title">没有符合条件的循环提醒</span>
+                  <span class="table-empty-hint">换个关键词或标签试试</span>
+                </div>
+                <div v-else class="table-empty">
                   <span class="table-empty-title">暂无循环提醒</span>
-                  <span class="table-empty-hint">在上方设置描述与规则后添加</span>
+                  <span class="table-empty-hint">喝水、站会、还款这类重复的事，到点自动提醒</span>
+                  <button class="button recurring-empty-new" type="button" @click="openRecurringCreator">新建提醒</button>
                 </div>
               </td>
             </tr>
@@ -116,49 +98,37 @@
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from "vue";
+import { computed, ref, watch } from "vue";
 import { recurringCountdown } from "../countdown";
 import { useNow } from "../composables/useNow";
 import Pagination from "../components/Pagination.vue";
-import RecurringEndFields from "../components/RecurringEndFields.vue";
-import RecurringTodoField from "../components/RecurringTodoField.vue";
-import RecurringFields from "../components/RecurringFields.vue";
-import TagInput from "../components/TagInput.vue";
 import TaskBadges from "../components/TaskBadges.vue";
 import { collectTags } from "../tasks";
-import { api } from "../api";
-import { errorMessage, formatDateTime } from "../format";
+import { formatDateTime } from "../format";
 import {
   RECURRING_STATUS_LABELS,
   anniversaryOf,
-  buildRecurringPayload,
-  createRecurringDraft,
   describeTempReminder,
   formatRecurringEnd,
   formatRecurringMode,
   formatRecurringRule,
   isTodoOnTrigger,
-  recurringModeChoices,
   recurringStatus,
-  validateRecurringForSave,
   workdayHolidayWarning
 } from "../recurring";
 import type { RecurringTask } from "../types";
 import { matchesKeyword, parseQuery } from "../search";
-import { SYNC_FEATURE_RECURRING_REPEAT_OPTIONS } from "../cloudMode";
 import { useAppData } from "../composables/useAppData";
-import { useCloud } from "../composables/useCloud";
+import { useDialogs } from "../composables/useDialogs";
 import { useItemActions } from "../composables/useItemActions";
 import { usePagination } from "../composables/usePagination";
 
-const { tasks, completedTasks, recurringTasks, holidayYears, refreshAll } = useAppData();
+const { recurringTasks, holidayYears } = useAppData();
+const { openRecurringCreator } = useDialogs();
 
-// 标签（v2.1）：筛选与新建时的建议（同时包含待办的标签）。
+// 标签（v2.1）筛选。
 const tagFilter = ref("");
 const recurringTagOptions = computed(() => collectTags(recurringTasks.value));
-const tagSuggestions = computed(() =>
-  collectTags([...recurringTasks.value, ...tasks.value, ...completedTasks.value]).map(item => item.tag)
-);
 const keyword = ref("");
 const visibleRecurring = computed(() => {
   const tag = tagFilter.value.toLowerCase();
@@ -211,29 +181,27 @@ const {
   page: recurringPage
 } = usePagination(visibleRecurring, paginationKey);
 
-const newRecurring = reactive(createRecurringDraft());
 const now = useNow(60_000);
-
-const { canUseSyncFeature } = useCloud();
-const repeatOptionsSupported = computed(() => canUseSyncFeature(SYNC_FEATURE_RECURRING_REPEAT_OPTIONS));
-const modeChoices = computed(() => recurringModeChoices(repeatOptionsSupported.value));
-
-const handleAddRecurring = async () => {
-  if (!newRecurring.description.trim()) {
-    return;
-  }
-  const error = validateRecurringForSave(newRecurring, repeatOptionsSupported.value);
-  if (error) {
-    alert(error);
-    return;
-  }
-  try {
-    await api.createRecurringTask(buildRecurringPayload(newRecurring));
-  } catch (error) {
-    alert(errorMessage(error));
-    return;
-  }
-  Object.assign(newRecurring, createRecurringDraft());
-  await refreshAll();
-};
 </script>
+
+<style scoped>
+.recurring-new {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+}
+
+.recurring-new svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+}
+
+.recurring-empty-new {
+  margin-top: 10px;
+}
+</style>

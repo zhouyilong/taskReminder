@@ -14,6 +14,7 @@ import {
   formatRecurringMode,
   formatRecurringRule,
   validateRecurringDraft,
+  type RecurringDraft,
   firstUncoveredHolidayYear,
   formatRecurringEnd,
   isRecurringEnded,
@@ -30,6 +31,7 @@ import {
   maxAdvanceDays,
   validateRecurringForSave,
   formatTriggerPreview,
+  recurringMoreOptions,
   monthAnchorOptions,
   mondayOf,
   recurringModeChoices,
@@ -476,6 +478,32 @@ describe("v3.2.0 新重复规则", () => {
     expect(formatTriggerPreview(["2026-09-25T09:00:00", "2027-09-15T09:00:00"])).toBe(
       "2026-09-25 周五 09:00、2027-09-15 周三 09:00"
     );
+    // 今天、明天用相对说法，同一天的后几次只写时间。
+    const at = new Date(2026, 11, 31, 14, 30);
+    expect(formatTriggerPreview(["2026-12-31T15:00:00", "2026-12-31T16:00:00", "2027-01-01T08:00:00"], at)).toBe(
+      "今天 15:00、16:00、明天 08:00"
+    );
+    expect(formatTriggerPreview([], at)).toBe("");
+  });
+
+  it("更多选项只列出当前模式可用的项，并标出已设置的", () => {
+    const labels = (mode: RecurringDraft["mode"], supported = true) =>
+      recurringMoreOptions({ ...createRecurringDraft(), mode }, supported).map(item => item.label);
+    expect(labels("INTERVAL_RANGE")).toEqual(["休息时段", "仅法定工作日", "结束条件"]);
+    expect(labels("DAILY")).toEqual(["仅法定工作日", "结束条件", "生成便签待办"]);
+    expect(labels("WORKDAY")).toEqual(["结束条件", "生成便签待办"]);
+    expect(labels("DAILY", false)).toEqual(["结束条件"]);
+
+    const active = (patch: Partial<RecurringDraft>) =>
+      recurringMoreOptions({ ...createRecurringDraft(), ...patch }, true)
+        .filter(item => item.active)
+        .map(item => item.label);
+    expect(active({})).toEqual([]);
+    // 次数已用完（0）也算设置过；切到不支持的模式时，保留的勾选不算。
+    expect(active({ count: 0 })).toEqual(["结束条件"]);
+    expect(active({ endsOn: "2027-01-01", restPeriods: [{ start: "12:00", end: "14:00" }] })).toEqual(["休息时段", "结束条件"]);
+    expect(active({ todoOnTrigger: true })).toEqual([]);
+    expect(active({ mode: "DAILY", todoOnTrigger: true, workdayOnly: true })).toEqual(["仅法定工作日", "生成便签待办"]);
   });
 
   it("仅法定工作日生效（v3.2.3）", () => {

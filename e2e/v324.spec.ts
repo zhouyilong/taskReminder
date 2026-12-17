@@ -26,7 +26,7 @@ test("设置中查看更新日志，可切换版本", async ({ app }) => {
   await app.getByRole("tab", { name: "软件更新" }).click();
   await app.locator("#software-update-settings").getByRole("button", { name: "查看更新日志" }).click();
   const modal = app.locator(".modal", { hasText: "更新日志" });
-  await expect(modal.locator(".changelog-title")).toHaveText("v3.2.19");
+  await expect(modal.locator(".changelog-title")).toHaveText("v3.2.20");
   await expect(modal.locator(".changelog-version.active")).toContainText("当前");
   await modal.locator(".changelog-version", { hasText: "v3.1.1" }).click();
   await expect(modal.locator(".changelog-title")).toHaveText("v3.1.1");
@@ -38,10 +38,10 @@ test("升级后标题栏提示本版本更新内容，看过后不再提示", as
   const hint = page.locator(".app-version-news");
   await expect(hint).toHaveText("新");
   await hint.click();
-  await expect(page.locator(".modal .changelog-title")).toHaveText("v3.2.19");
+  await expect(page.locator(".modal .changelog-title")).toHaveText("v3.2.20");
   await page.locator(".modal").getByRole("button", { name: "关闭" }).click();
   await expect(hint).toHaveCount(0);
-  expect(await page.evaluate(() => localStorage.getItem("changelogLastSeenVersion"))).toBe("3.2.19");
+  expect(await page.evaluate(() => localStorage.getItem("changelogLastSeenVersion"))).toBe("3.2.20");
 });
 
 test("离线时点击左上角徽标立即重连", async ({ page }) => {
@@ -73,7 +73,7 @@ test("聊天删除消息只对自己，并可清空聊天记录", async ({ page 
   await confirm.getByRole("button", { name: "确认" }).click();
   await expect(page.locator(".chat-bubble")).toHaveCount(2);
   const [hide] = await invokeCalls(page, "chat_hide_messages");
-  expect(hide.args).toEqual({ conversationId: "c-alice", payload: { messageIds: [2] } });
+  expect(hide.args).toEqual({ conversationId: "c-alice", payload: { messageIds: [2], forEveryone: false } });
 
   await page.getByRole("button", { name: "更多操作" }).click();
   await page.locator(".context-menu").getByRole("button", { name: "清空聊天记录" }).click();
