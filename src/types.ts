@@ -510,7 +510,8 @@ export interface UpdaterSnapshot {
 
 // ---------- 在线聊天（v3.1.1，对应 crates/core/src/chat.rs） ----------
 
-export type ChatConversationKind = "direct" | "group" | "channel" | "unknown";
+/** `transfer` 为文件传输助手（v3.2.21），只有本人一个成员。 */
+export type ChatConversationKind = "direct" | "group" | "channel" | "transfer" | "unknown";
 
 export type ChatMessageType = "text" | "system" | "image" | "file" | "call" | "unknown";
 
@@ -749,6 +750,8 @@ export interface ChatPreferences {
   soundEnabled: boolean;
   /** 弹出提醒与系统通知里显示消息内容（v3.2.19），默认只提示有新消息。 */
   showContent: boolean;
+  /** 从新消息提醒打开聊天时用主窗口（v3.2.21），默认打开独立聊天窗口。 */
+  openInMain: boolean;
 }
 
 export type ChatConversationChange =

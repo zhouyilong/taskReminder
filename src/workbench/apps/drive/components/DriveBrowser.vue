@@ -17,7 +17,7 @@
       </template>
     </div>
 
-    <ChatFilesPane v-if="tab === 'chat'" ref="chatPane" :key="spaceKey" :space-key="spaceKey" @locate="emit('locate', $event)" />
+    <ChatFilesPane v-if="tab === 'chat'" ref="chatPane" :key="chatKey" :space-key="chatKey" @locate="emit('locate', $event)" />
     <TrashPane v-else-if="tab === 'trash'" :key="spaceKey" :space-key="spaceKey" />
     <div v-else class="drv-pane">
       <div class="drv-tools">
@@ -199,6 +199,8 @@ import TrashPane from "./TrashPane.vue";
 
 const props = defineProps<{
   spaceKey: string;
+  /** “聊天文件”列哪个会话的；不传时就是这个微盘的会话（我的微盘没有）。 */
+  conversationId?: string;
   /** 窄布局（聊天侧栏）。 */
   compact?: boolean;
   /** 只选文件（从微盘选择）：`picked` 为已选的文件。 */
@@ -211,9 +213,10 @@ const { showContextMenu } = useContextMenu();
 const { toast, notice, run } = useNotice();
 
 type Tab = "files" | "chat" | "trash";
+const chatKey = computed(() => props.conversationId ?? (props.spaceKey === PERSONAL_KEY ? "" : props.spaceKey));
 const tabs = computed<{ key: Tab; label: string }[]>(() => [
   { key: "files", label: "文件" },
-  ...(props.spaceKey === PERSONAL_KEY ? [] : [{ key: "chat" as const, label: "聊天文件" }]),
+  ...(!chatKey.value ? [] : [{ key: "chat" as const, label: "聊天文件" }]),
   { key: "trash", label: "回收站" }
 ]);
 const tab = ref<Tab>("files");

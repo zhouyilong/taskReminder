@@ -17,6 +17,9 @@ pub fn handle_window_event(window: &Window, event: &WindowEvent) {
             let _ = window.hide();
         }
     }
+    if standalone::is_standalone(window.label()) {
+        standalone::handle_window_event(window, event);
+    }
     if window.label().starts_with(crate::screenshot::LABEL_PREFIX)
         && matches!(event, WindowEvent::CloseRequested { .. })
     {

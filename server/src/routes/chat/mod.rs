@@ -29,6 +29,7 @@ pub use avatars::{
 pub use calls::{
     accept_call, hang_up_call, ping_call, ringing_call, signal_call, spawn_call_sweeper, start_call,
 };
+pub(crate) use conversations::delete_transfer;
 pub use conversations::{
     add_members, create_group, dissolve_group, get_conversation, list_contacts, list_conversations,
     open_direct, remove_member, update_conversation,

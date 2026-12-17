@@ -119,8 +119,8 @@ test("聊天设置集中在一处，默认不在提醒框显示消息内容", as
   await popup.click();
   await expect(content).toBeDisabled();
   expect((await invokeCalls(page, "chat_set_preferences")).map(call => call.args.preferences)).toEqual([
-    { notificationEnabled: true, soundEnabled: true, showContent: true },
-    { notificationEnabled: false, soundEnabled: true, showContent: true }
+    { notificationEnabled: true, soundEnabled: true, showContent: true, openInMain: false },
+    { notificationEnabled: false, soundEnabled: true, showContent: true, openInMain: false }
   ]);
   await modal.getByRole("button", { name: "完成" }).click();
   await expect(modal).toHaveCount(0);

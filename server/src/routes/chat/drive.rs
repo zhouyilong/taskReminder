@@ -107,7 +107,11 @@ async fn open_drive(state: &AppState, auth: &AuthUser, key: &str) -> ServerResul
     let conversation = if key == PERSONAL_KEY {
         None
     } else {
-        Some(require_access(state, &auth.user_id, key).await?)
+        let access = require_access(state, &auth.user_id, key).await?;
+        if access.kind == ChatConversationKind::Transfer {
+            return Err(bad("文件传输助手没有单独的微盘，请使用“我的微盘”"));
+        }
+        Some(access)
     };
     let manage_all = match &conversation {
         None => true,
@@ -206,7 +210,10 @@ async fn load_spaces(
     let summaries = if only == Some(PERSONAL_KEY) {
         Vec::new()
     } else {
-        load_summaries(state, user_id, only).await?
+        // 文件传输助手只有自己，用“我的微盘”就够了，不另列一个（v3.2.21）。
+        let mut summaries = load_summaries(state, user_id, only).await?;
+        summaries.retain(|item| item.kind != ChatConversationKind::Transfer);
+        summaries
     };
     let ids: Vec<&str> = summaries.iter().map(|item| item.id.as_str()).collect();
     let usage = load_usage(&state.pool, user_id, &ids).await?;

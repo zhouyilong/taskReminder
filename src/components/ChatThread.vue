@@ -22,6 +22,7 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="PHONE_ICON" /></svg>
       </button>
       <button
+        v-if="!transfer"
         class="button secondary"
         :class="{ 'is-active': conversation.muted }"
         type="button"
@@ -39,7 +40,7 @@
         class="button secondary"
         :class="{ 'is-active': driveOpen }"
         type="button"
-        title="本会话的微盘与聊天文件"
+        :title="transfer ? '我的微盘与传过的文件' : '本会话的微盘与聊天文件'"
         @click="toggleDrive"
       >
         微盘
@@ -94,7 +95,9 @@
           <button class="button ghost" type="button" @click="loadLatest(conversation.id)">重试</button>
         </div>
         <div v-if="!thread?.loaded && thread?.loading" class="chat-hint">正在加载消息…</div>
-        <div v-else-if="thread?.loaded && !rows.length && !outgoing.length" class="chat-hint">还没有消息，说点什么吧</div>
+        <div v-else-if="thread?.loaded && !rows.length && !outgoing.length" class="chat-hint">
+          {{ transfer ? "把文字、图片或文件发到这里，登录同一账号的其他设备都能收到" : "还没有消息，说点什么吧" }}
+        </div>
 
         <template v-for="row in rows" :key="row.key">
           <div v-if="row.type === 'time'" class="chat-divider">{{ row.label }}</div>
@@ -451,6 +454,8 @@ const draft = computed({
   }
 });
 const length = computed(() => Array.from(draft.value).length);
+/** 文件传输助手（v3.2.21）：只有自己，没有免打扰、撤回与“对方”。 */
+const transfer = computed(() => props.conversation.kind === "transfer");
 const blockedReason = computed(() => {
   if (props.conversation.kind === "direct" && !props.conversation.peer) return "对方账号已删除，无法发送消息";
   return "";
@@ -466,6 +471,7 @@ const subtitle = computed(() => {
     return conversation.peer.online ? "在线" : "离线";
   }
   if (conversation.kind === "channel") return "所有账号可见";
+  if (transfer.value) return "在自己的设备之间传文字和文件";
   return `${conversation.memberCount} 人`;
 });
 
@@ -616,7 +622,7 @@ const fileBadge = (name: string) => (fileExtension(name) || "文件").slice(0, 4
 
 const onInput = () => {
   resize();
-  if (draft.value.trim()) notifyTyping(id);
+  if (draft.value.trim() && !transfer.value) notifyTyping(id);
 };
 
 const insertEmoji = (emoji: string) => {
@@ -902,7 +908,9 @@ const deleteMessage = (messageId: number, forEveryone = false) => {
   const others = direct ? "对方" : "其他成员";
   confirmAction({
     title: "删除消息",
-    message: `只从你的聊天记录中删除（你的其他设备同步删除），${others}仍能看到。确认删除？`,
+    message: transfer.value
+      ? "删除后你的其他设备也看不到，且无法恢复。确认删除？"
+      : `只从你的聊天记录中删除（你的其他设备同步删除），${others}仍能看到。确认删除？`,
     option: forEveryone
       ? {
           label: direct ? "同时从对方的聊天记录中删除" : "同时从所有成员的聊天记录中删除",
@@ -927,7 +935,9 @@ const openNoticeMenu = (event: MouseEvent, messageId: number) => {
 const clearHistory = () =>
   confirmAction({
     title: "清空聊天记录",
-    message: `清空「${props.conversation.name}」的全部聊天记录？只清空你自己的记录（你的其他设备同步清空），对方不受影响，且无法恢复。`,
+    message: transfer.value
+      ? "清空文件传输助手里的全部内容？你的其他设备同步清空，且无法恢复。已存入微盘的文件不受影响。"
+      : `清空「${props.conversation.name}」的全部聊天记录？只清空你自己的记录（你的其他设备同步清空），对方不受影响，且无法恢复。`,
     action: async () => {
       try {
         await clearConversation(id);
@@ -947,7 +957,7 @@ const pinnedMessages = computed(() => (canPinMessage.value ? pins[id] ?? [] : []
 const togglePin = async (messageId: number, pinned: boolean) => {
   try {
     await setPin(id, messageId, pinned);
-    notice(pinned ? "已置顶，会话成员都能看到" : "已取消置顶");
+    notice(!pinned ? "已取消置顶" : transfer.value ? "已置顶" : "已置顶，会话成员都能看到");
   } catch (error) {
     alert(`${pinned ? "置顶" : "取消置顶"}失败：${errorMessage(error)}`);
   }
@@ -1049,12 +1059,12 @@ const actionsFor = (message: ChatMessage): MessageAction[] => {
     else if (pinned.canUnpin) items.push({ label: "取消置顶", menuOnly: true, action: () => void togglePin(message.id, false) });
   }
   const groupOwner = isGroupOwner.value;
-  if (online.value && canRecall(message, { currentUserId: currentUserId.value, groupOwner, now: now.value.getTime() })) {
+  if (online.value && !transfer.value && canRecall(message, { currentUserId: currentUserId.value, groupOwner, now: now.value.getTime() })) {
     items.push({ label: "撤回", danger: true, action: () => void recallMessage(message) });
   }
   if (canHide.value && online.value && canHideMessage(message)) {
     const forEveryone =
-      canDeleteForEveryone.value && canDeleteMessageForEveryone(message, { currentUserId: currentUserId.value, groupOwner });
+      !transfer.value && canDeleteForEveryone.value && canDeleteMessageForEveryone(message, { currentUserId: currentUserId.value, groupOwner });
     items.push({ label: "删除", danger: true, action: () => deleteMessage(message.id, forEveryone) });
   }
   return items;

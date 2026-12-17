@@ -125,7 +125,7 @@
     // 网络代理（v3.2.5）。
     network: { proxyMode: "none", effectiveProxy: null, serverUrl: "https://cloud.example.test", ...(seed.network ?? {}) },
     updater: {
-      revision: 0, phase: "idle", release: null, currentVersion: "3.2.20",
+      revision: 0, phase: "idle", release: null, currentVersion: "3.2.21",
       serverUrl: "https://updates.example.test", secureTransport: true, platformSupported: true,
       lastCheckAt: null, downloadedBytes: 0, error: null, ...(seed.updater ?? {})
     },
@@ -280,10 +280,11 @@
       pins: [],
       favorites: [],
       digest: { items: [], totalMessages: 0, totalConversations: 0, popup: false },
-      preferences: { notificationEnabled: true, soundEnabled: true, showContent: false },
+      preferences: { notificationEnabled: true, soundEnabled: true, showContent: false, openInMain: false },
       contacts,
       conversations: [
         conversation("public-lobby", "channel", "公共大厅"),
+        conversation("c-transfer", "transfer", "文件传输助手", { memberCount: 1 }),
         conversation("c-alice", "direct", "爱丽丝", { peer: contacts[0], memberCount: 2, unreadCount: 2, lastReadMsgId: 1 })
       ],
       members: {},
@@ -516,7 +517,7 @@
         fileCount: files.length, usedBytes: files.reduce((sum, item) => sum + item.size, 0), quotaBytes: drive.quotaBytes, version: drive.version
       };
     };
-    if (pathname === "drive/spaces") return ok(["personal", ...chat.conversations.map(item => item.id)].map(spaceOf));
+    if (pathname === "drive/spaces") return ok(["personal", ...chat.conversations.filter(item => item.kind !== "transfer").map(item => item.id)].map(spaceOf));
     const key = parts[2];
     const rest = parts.slice(3);
     const route = `${method} ${rest[0]}${rest[1] && rest[0] !== "nodes" ? `/${rest[1]}` : ""}`;
@@ -1596,7 +1597,7 @@
     }),
     cloud_test_connection: () => ({
       status: "ok",
-      version: "3.2.20",
+      version: "3.2.21",
       schemaVersion: "3.0.0",
       syncFeatures: ["task.reminderOffsets", "recurring.repeatOptions", "time.sessions", "task.note"],
       authFeatures: ["auth.qr"]
@@ -1875,7 +1876,7 @@
     list_backups: () => ({ backups: [], dir: "" }),
     create_backup_now: () => null,
     open_backup_dir: () => null,
-    "plugin:app|version": () => "3.2.20",
+    "plugin:app|version": () => "3.2.21",
     "plugin:app|name": () => "任务提醒",
     "plugin:event|listen": ({ event, handler }) => {
       const list = listeners.get(event) ?? [];
@@ -1904,7 +1905,7 @@
     admin_list_releases: () => state.releases,
     admin_pick_release_file: () => ({
       path: "/mock/任务提醒_3.2.5_x64_zh-CN.msi",
-      fileName: "任务提醒_3.2.20_x64_zh-CN.msi", fileSize: 2048, guessedVersion: "3.2.20"
+      fileName: "任务提醒_3.2.21_x64_zh-CN.msi", fileSize: 2048, guessedVersion: "3.2.21"
     }),
     admin_upload_release: ({ upload }) => {
       const release = {
@@ -1928,6 +1929,11 @@
     chat_check_availability: () => ({ enabled: chat.enabled, features: chat.features, fileLimits: chat.fileLimits }),
     chat_send_typing: () => null,
     open_standalone: () => null,
+    standalone_pinned: () => Boolean(state.standalonePinned),
+    set_standalone_pinned: ({ pinned }) => {
+      state.standalonePinned = pinned;
+      return pinned;
+    },
     main_window_pong: () => null,
     chat_preview_image: () => Uint8Array.from(atob(PNG_BASE64), char => char.charCodeAt(0)).buffer,
     chat_pick_files: () => chat.pickFiles,

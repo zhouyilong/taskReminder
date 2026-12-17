@@ -8,7 +8,7 @@
             <span v-if="space.key === firstShared" class="drv-rail-title">会话微盘</span>
             <button type="button" class="drv-space" :class="{ 'is-active': space.key === currentKey }" :title="space.name" @click="open(space.key)">
               <span v-if="space.key === PERSONAL_KEY" class="drv-space-icon tone-blue"><Ico :d="ICONS.user" :size="15" /></span>
-              <ChatAvatar v-else class="is-small" :name="space.name" :avatar="space.avatar" :channel="space.conversationKind === 'channel'" />
+              <ChatAvatar v-else class="is-small" :name="space.name" :avatar="space.avatar" :kind="space.conversationKind" />
               <span class="drv-name">{{ space.name }}</span>
               <span v-if="space.fileCount" class="drv-faint">{{ space.fileCount }}</span>
             </button>

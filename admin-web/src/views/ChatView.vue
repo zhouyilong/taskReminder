@@ -54,7 +54,7 @@
             <header class="chat-main-header">
               <span class="cell-title">{{ conversationTitle(activeConversation) }}</span>
               <span class="muted">
-                {{ kindLabel(activeConversation.kind) }}<template v-if="activeConversation.kind !== 'direct'"> · {{ activeConversation.memberCount }} 人</template>
+                {{ kindLabel(activeConversation.kind) }}<template v-if="activeConversation.kind === 'group' || activeConversation.kind === 'channel'"> · {{ activeConversation.memberCount }} 人</template>
               </span>
               <span class="mono faint chat-id" :title="activeConversation.id">{{ activeConversation.id }}</span>
             </header>
@@ -320,7 +320,13 @@ const streamDetail = computed(() => {
   return streamError.value || streamChip.value.label;
 });
 
-const kindLabel = (kind: ChatConversationKind) => (kind === "direct" ? "私聊" : kind === "channel" ? "公共频道" : "群聊");
+const KIND_LABELS: Record<ChatConversationKind, string> = {
+  direct: "私聊",
+  group: "群聊",
+  channel: "公共频道",
+  transfer: "只有自己"
+};
+const kindLabel = (kind: ChatConversationKind) => KIND_LABELS[kind] ?? "会话";
 
 const scrollToBottom = async () => {
   await nextTick();

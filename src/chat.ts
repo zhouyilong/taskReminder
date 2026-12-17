@@ -220,6 +220,7 @@ export const conversationPreview = (conversation: ChatConversation, currentUserI
   if (message.recalledAt) return recallNotice(message, currentUserId);
   if (message.msgType === "system") return oneLine(message.content);
   const text = messageSummary(message);
+  if (conversation.kind === "transfer") return text;
   if (message.senderId === currentUserId) return `我：${text}`;
   return conversation.kind === "direct" ? text : `${message.senderName}：${text}`;
 };

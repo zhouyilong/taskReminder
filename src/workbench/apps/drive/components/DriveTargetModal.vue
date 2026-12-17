@@ -143,7 +143,8 @@ const create = () =>
 const confirm = () =>
   run(async () => {
     await props.submit(key.value, folderId.value);
-    if (!props.fixed) rememberTarget(key.value);
+    // 默认的会话没有微盘（文件传输助手）时只能存到我的微盘，不算用户改了习惯。
+    if (!props.fixed && state.spaces.some(space => space.key === props.initialKey)) rememberTarget(key.value);
     emit("done", key.value);
     emit("close");
   });

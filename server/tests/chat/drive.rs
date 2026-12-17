@@ -121,7 +121,7 @@ impl Chat {
         .id
     }
 
-    async fn file_message(
+    pub(super) async fn file_message(
         &self,
         who: &Account,
         conversation: &str,

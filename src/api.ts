@@ -99,6 +99,14 @@ export const api = {
   async openStandalone(appKey: string | null, conversationId: string | null = null): Promise<void> {
     return invoke("open_standalone", { appKey, conversationId });
   },
+  /** 当前独立窗口是否锚定（v3.2.21）。 */
+  async standalonePinned(): Promise<boolean> {
+    return invoke("standalone_pinned");
+  },
+  /** 锚定（置顶，仍可拖动）或取消，下次打开时保持。 */
+  async setStandalonePinned(pinned: boolean): Promise<boolean> {
+    return invoke("set_standalone_pinned", { pinned });
+  },
   async getUpdaterStatus(): Promise<UpdaterSnapshot> {
     return invoke("get_updater_status");
   },
