@@ -275,7 +275,7 @@ export interface ApiErrorBody {
 }
 
 // ---------- 在线聊天（v3.2.5 后台聊天页，与 task_reminder_core::chat 一致） ----------
-export type ChatConversationKind = "direct" | "group" | "channel";
+export type ChatConversationKind = "direct" | "group" | "channel" | "transfer";
 export type ChatMessageType = "text" | "system" | "image" | "file";
 
 /** 图片 / 文件消息的附件（v3.2.6）。 */

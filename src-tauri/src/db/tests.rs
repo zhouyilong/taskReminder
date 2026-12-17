@@ -1100,6 +1100,7 @@ fn chat_preferences_default_on_and_survive_saving_settings() {
         notification_enabled: false,
         sound_enabled: true,
         show_content: true,
+        open_in_main: true,
     };
     db.save_chat_preferences(prefs).unwrap();
     let settings = db.load_settings().unwrap();

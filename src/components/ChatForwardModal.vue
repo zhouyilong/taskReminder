@@ -11,7 +11,7 @@
         :class="{ active: target.id === recipientId }"
         @click="recipientId = target.id"
       >
-        <ChatAvatar class="is-small" :name="target.name" :avatar="conversationAvatar(target)" :channel="target.kind === 'channel'" />
+        <ChatAvatar class="is-small" :name="target.name" :avatar="conversationAvatar(target)" :kind="target.kind" />
         <span class="chat-item-name">{{ target.name }}</span>
       </button>
       <div v-if="!recipients.length" class="chat-hint">没有可转发的会话</div>

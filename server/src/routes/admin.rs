@@ -471,6 +471,7 @@ pub async fn delete_user(
     // 物品收纳（v3.2.9）：删除个人空间，他管理的家庭转给最早加入的成员（没有成员则解散）。
     crate::routes::inventory::handle_user_deleted(&mut tx, &target_id).await?;
     crate::routes::reading::handle_user_deleted(&mut tx, &target_id).await?;
+    crate::routes::chat::delete_transfer(&mut tx, &target_id).await?;
     let avatar: Option<String> =
         sqlx::query_scalar("SELECT avatar_sha256 FROM users WHERE id = ? FOR UPDATE")
             .bind(&target_id)

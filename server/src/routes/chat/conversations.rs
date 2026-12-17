@@ -10,10 +10,10 @@ use axum::{
 use chrono::NaiveDateTime;
 use sqlx::{MySqlConnection, QueryBuilder, Row};
 use task_reminder_core::chat::{
-    direct_key, normalize_group_name, AddChatMembersRequest, ChatContact, ChatConversationChange,
-    ChatConversationDetail, ChatConversationKind, ChatConversationSummary, ChatEventPayload,
-    ChatMember, ChatMemberRole, ChatMessageType, CreateGroupChatRequest, OpenDirectChatRequest,
-    UpdateChatConversationRequest, MAX_GROUP_MEMBERS,
+    direct_key, normalize_group_name, transfer_key, AddChatMembersRequest, ChatContact,
+    ChatConversationChange, ChatConversationDetail, ChatConversationKind, ChatConversationSummary,
+    ChatEventPayload, ChatMember, ChatMemberRole, ChatMessageType, CreateGroupChatRequest,
+    OpenDirectChatRequest, UpdateChatConversationRequest, MAX_GROUP_MEMBERS, TRANSFER_NAME,
 };
 use uuid::Uuid;
 
@@ -317,7 +317,58 @@ pub async fn list_conversations(
     State(state): State<AppState>,
     ChatUser(auth): ChatUser,
 ) -> ServerResult<Json<Vec<ChatConversationSummary>>> {
+    ensure_transfer(&state, &auth.user_id).await?;
     Ok(Json(load_summaries(&state, &auth.user_id, None).await?))
+}
+
+/// 文件传输助手（v3.2.21）：每个账号一个，第一次取会话列表时创建。
+async fn ensure_transfer(state: &AppState, user_id: &str) -> ServerResult<()> {
+    let key = transfer_key(user_id);
+    let exists = sqlx::query(
+        "SELECT 1 FROM chat_conversations c
+         INNER JOIN chat_members m ON m.conversation_id = c.id AND m.user_id = ?
+         WHERE c.direct_key = ?",
+    )
+    .bind(user_id)
+    .bind(&key)
+    .fetch_optional(&state.pool)
+    .await?
+    .is_some();
+    if exists {
+        return Ok(());
+    }
+    let now = now_utc();
+    let mut tx = state.pool.begin().await?;
+    // 几台设备同时首次打开时由唯一键保证只有一个。
+    sqlx::query(
+        "INSERT IGNORE INTO chat_conversations (id, kind, name, direct_key, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?)",
+    )
+    .bind(Uuid::new_v4().to_string())
+    .bind(ChatConversationKind::Transfer.as_str())
+    .bind(TRANSFER_NAME)
+    .bind(&key)
+    .bind(now)
+    .bind(now)
+    .execute(&mut *tx)
+    .await?;
+    let id: String =
+        sqlx::query_scalar("SELECT id FROM chat_conversations WHERE direct_key = ? FOR UPDATE")
+            .bind(&key)
+            .fetch_one(&mut *tx)
+            .await?;
+    add_member_row(&mut tx, &id, user_id, "member", 0).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// 删除账号时一并删除他的文件传输助手；消息随会话级联删除，文件由“清理未引用文件”回收。
+pub(crate) async fn delete_transfer(conn: &mut MySqlConnection, user_id: &str) -> ServerResult<()> {
+    sqlx::query("DELETE FROM chat_conversations WHERE direct_key = ?")
+        .bind(transfer_key(user_id))
+        .execute(&mut *conn)
+        .await?;
+    Ok(())
 }
 
 pub async fn get_conversation(

@@ -23,6 +23,13 @@
           </span>
         </label>
         <label class="chat-settings-row">
+          <input type="checkbox" :checked="preferences.openInMain" @change="toggle('openInMain')" />
+          <span class="chat-settings-text">
+            从提醒打开聊天时使用主窗口
+            <span class="field-hint">不勾选时，点提醒框里的消息或闪动的托盘图标会打开独立聊天窗口</span>
+          </span>
+        </label>
+        <label class="chat-settings-row">
           <input type="checkbox" :checked="preferences.soundEnabled" @change="toggle('soundEnabled')" />
           <span class="chat-settings-text">
             新消息提示音

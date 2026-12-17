@@ -90,7 +90,7 @@ const autoRetried = new Set<string>();
 const drafts = reactive<Record<string, string>>({});
 const replies = reactive<Record<string, ChatReplyPreview | null>>({});
 const details = reactive<Record<string, ChatConversationDetail>>({});
-const preferences = ref<ChatPreferences>({ notificationEnabled: true, soundEnabled: true, showContent: false });
+const preferences = ref<ChatPreferences>({ notificationEnabled: true, soundEnabled: true, showContent: false, openInMain: false });
 const createGroupOpen = ref(false);
 const groupInfoId = ref<string | null>(null);
 /** v3.2.16：本人头像（通讯录不含自己，单独读取）。 */

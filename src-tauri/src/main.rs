@@ -66,6 +66,8 @@ fn main() {
         .on_window_event(windows::handle_window_event)
         .invoke_handler(tauri::generate_handler![
             windows::standalone::open_standalone,
+            windows::standalone::standalone_pinned,
+            windows::standalone::set_standalone_pinned,
             windows::main_window::main_window_pong,
             tasks::list_active_tasks,
             tasks::list_completed_tasks,

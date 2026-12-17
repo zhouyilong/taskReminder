@@ -400,7 +400,8 @@ pub async fn hide_messages(
 ) -> ServerResult<Json<HideChatMessagesResponse>> {
     let access = require_access(&state, &auth.user_id, &id).await?;
     let ids = normalize_hide_ids(&payload.message_ids).map_err(ServerError::BadRequest)?;
-    if payload.for_everyone {
+    // 文件传输助手里没有别人，删除就是真的删除，不留隐藏记录占空间（v3.2.21）。
+    if payload.for_everyone || access.kind == ChatConversationKind::Transfer {
         delete_for_everyone(&state, &auth.user_id, &access, &ids).await?;
         return Ok(Json(HideChatMessagesResponse {
             conversation_id: access.id,
@@ -509,7 +510,12 @@ async fn delete_for_everyone(
         .build()
         .execute(&mut *tx)
         .await?;
-    let unfavorited = super::favorites::remove_deleted(&mut tx, &found).await?;
+    // 文件传输助手里删的是自己的消息，自己的收藏与其他会话一样保留快照。
+    let unfavorited = if access.kind == ChatConversationKind::Transfer {
+        Vec::new()
+    } else {
+        super::favorites::remove_deleted(&mut tx, &found).await?
+    };
     sqlx::query(
         "UPDATE chat_conversations
          SET last_message_id = (SELECT MAX(m.id) FROM chat_messages m WHERE m.conversation_id = ?)
@@ -566,6 +572,9 @@ pub async fn clear_conversation(
     .fetch_one(&state.pool)
     .await?;
     let cleared_before_id: i64 = row.try_get("cleared_before_id")?;
+    if access.kind == ChatConversationKind::Transfer {
+        delete_cleared(&state, &access.id, cleared_before_id).await?;
+    }
     // 清空水位以前的单条删除记录已经没有意义。
     sqlx::query(
         "DELETE FROM chat_message_hidden
@@ -595,6 +604,26 @@ pub async fn clear_conversation(
         conversation_id: access.id,
         cleared_before_id,
     }))
+}
+
+/// 清空文件传输助手：没有别人还看得到这些消息，直接删除（v3.2.21）。
+async fn delete_cleared(state: &AppState, conversation_id: &str, upto: i64) -> ServerResult<()> {
+    let mut tx = state.pool.begin().await?;
+    lock_conversation(&mut tx, conversation_id).await?;
+    sqlx::query("DELETE FROM chat_messages WHERE conversation_id = ? AND id <= ?")
+        .bind(conversation_id)
+        .bind(upto)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(
+        "UPDATE chat_conversations SET last_message_id = NULL WHERE id = ? AND last_message_id <= ?",
+    )
+    .bind(conversation_id)
+    .bind(upto)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(())
 }
 
 async fn find_by_client_id<'e, E>(

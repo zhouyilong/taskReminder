@@ -26,7 +26,7 @@ use crate::chat_alert::{
 use crate::errors::AppError;
 use crate::scheduler;
 use crate::state::AppState;
-use crate::windows::standalone::{focus_chat, CHAT_LABEL};
+use crate::windows::standalone::{focus_chat, open_standalone, CHAT_LABEL};
 
 /// 转发给前端的聊天事件（载荷即 `ChatEventPayload`）。
 pub const CHAT_EVENT: &str = "chat-event";
@@ -52,6 +52,9 @@ pub struct ChatPreferences {
     /// 弹出提醒与系统通知里是否显示消息内容（v3.2.19），默认只提示有新消息。
     #[serde(default)]
     pub show_content: bool,
+    /// 从新消息提醒打开聊天时用主窗口（v3.2.21），默认打开独立聊天窗口。
+    #[serde(default)]
+    pub open_in_main: bool,
 }
 
 /// 服务端的聊天能力（v3.2.4）：是否开启聊天，以及支持的扩展（删除、搜索）。
@@ -70,6 +73,7 @@ impl Default for ChatPreferences {
             notification_enabled: true,
             sound_enabled: true,
             show_content: false,
+            open_in_main: false,
         }
     }
 }
@@ -155,19 +159,54 @@ fn alert_for(payload: &ChatEventPayload, ctx: &AlertContext<'_>) -> Option<ChatA
     })
 }
 
-/// 打开聊天中的某个会话（v3.2.4）：来自“新消息”卡片、闪动的托盘图标。
-/// 收起卡片、停止闪动，优先复用独立聊天窗口。
+/// 要打开的会话（不指定时为最新的新消息），并收起卡片、停止闪动。
+fn take_alert_target(state: &AppState, app: &AppHandle, id: Option<String>) -> Option<String> {
+    let alerts = state.sync.chat_alerts();
+    let target = id.or_else(|| alerts.latest_conversation());
+    alerts.clear();
+    alerts.publish(app);
+    target
+}
+
+fn open_in_main(app: &AppHandle, target: Option<String>) {
+    crate::tray::show_main(app);
+    let _ = app.emit_to("main", CHAT_OPEN_EVENT, target);
+}
+
+/// 查看新消息（v3.2.4）：来自“新消息”卡片、闪动的托盘图标。
+/// 默认打开独立聊天窗口，聊天设置里可以改为主窗口（v3.2.21）。
 pub fn open_chat_from_alert(app: &AppHandle, conversation_id: Option<String>) {
     let Some(state) = app.try_state::<AppState>() else {
         return;
     };
-    let alerts = state.sync.chat_alerts();
-    let target = conversation_id.or_else(|| alerts.latest_conversation());
-    alerts.clear();
-    alerts.publish(app);
+    let target = take_alert_target(&state, app, conversation_id);
+    if state
+        .sync
+        .chat_preferences()
+        .unwrap_or_default()
+        .open_in_main
+    {
+        open_in_main(app, target);
+        return;
+    }
+    // 调用方可能在主线程（托盘、同步命令），建窗口要放到别的线程。
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Err(err) = open_standalone(app.clone(), None, target.clone()).await {
+            eprintln!("[chat] 打开独立聊天窗口失败，改用主窗口: {err}");
+            open_in_main(&app, target);
+        }
+    });
+}
+
+/// 快捷键呼出聊天：有独立聊天窗口时用它，没有时用主窗口。
+fn open_chat_from_shortcut(app: &AppHandle) {
+    let Some(state) = app.try_state::<AppState>() else {
+        return;
+    };
+    let target = take_alert_target(&state, app, None);
     if !focus_chat(app, target.as_deref()) {
-        crate::tray::show_main(app);
-        let _ = app.emit_to("main", CHAT_OPEN_EVENT, target);
+        open_in_main(app, target);
     }
 }
 
@@ -214,14 +253,14 @@ pub fn toggle_chat(app: &AppHandle) {
                 let _ = window.hide();
             }
         } else {
-            open_chat_from_alert(app, None);
+            open_chat_from_shortcut(app);
         }
         return;
     }
     if in_front("main") {
         let _ = app.emit_to("main", CHAT_SHORTCUT_EVENT, ());
     } else {
-        open_chat_from_alert(app, None);
+        open_chat_from_shortcut(app);
     }
 }
 

@@ -1,8 +1,11 @@
 //! 本机设备级设置的读写（始终存于主库 `taskreminder.db`，不受云端账号业务库切换影响）。
 
+use std::collections::BTreeMap;
+
 use super::*;
 use crate::cloud::ChatPreferences;
 use crate::models::LocalApiConfig;
+use crate::windows::standalone::StandaloneState;
 
 pub(super) fn normalize_sticky_note_opacity(opacity: Option<f64>) -> f64 {
     let value = opacity.filter(|v| v.is_finite()).unwrap_or(1.0);
@@ -43,6 +46,29 @@ impl DbManager {
             [json],
         )?;
         Ok(state)
+    }
+
+    /// 各独立窗口的锚定、位置与大小（v3.2.21，本机设置），键为窗口标签。读不懂的内容按没有保存过处理。
+    pub fn standalone_windows(&self) -> Result<BTreeMap<String, StandaloneState>, AppError> {
+        let value = self.settings_text("standalone_windows")?;
+        Ok(serde_json::from_str(&value).unwrap_or_default())
+    }
+
+    /// 读取、修改并保存一个独立窗口的状态，返回修改后的状态。
+    pub fn update_standalone_window(
+        &self,
+        label: &str,
+        change: impl FnOnce(&mut StandaloneState),
+    ) -> Result<StandaloneState, AppError> {
+        let mut all = self.standalone_windows()?;
+        let state = all.entry(label.to_string()).or_default();
+        let before = *state;
+        change(state);
+        let after = *state;
+        if after != before {
+            self.save_settings_json("standalone_windows", &all)?;
+        }
+        Ok(after)
     }
 
     fn settings_text(&self, column: &str) -> Result<String, AppError> {
@@ -232,7 +258,8 @@ impl DbManager {
         let conn = self.get_settings_conn()?;
         let prefs = conn
             .query_row(
-                "SELECT chat_notification_enabled, chat_sound_enabled, chat_show_content
+                "SELECT chat_notification_enabled, chat_sound_enabled, chat_show_content,
+                        chat_open_in_main
                  FROM settings WHERE id = 1",
                 [],
                 |row| {
@@ -240,6 +267,7 @@ impl DbManager {
                         notification_enabled: row.get(0)?,
                         sound_enabled: row.get(1)?,
                         show_content: row.get(2)?,
+                        open_in_main: row.get(3)?,
                     })
                 },
             )
@@ -251,12 +279,14 @@ impl DbManager {
         let conn = self.get_settings_conn()?;
         conn.execute(
             "UPDATE settings
-             SET chat_notification_enabled = ?, chat_sound_enabled = ?, chat_show_content = ?
+             SET chat_notification_enabled = ?, chat_sound_enabled = ?, chat_show_content = ?,
+                 chat_open_in_main = ?
              WHERE id = 1",
             params![
                 prefs.notification_enabled,
                 prefs.sound_enabled,
-                prefs.show_content
+                prefs.show_content,
+                prefs.open_in_main
             ],
         )?;
         Ok(())

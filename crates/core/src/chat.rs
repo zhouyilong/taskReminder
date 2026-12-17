@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 /// 内置全员频道的固定 ID 与名称。
 pub const PUBLIC_LOBBY_ID: &str = "public-lobby";
 pub const PUBLIC_LOBBY_NAME: &str = "公共大厅";
+/// 文件传输助手的会话名称（v3.2.21）。
+pub const TRANSFER_NAME: &str = "文件传输助手";
 /// 单条消息最大字符数。
 pub const MAX_MESSAGE_CHARS: usize = 4000;
 /// 群名称最大字符数。
@@ -91,6 +93,9 @@ pub enum ChatConversationKind {
     Direct,
     Group,
     Channel,
+    /// v3.2.21：文件传输助手，只有本人一个成员，在自己的设备之间传文字和文件。
+    /// 旧客户端按未知类型处理，仍能正常收发。
+    Transfer,
     #[serde(other)]
     Unknown,
 }
@@ -101,6 +106,7 @@ impl ChatConversationKind {
             Self::Direct => "direct",
             Self::Group => "group",
             Self::Channel => "channel",
+            Self::Transfer => "transfer",
             Self::Unknown => "unknown",
         }
     }
@@ -110,6 +116,7 @@ impl ChatConversationKind {
             "direct" => Self::Direct,
             "group" => Self::Group,
             "channel" => Self::Channel,
+            "transfer" => Self::Transfer,
             _ => Self::Unknown,
         }
     }
@@ -725,6 +732,11 @@ pub fn direct_key(a: &str, b: &str) -> String {
     format!("{}:{}", low, high)
 }
 
+/// 文件传输助手的唯一键（v3.2.21），与私聊共用 `direct_key` 列，每个账号只有一个。
+pub fn transfer_key(user_id: &str) -> String {
+    format!("transfer:{}", user_id)
+}
+
 /// 校验并规范化消息正文：保留行首缩进，去掉首尾空行与行尾空白。
 pub fn normalize_message_content(raw: &str) -> Result<String, String> {
     let content = raw.trim_end().trim_start_matches(['\r', '\n']);
@@ -865,6 +877,15 @@ mod tests {
     fn direct_key_is_order_independent() {
         assert_eq!(direct_key("b", "a"), "a:b");
         assert_eq!(direct_key("a", "b"), "a:b");
+    }
+
+    #[test]
+    fn transfer_kind_round_trips_and_its_key_fits_the_column() {
+        let kind = ChatConversationKind::Transfer;
+        assert_eq!(ChatConversationKind::parse(kind.as_str()), kind);
+        assert_eq!(serde_json::to_string(&kind).unwrap(), "\"transfer\"");
+        // chat_conversations.direct_key 为 VARCHAR(80)，账号 ID 最长 36。
+        assert!(transfer_key(&"a".repeat(36)).len() <= 80);
     }
 
     #[test]

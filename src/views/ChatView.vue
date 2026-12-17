@@ -6,6 +6,7 @@
       <button v-if="available" type="button" class="button secondary chat-settings-btn" title="新消息提醒、提示音与特效" @click="settingsOpen = true">
         聊天设置
       </button>
+      <WindowPinButton v-if="standalone" />
       <button v-if="!standalone" type="button" class="button secondary chat-popout" title="在独立窗口打开聊天" @click="popout">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M10 5H5v14h14v-5" /></svg>
         独立窗口
@@ -49,7 +50,7 @@
               @click="openConversation(item.id)"
               @contextmenu.prevent.stop="openItemMenu($event, item)"
             >
-              <ChatAvatar :name="item.name" :avatar="conversationAvatar(item)" :channel="item.kind === 'channel'">
+              <ChatAvatar :name="item.name" :avatar="conversationAvatar(item)" :kind="item.kind">
                 <span v-if="item.kind === 'direct'" class="chat-dot is-corner" :class="{ 'is-online': item.peer?.online }"></span>
                 <span v-if="item.unreadCount" class="chat-unread is-corner" :class="{ 'is-muted': item.muted }">{{ formatUnread(item.unreadCount) }}</span>
               </ChatAvatar>
@@ -101,7 +102,7 @@
               @click="openConversation(item.id)"
               @contextmenu.prevent.stop="openItemMenu($event, item)"
             >
-              <ChatAvatar :name="item.name" :avatar="conversationAvatar(item)" :channel="item.kind === 'channel'">
+              <ChatAvatar :name="item.name" :avatar="conversationAvatar(item)" :kind="item.kind">
                 <span v-if="item.kind === 'direct'" class="chat-dot is-corner" :class="{ 'is-online': item.peer?.online }"></span>
               </ChatAvatar>
               <span class="chat-item-body">
@@ -167,6 +168,7 @@ import ChatAvatar from "../components/ChatAvatar.vue";
 import ChatFavoritesModal from "../components/ChatFavoritesModal.vue";
 import ChatSettingsModal from "../components/ChatSettingsModal.vue";
 import ChatThread from "../components/ChatThread.vue";
+import WindowPinButton from "../components/WindowPinButton.vue";
 import { safeStorage } from "../safeStorage";
 import { conversationPreview, displayName, formatListTime, formatUnread, matchesKeyword } from "../chat";
 import { errorMessage } from "../format";
@@ -288,7 +290,9 @@ const openItemMenu = (event: MouseEvent, item: ChatConversation) => {
     ...(canPinConversation.value
       ? [{ label: item.pinnedAt ? "取消置顶" : "置顶", action: () => run(setPinned(item.id, !item.pinnedAt)) }]
       : []),
-    { label: item.muted ? "取消免打扰" : "免打扰", action: () => run(setMuted(item.id, !item.muted)) }
+    ...(item.kind === "transfer"
+      ? []
+      : [{ label: item.muted ? "取消免打扰" : "免打扰", action: () => run(setMuted(item.id, !item.muted)) }])
   ]);
 };
 const handleViewShortcut = (event: Event) => {

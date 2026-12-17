@@ -15,7 +15,7 @@
           @click="targetId = item.id"
         >
           <span class="drv-name">{{ item.name }}</span>
-          <span class="drv-faint">{{ item.kind === "direct" ? "私聊" : item.kind === "group" ? `${item.memberCount} 人` : "公共" }}</span>
+          <span class="drv-faint">{{ kindLabel(item) }}</span>
         </button>
         <p v-if="!visible.length" class="drv-hint">{{ loading ? "正在加载…" : "没有匹配的会话" }}</p>
       </div>
@@ -53,6 +53,11 @@ const busy = ref(false);
 const sent = ref(0);
 const error = ref("");
 
+const kindLabel = (item: ChatConversation) => {
+  if (item.kind === "direct") return "私聊";
+  if (item.kind === "transfer") return "自己";
+  return item.kind === "group" ? `${item.memberCount} 人` : "公共";
+};
 // 对方账号已删除的私聊不能发送。
 const usable = computed(() => conversations.value.filter(item => item.kind !== "direct" || item.peer));
 const visible = computed(() => usable.value.filter(item => matchesKeyword(keyword.value, item.name, item.peer?.username)));
