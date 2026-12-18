@@ -29,8 +29,8 @@ pub const MCP_PROTOCOL_VERSIONS: [&str; 4] =
     ["2025-06-18", "2025-11-25", "2025-03-26", "2024-11-05"];
 const HEALTH_PATH: &str = "/api/v1/health";
 
-const MCP_INSTRUCTIONS: &str = "任务提醒（桌面应用）的待办与循环提醒。时间一律为用户本地时间 \
-YYYY-MM-DDTHH:mm:ss。回答“今天 / 这周要做什么”用 get_agenda；新建前可用 list_labels 沿用已有标签和项目；\
+const MCP_INSTRUCTIONS: &str = "任务提醒（桌面应用）的待办、记事便签与循环提醒。时间一律为用户本地时间 \
+YYYY-MM-DDTHH:mm:ss。记事便签（isNote）不是待办，list_tasks 默认不列出。回答“今天 / 这周要做什么”用 get_agenda；新建前可用 list_labels 沿用已有标签和项目；\
 修改时带上读取到的 updatedAt 作为 expectedUpdatedAt；删除前先向用户确认（删除的内容进回收站，可恢复）。";
 
 /// 一次调用的记录（设置页“最近调用”）。

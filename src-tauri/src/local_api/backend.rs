@@ -87,6 +87,12 @@ impl Backend for TauriBackend {
         Ok(())
     }
 
+    fn set_note(&self, id: &str, is_note: bool) -> ToolResult<()> {
+        tasks::set_task_note_via_app(&self.app, self.state().inner(), id, is_note)
+            .map_err(internal)?;
+        Ok(())
+    }
+
     fn complete_task(&self, id: &str) -> ToolResult<()> {
         Ok(tasks::complete_task(
             self.app.clone(),
