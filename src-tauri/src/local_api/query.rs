@@ -117,6 +117,7 @@ fn strip_any<'a>(part: &'a str, prefixes: &[char]) -> Option<&'a str> {
 #[derive(Debug, Default)]
 pub struct TaskFilter {
     pub status: StatusFilter,
+    pub kind: KindFilter,
     pub query: Option<ParsedQuery>,
     pub tags: Vec<String>,
     pub project: Option<String>,
@@ -145,9 +146,37 @@ impl StatusFilter {
     }
 }
 
+/// 待办还是记事便签（v3.2.5）：默认只看待办，与界面的待办、今天、四象限一致。
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum KindFilter {
+    #[default]
+    Todo,
+    Note,
+    All,
+}
+
+impl KindFilter {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim() {
+            "" | "todo" => Some(Self::Todo),
+            "note" => Some(Self::Note),
+            "all" => Some(Self::All),
+            _ => None,
+        }
+    }
+
+    fn matches(self, task: &Task) -> bool {
+        match self {
+            Self::Todo => !task.is_note,
+            Self::Note => task.is_note,
+            Self::All => true,
+        }
+    }
+}
+
 impl TaskFilter {
     pub fn matches(&self, task: &Task) -> bool {
-        if task.deleted_at.is_some() {
+        if task.deleted_at.is_some() || !self.kind.matches(task) {
             return false;
         }
         let completed = task.status == TaskStatus::Completed;
@@ -231,6 +260,7 @@ pub fn task_json(task: &Task, with_note: bool) -> Value {
         "id": task.id,
         "description": task.description,
         "status": if task.status == TaskStatus::Completed { "completed" } else { "active" },
+        "isNote": task.is_note,
         "priority": task.priority,
         "priorityLabel": priority_label(task.priority),
         "urgent": task.urgent,
@@ -252,7 +282,8 @@ pub fn task_json(task: &Task, with_note: bool) -> Value {
     value
 }
 
-/// 循环提醒的接口输出：带可读的规则说明。
+/// 循环提醒的接口输出：带可读的规则说明、下一次提前提醒（v3.2.0，避开非工作日时是挪过之后的那天）
+/// 与临时提醒（v2.2.4）。
 pub fn recurring_json(task: &RecurringTask) -> Value {
     let options = task
         .repeat_options
@@ -279,6 +310,9 @@ pub fn recurring_json(task: &RecurringTask) -> Value {
         "endTime": task.end_time,
         "cronExpression": task.cron_expression,
         "repeatOptions": options,
+        "nextAdvanceAlert": next_advance_alert(task, time::now()),
+        "tempTrigger": task.temp_trigger,
+        "tempReplaces": task.temp_replaces,
         "lastTriggered": task.last_triggered,
         "updatedAt": task.updated_at,
     });
@@ -286,6 +320,107 @@ pub fn recurring_json(task: &RecurringTask) -> Value {
         value["deletedAt"] = json!(task.deleted_at);
     }
     value
+}
+
+/// `at` 是否就是临时提醒替代的那一次（这一次不提醒，也没有提前提醒），同 `recurrence::next_is_replaced`。
+fn is_replaced(task: &RecurringTask, at: NaiveDateTime) -> bool {
+    task.temp_trigger.is_some()
+        && task
+            .temp_replaces
+            .as_deref()
+            .and_then(time::parse_datetime_any)
+            .is_some_and(|replaced| replaced == at)
+}
+
+/// 第 `occurrence` 次触发对应的提前提醒时间（没有设置、本模式不支持或已暂停时为 None）。
+fn advance_for(task: &RecurringTask, occurrence: &str) -> Option<NaiveDateTime> {
+    let mut draft = task.clone();
+    draft.next_trigger = occurrence.to_string();
+    recurrence::advance_alert_time(&draft)
+}
+
+/// 从现在起的下一次提前提醒：`{ time, occurrence }`（occurrence 为它提前的那一次）；没有时为 null。
+/// 接下来那次的提前时间已经过去（或那次被临时提醒替代）时取再下一次的，同 `preview_recurring_advance`。
+pub fn next_advance_alert(task: &RecurringTask, now: NaiveDateTime) -> Value {
+    recurrence::advance_alert_time(task)
+        .and_then(|_| recurrence::upcoming_triggers(task, now + Duration::days(366 * 20), 3).ok())
+        .into_iter()
+        .flatten()
+        .filter(|occurrence| {
+            time::parse_datetime_any(occurrence).is_some_and(|at| !is_replaced(task, at))
+        })
+        .find_map(|occurrence| {
+            advance_for(task, &occurrence)
+                .filter(|at| *at > now)
+                .map(|at| json!({ "time": time::format_datetime(&at), "occurrence": occurrence }))
+        })
+        .unwrap_or(Value::Null)
+}
+
+/// 一条循环提醒在 `from`–`until` 之间的预计提醒，规则同 `ReminderScheduler`：
+/// - `regular` 常规触发；被临时提醒替代的那一次不算。
+/// - `advance` 提前提醒（v3.2.0；勾选避开非工作日时是挪过之后的那天，v3.2.22），只列现在以后的；
+///   `occurrence` 为它提前的那一次（可能在范围之后）。
+/// - `temp` 临时提醒（暂停时也会提醒），`replaces` 为它替代的那一次。
+pub fn recurring_occurrences(
+    task: &RecurringTask,
+    from: NaiveDateTime,
+    until: NaiveDateTime,
+    now: NaiveDateTime,
+) -> Vec<Value> {
+    if task.deleted_at.is_some() || !task.repeat_mode.is_known() {
+        return Vec::new();
+    }
+    let item = |kind: &str, at: &str| {
+        json!({
+            "time": at,
+            "kind": kind,
+            "recurringId": task.id,
+            "description": task.description,
+            "rule": describe_rule(task),
+        })
+    };
+    let mut result = Vec::new();
+    // 提前提醒最多提前 30 天（每年类、每隔几个月），要看到范围之后的触发。
+    let has_advance = recurrence::advance_alert_time(task).is_some();
+    let horizon = if has_advance {
+        until + Duration::days(31)
+    } else {
+        until
+    };
+    let occurrences = recurrence::upcoming_triggers(task, horizon, 60).unwrap_or_default();
+    for occurrence in &occurrences {
+        let Some(at) = time::parse_datetime_any(occurrence) else {
+            continue;
+        };
+        if is_replaced(task, at) {
+            continue;
+        }
+        if at >= from && at <= until {
+            result.push(item("regular", occurrence));
+        }
+        if !has_advance {
+            continue;
+        }
+        if let Some(advance) = advance_for(task, occurrence)
+            .filter(|advance| *advance >= from && *advance <= until && *advance >= now)
+        {
+            let mut value = item("advance", &time::format_datetime(&advance));
+            value["occurrence"] = json!(occurrence);
+            result.push(value);
+        }
+    }
+    if let Some(temp) = task
+        .temp_trigger
+        .as_deref()
+        .and_then(time::parse_datetime_any)
+        .filter(|at| *at >= from && *at <= until)
+    {
+        let mut value = item("temp", &time::format_datetime(&temp));
+        value["replaces"] = json!(task.temp_replaces);
+        result.push(value);
+    }
+    result
 }
 
 /// 周几位掩码转成 `[1, 3, 5]`（1 = 周一 … 7 = 周日）。
@@ -310,7 +445,8 @@ pub fn mask_of_weekdays(days: &[i64]) -> Option<i64> {
     (mask != 0).then_some(mask)
 }
 
-/// 日程（`get_agenda`）：范围内的待办与循环提醒预估，以及截至现在仍未完成的逾期待办。
+/// 日程（`get_agenda`）：范围内的待办与循环提醒预估（含提前提醒与临时提醒），以及截至现在仍未完成的
+/// 逾期待办。记事便签（v3.2.5）不是待办，不列入。
 pub fn agenda(
     tasks: &[Task],
     recurring: &[RecurringTask],
@@ -322,7 +458,9 @@ pub fn agenda(
     let until = from + Duration::days(days) - Duration::seconds(1);
     let mut active: Vec<Task> = tasks
         .iter()
-        .filter(|task| task.deleted_at.is_none() && task.status != TaskStatus::Completed)
+        .filter(|task| {
+            task.deleted_at.is_none() && task.status != TaskStatus::Completed && !task.is_note
+        })
         .cloned()
         .collect();
     sort_tasks(&mut active);
@@ -336,22 +474,10 @@ pub fn agenda(
         .filter(|task| anchor_time(task).is_some_and(|at| at >= from && at <= until))
         .map(|task| task_json(task, false))
         .collect();
-    let mut occurrences = Vec::new();
-    for task in recurring.iter().filter(|task| task.deleted_at.is_none()) {
-        let Ok(times) = recurrence::upcoming_triggers(task, until, 50) else {
-            continue;
-        };
-        for at in times {
-            if time::parse_datetime_any(&at).is_some_and(|value| value >= from) {
-                occurrences.push(json!({
-                    "time": at,
-                    "recurringId": task.id,
-                    "description": task.description,
-                    "rule": describe_rule(task),
-                }));
-            }
-        }
-    }
+    let mut occurrences: Vec<Value> = recurring
+        .iter()
+        .flat_map(|task| recurring_occurrences(task, from, until, now))
+        .collect();
     occurrences.sort_by(|a, b| a["time"].as_str().cmp(&b["time"].as_str()));
     json!({
         "from": time::format_datetime(&from),
@@ -363,19 +489,30 @@ pub fn agenda(
     })
 }
 
-/// 标签与项目，以及各自的未完成待办数量（标签另计循环提醒）。
+/// 标签与项目，以及各自的未完成待办数量（标签另计循环提醒；记事便签单独计数，v3.2.5）。
 pub fn labels(tasks: &[Task], recurring: &[RecurringTask]) -> Value {
-    let mut tags: BTreeMap<String, (usize, usize)> = BTreeMap::new();
-    let mut projects: BTreeMap<String, usize> = BTreeMap::new();
+    // 标签：(待办, 循环提醒, 记事)；项目：(待办, 记事)。
+    let mut tags: BTreeMap<String, (usize, usize, usize)> = BTreeMap::new();
+    let mut projects: BTreeMap<String, (usize, usize)> = BTreeMap::new();
     for task in tasks
         .iter()
         .filter(|task| task.deleted_at.is_none() && task.status != TaskStatus::Completed)
     {
         for tag in &task.tags {
-            tags.entry(tag.clone()).or_default().0 += 1;
+            let entry = tags.entry(tag.clone()).or_default();
+            if task.is_note {
+                entry.2 += 1;
+            } else {
+                entry.0 += 1;
+            }
         }
         if !task.project.is_empty() {
-            *projects.entry(task.project.clone()).or_default() += 1;
+            let entry = projects.entry(task.project.clone()).or_default();
+            if task.is_note {
+                entry.1 += 1;
+            } else {
+                entry.0 += 1;
+            }
         }
     }
     for task in recurring.iter().filter(|task| task.deleted_at.is_none()) {
@@ -386,11 +523,11 @@ pub fn labels(tasks: &[Task], recurring: &[RecurringTask]) -> Value {
     json!({
         "tags": tags
             .into_iter()
-            .map(|(name, (tasks, recurring))| json!({ "name": name, "activeTasks": tasks, "recurring": recurring }))
+            .map(|(name, (tasks, recurring, notes))| json!({ "name": name, "activeTasks": tasks, "recurring": recurring, "notes": notes }))
             .collect::<Vec<_>>(),
         "projects": projects
             .into_iter()
-            .map(|(name, count)| json!({ "name": name, "activeTasks": count }))
+            .map(|(name, (tasks, notes))| json!({ "name": name, "activeTasks": tasks, "notes": notes }))
             .collect::<Vec<_>>(),
     })
 }
@@ -430,7 +567,7 @@ pub fn merge_repeat_options(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kinds::TaskType;
+    use crate::kinds::{RepeatMode, TaskType};
 
     fn task(id: &str, description: &str) -> Task {
         Task {
@@ -458,6 +595,63 @@ mod tests {
 
     fn dt(value: &str) -> NaiveDateTime {
         time::parse_datetime_any(value).unwrap()
+    }
+
+    fn recurring(mode: RepeatMode, day: Option<i64>, options: Value, next: &str) -> RecurringTask {
+        let mut task = RecurringTask {
+            id: "r".to_string(),
+            description: "交房租".to_string(),
+            task_type: TaskType::Recurring,
+            status: TaskStatus::Pending,
+            created_at: "2026-01-01T00:00:00".to_string(),
+            completed_at: None,
+            reminder_time: None,
+            updated_at: None,
+            deleted_at: None,
+            interval_minutes: 60,
+            last_triggered: None,
+            next_trigger: String::new(),
+            is_paused: false,
+            start_time: None,
+            end_time: None,
+            repeat_mode: mode,
+            schedule_time: Some("09:00".to_string()),
+            schedule_weekday: None,
+            schedule_weekdays: None,
+            schedule_day: day,
+            cron_expression: None,
+            tags: Vec::new(),
+            ends_on: None,
+            remaining_count: None,
+            temp_trigger: None,
+            temp_replaces: None,
+            repeat_options: serde_json::from_value(options).unwrap(),
+        };
+        recurrence::sanitize_recurring_task(&mut task).unwrap();
+        task.next_trigger = next.to_string();
+        task
+    }
+
+    /// 每月 8 号 09:00，提前 1 天并避开非工作日。
+    fn rent(next: &str) -> RecurringTask {
+        recurring(
+            RepeatMode::Monthly,
+            Some(8),
+            json!({ "advanceDays": 1, "advanceWorkday": true }),
+            next,
+        )
+    }
+
+    fn kinds_and_times(items: &[Value]) -> Vec<(String, String)> {
+        items
+            .iter()
+            .map(|item| {
+                (
+                    item["kind"].as_str().unwrap().to_string(),
+                    item["time"].as_str().unwrap().to_string(),
+                )
+            })
+            .collect()
     }
 
     #[test]
@@ -542,6 +736,28 @@ mod tests {
     }
 
     #[test]
+    fn notes_are_listed_separately_from_todos() {
+        let todo = task("t", "待办");
+        let mut note = task("n", "记事");
+        note.is_note = true;
+        let todos = TaskFilter::default();
+        assert!(todos.matches(&todo) && !todos.matches(&note));
+        let notes = TaskFilter {
+            kind: KindFilter::Note,
+            ..TaskFilter::default()
+        };
+        assert!(notes.matches(&note) && !notes.matches(&todo));
+        let all = TaskFilter {
+            kind: KindFilter::All,
+            ..TaskFilter::default()
+        };
+        assert!(all.matches(&note) && all.matches(&todo));
+        assert_eq!(KindFilter::parse("note"), Some(KindFilter::Note));
+        assert_eq!(KindFilter::parse("记事"), None);
+        assert_eq!(task_json(&note, false)["isNote"], true);
+    }
+
+    #[test]
     fn weekday_masks_round_trip() {
         let mask = mask_of_weekdays(&[1, 3, 5]).unwrap();
         assert_eq!(weekdays_of_mask(Some(mask)), json!([1, 3, 5]));
@@ -557,8 +773,11 @@ mod tests {
         today.reminder_time = Some("2026-12-08T15:00:00".into());
         let mut later = task("l", "下周");
         later.due_at = Some("2026-12-15T09:00:00".into());
+        let mut note = task("n", "记事");
+        note.due_at = Some("2026-12-08T16:00:00".into());
+        note.is_note = true;
         let value = agenda(
-            &[overdue, today, later],
+            &[overdue, today, later, note],
             &[],
             NaiveDate::from_ymd_opt(2026, 12, 8).unwrap(),
             1,
@@ -578,14 +797,18 @@ mod tests {
         let mut done = task("d", "D");
         done.tags = vec!["工作".into()];
         done.status = TaskStatus::Completed;
-        let value = labels(&[a, done], &[]);
+        let mut note = task("n", "N");
+        note.tags = vec!["工作".into()];
+        note.project = "发布".into();
+        note.is_note = true;
+        let value = labels(&[a, done, note], &[]);
         assert_eq!(
             value["tags"][0],
-            json!({ "name": "工作", "activeTasks": 1, "recurring": 0 })
+            json!({ "name": "工作", "activeTasks": 1, "recurring": 0, "notes": 1 })
         );
         assert_eq!(
             value["projects"][0],
-            json!({ "name": "发布", "activeTasks": 1 })
+            json!({ "name": "发布", "activeTasks": 1, "notes": 1 })
         );
     }
 
@@ -602,6 +825,117 @@ mod tests {
         assert_eq!(
             Value::Object(merged),
             json!({ "future": 1, "workdayOnly": true })
+        );
+    }
+
+    #[test]
+    fn repeat_options_merge_sets_and_clears_advance_workday() {
+        let args = |value: Value| value.as_object().unwrap().clone();
+        let set = merge_repeat_options(
+            None,
+            &args(json!({ "advanceDays": 2, "advanceWorkday": true })),
+        );
+        assert_eq!(
+            Value::Object(set.clone()),
+            json!({ "advanceDays": 2, "advanceWorkday": true })
+        );
+        let base = RepeatOptions(set);
+        let kept = merge_repeat_options(Some(&base), &args(json!({ "advanceDays": 3 })));
+        assert_eq!(kept.get("advanceWorkday"), Some(&json!(true)));
+        let cleared = merge_repeat_options(Some(&base), &args(json!({ "advanceWorkday": null })));
+        assert_eq!(Value::Object(cleared), json!({ "advanceDays": 2 }));
+    }
+
+    #[test]
+    fn agenda_lists_advance_alerts_moved_to_a_workday() {
+        // 10 月 8 日的提醒提前 1 天是国庆假期，挪到 9 月 30 日。
+        let value = agenda(
+            &[],
+            &[rent("2026-10-08T09:00:00")],
+            NaiveDate::from_ymd_opt(2026, 9, 30).unwrap(),
+            1,
+            dt("2026-09-29T10:00"),
+        );
+        let items = value["recurringOccurrences"].as_array().unwrap();
+        assert_eq!(
+            kinds_and_times(items),
+            [("advance".to_string(), "2026-09-30T09:00:00".to_string())]
+        );
+        assert_eq!(items[0]["occurrence"], "2026-10-08T09:00:00");
+        assert_eq!(
+            items[0]["rule"],
+            "每月 8 日 09:00（提前 1 天，避开非工作日）"
+        );
+
+        // 范围同时包含提前提醒与原定那天；已经过去的提前提醒不再列出。
+        let task = rent("2026-10-08T09:00:00");
+        let week = recurring_occurrences(
+            &task,
+            dt("2026-09-30T00:00"),
+            dt("2026-10-08T23:59:59"),
+            dt("2026-09-29T10:00"),
+        );
+        assert_eq!(
+            kinds_and_times(&week),
+            [
+                ("regular".to_string(), "2026-10-08T09:00:00".to_string()),
+                ("advance".to_string(), "2026-09-30T09:00:00".to_string()),
+            ]
+        );
+        let later = recurring_occurrences(
+            &task,
+            dt("2026-09-30T00:00"),
+            dt("2026-10-08T23:59:59"),
+            dt("2026-09-30T10:00"),
+        );
+        assert_eq!(kinds_and_times(&later).len(), 1);
+    }
+
+    #[test]
+    fn agenda_follows_temporary_reminders() {
+        let mut task = recurring(RepeatMode::Daily, None, Value::Null, "2026-12-08T09:00:00");
+        task.temp_trigger = Some("2026-12-08T11:00:00".into());
+        task.temp_replaces = Some("2026-12-08T09:00:00".into());
+        let range = (dt("2026-12-08T00:00"), dt("2026-12-09T23:59:59"));
+        let now = dt("2026-12-08T08:00");
+        let items = recurring_occurrences(&task, range.0, range.1, now);
+        assert_eq!(
+            kinds_and_times(&items),
+            [
+                ("regular".to_string(), "2026-12-09T09:00:00".to_string()),
+                ("temp".to_string(), "2026-12-08T11:00:00".to_string()),
+            ]
+        );
+        assert_eq!(items[1]["replaces"], "2026-12-08T09:00:00");
+        // 暂停后只剩临时提醒。
+        task.is_paused = true;
+        assert_eq!(
+            kinds_and_times(&recurring_occurrences(&task, range.0, range.1, now)),
+            [("temp".to_string(), "2026-12-08T11:00:00".to_string())]
+        );
+    }
+
+    #[test]
+    fn next_advance_alert_skips_past_ones() {
+        let task = rent("2026-10-08T09:00:00");
+        assert_eq!(
+            next_advance_alert(&task, dt("2026-09-29T10:00")),
+            json!({ "time": "2026-09-30T09:00:00", "occurrence": "2026-10-08T09:00:00" })
+        );
+        // 10 月那次的提前提醒已过：取 11 月 8 日（周日）那次，提前 1 天是周六，挪到周五。
+        assert_eq!(
+            next_advance_alert(&task, dt("2026-10-01T10:00")),
+            json!({ "time": "2026-11-06T09:00:00", "occurrence": "2026-11-08T09:00:00" })
+        );
+        let plain = recurring(
+            RepeatMode::Monthly,
+            Some(8),
+            Value::Null,
+            "2026-10-08T09:00:00",
+        );
+        assert_eq!(
+            next_advance_alert(&plain, dt("2026-09-29T10:00")),
+            Value::Null
         );
     }
 }

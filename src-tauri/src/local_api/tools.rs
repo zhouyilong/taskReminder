@@ -8,7 +8,7 @@ use chrono::{Datelike, NaiveDate};
 use serde_json::{json, Map, Value};
 
 use super::inventory::{self as inventory_tools, InventoryTools};
-use super::query::{self, ParsedQuery, StatusFilter, TaskFilter};
+use super::query::{self, KindFilter, ParsedQuery, StatusFilter, TaskFilter};
 use super::reading::ReadingTools;
 use crate::kinds::{RepeatMode, TaskStatus};
 use crate::models::{LocalApiConfig, RecurringTask, RepeatOptions, Task};
@@ -96,6 +96,8 @@ pub trait Backend: Send + Sync {
     fn create_task(&self, payload: Value) -> ToolResult<Task>;
     fn update_task(&self, payload: Value) -> ToolResult<()>;
     fn set_urgent(&self, id: &str, urgent: bool) -> ToolResult<()>;
+    /// 转为记事或待办（v3.2.5）。
+    fn set_note(&self, id: &str, is_note: bool) -> ToolResult<()>;
     fn complete_task(&self, id: &str) -> ToolResult<()>;
     fn reopen_task(&self, id: &str) -> ToolResult<()>;
     fn delete_task(&self, id: &str) -> ToolResult<()>;
@@ -186,7 +188,8 @@ fn task_fields() -> Map<String, Value> {
         "tags": { "type": "array", "items": { "type": "string" }, "description": "标签（不带 #）；修改时为整体替换" },
         "project": { "type": "string", "description": "项目名，空字符串为不属于任何项目" },
         "priority": { "type": "integer", "minimum": 0, "maximum": 3, "description": "优先级：0 无、1 低、2 中、3 高（中、高视为“重要”）" },
-        "urgent": { "type": "boolean", "description": "是否加急（四象限中的“紧急”）" }
+        "urgent": { "type": "boolean", "description": "是否加急（四象限中的“紧急”）" },
+        "isNote": { "type": "boolean", "description": "记事便签：true 为记事（不是待办，不进入待办、今天、四象限与日程，只在便签页），false 为待办；修改时可互相转换" }
     })
     .as_object()
     .cloned()
@@ -266,12 +269,13 @@ fn tool_defs() -> Vec<ToolDef> {
         ToolDef {
             name: "list_tasks",
             title: "查询待办",
-            description: "按状态、关键词、标签、项目、优先级、加急、时间范围查询待办，返回精简字段与总数（不含便签正文，需要时用 get_task）。",
+            description: "按状态、关键词、标签、项目、优先级、加急、时间范围查询待办，返回精简字段与总数（不含便签正文，需要时用 get_task）。默认只列待办，记事便签用 kind 查询。",
             access: Access::Read,
             schema: || {
                 object_schema(
                     json!({
                         "status": { "type": "string", "enum": ["active", "completed", "all"], "description": "active 未完成（默认）、completed 已完成、all 全部" },
+                        "kind": { "type": "string", "enum": ["todo", "note", "all"], "description": "todo 只看待办（默认）、note 只看记事便签、all 两者都看" },
                         "query": { "type": "string", "description": "关键词：多个词为“且”；#标签、@项目 为前缀匹配；其他词匹配标题、标签、项目、正文" },
                         "tags": { "type": "array", "items": { "type": "string" }, "description": "必须全部带有的标签" },
                         "project": { "type": "string", "description": "项目名（完全一致）" },
@@ -299,7 +303,7 @@ fn tool_defs() -> Vec<ToolDef> {
         ToolDef {
             name: "list_recurring",
             title: "查询循环提醒",
-            description: "列出循环提醒，含可读的规则说明（如“每周一、三 09:00 · 仅工作日”）与下次触发时间。",
+            description: "列出循环提醒，含可读的规则说明（如“每周一、三 09:00 · 仅工作日”）、下次触发时间、下一次提前提醒（nextAdvanceAlert）与临时提醒（tempTrigger）。",
             access: Access::Read,
             schema: || {
                 object_schema(
@@ -324,7 +328,7 @@ fn tool_defs() -> Vec<ToolDef> {
         ToolDef {
             name: "get_agenda",
             title: "查看日程",
-            description: "查看指定日期起若干天的日程：逾期未完成的待办、时间落在范围内的待办、循环提醒的预计触发时间。适合回答“今天 / 这周要做什么”。",
+            description: "查看指定日期起若干天的日程：逾期未完成的待办、时间落在范围内的待办、循环提醒的预计提醒时间（kind：regular 常规触发、advance 提前提醒及它提前的那一次 occurrence、temp 临时提醒）。记事便签不列入。适合回答“今天 / 这周要做什么”。",
             access: Access::Read,
             schema: || {
                 object_schema(
@@ -342,14 +346,14 @@ fn tool_defs() -> Vec<ToolDef> {
         ToolDef {
             name: "list_labels",
             title: "查看标签与项目",
-            description: "列出全部标签与项目，以及各自的未完成数量。新建待办前可先查看，沿用已有的标签和项目名。",
+            description: "列出全部标签与项目，以及各自的未完成待办数量（循环提醒、记事便签另计）。新建待办前可先查看，沿用已有的标签和项目名。",
             access: Access::Read,
             schema: || object_schema(Map::new(), &[]),
         },
         ToolDef {
             name: "create_task",
             title: "新建待办",
-            description: "新建一个待办。设置提醒时间后会按时弹出提醒。",
+            description: "新建一个待办（isNote 为 true 时新建记事便签）。设置提醒时间后会按时弹出提醒。",
             access: Access::Write,
             schema: || {
                 object_schema(
@@ -1286,8 +1290,14 @@ fn list_tasks(b: &dyn Backend, args: &Map<String, Value>) -> ToolResult<Value> {
             ToolError::Invalid("status 只能为 active、completed 或 all".to_string())
         })?,
     };
+    let kind = match opt_str(args, "kind")? {
+        None => KindFilter::Todo,
+        Some(value) => KindFilter::parse(value)
+            .ok_or_else(|| ToolError::Invalid("kind 只能为 todo、note 或 all".to_string()))?,
+    };
     let filter = TaskFilter {
         status,
+        kind,
         query: opt_str(args, "query")?
             .filter(|text| !text.trim().is_empty())
             .map(ParsedQuery::parse),
@@ -1421,9 +1431,14 @@ fn create_task(b: &dyn Backend, args: &Map<String, Value>) -> ToolResult<Value> 
         payload.insert("reminderOffsets".into(), Value::Array(offsets));
     }
     task_meta_fields(args, &mut payload)?;
+    let is_note = opt_bool(args, "isNote")?;
+    let urgent = opt_bool(args, "urgent")?;
     let task = b.create_task(Value::Object(payload))?;
-    if opt_bool(args, "urgent")? == Some(true) {
+    if urgent == Some(true) {
         b.set_urgent(&task.id, true)?;
+    }
+    if is_note == Some(true) {
+        b.set_note(&task.id, true)?;
     }
     refreshed_task(b, &task.id)
 }
@@ -1476,10 +1491,17 @@ fn update_task(b: &dyn Backend, args: &Map<String, Value>) -> ToolResult<Value> 
     if let Some(offsets) = offsets_arg(args)? {
         payload.insert("reminderOffsets".into(), offsets);
     }
+    let urgent = opt_bool(args, "urgent")?;
+    let is_note = opt_bool(args, "isNote")?;
     b.update_task(Value::Object(payload))?;
-    if let Some(urgent) = opt_bool(args, "urgent")? {
+    if let Some(urgent) = urgent {
         if urgent != current.urgent {
             b.set_urgent(&current.id, urgent)?;
+        }
+    }
+    if let Some(is_note) = is_note {
+        if is_note != current.is_note {
+            b.set_note(&current.id, is_note)?;
         }
     }
     refreshed_task(b, &current.id)
@@ -1751,6 +1773,10 @@ pub(crate) mod tests {
             self.log("set_urgent", json!({ "id": id, "urgent": urgent }));
             self.edit(id, |task| task.urgent = urgent)
         }
+        fn set_note(&self, id: &str, is_note: bool) -> ToolResult<()> {
+            self.log("set_note", json!({ "id": id, "isNote": is_note }));
+            self.edit(id, |task| task.is_note = is_note)
+        }
         fn complete_task(&self, id: &str) -> ToolResult<()> {
             self.log("complete_task", json!(id));
             self.edit(id, |task| task.status = TaskStatus::Completed)
@@ -2013,6 +2039,68 @@ pub(crate) mod tests {
         assert!(dispatcher
             .call(&config(), "create_task", json!({ "description": "  " }))
             .is_err());
+    }
+
+    #[test]
+    fn notes_can_be_created_listed_and_converted() {
+        let (dispatcher, backend) = dispatcher();
+        let note = dispatcher
+            .call(
+                &config(),
+                "create_task",
+                json!({ "description": "会议纪要", "isNote": true }),
+            )
+            .unwrap();
+        assert_eq!(note["isNote"], true);
+        let todo = dispatcher
+            .call(&config(), "create_task", json!({ "description": "写周报" }))
+            .unwrap();
+        assert_eq!(todo["isNote"], false);
+        assert!(backend.calls_named("set_note").len() == 1);
+
+        let list = |args: Value| dispatcher.call(&config(), "list_tasks", args).unwrap();
+        let ids = |value: Value| -> Vec<String> {
+            value["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|item| item["id"].as_str().unwrap().to_string())
+                .collect()
+        };
+        let todos = ids(list(json!({})));
+        let note_id = note["id"].as_str().unwrap().to_string();
+        assert!(todos.contains(&todo["id"].as_str().unwrap().to_string()));
+        assert!(!todos.contains(&note_id));
+        assert_eq!(ids(list(json!({ "kind": "note" }))), [note_id]);
+        assert_eq!(
+            list(json!({ "kind": "all" }))["total"],
+            json!(todos.len() + 1)
+        );
+        assert_eq!(
+            dispatcher
+                .call(&config(), "list_tasks", json!({ "kind": "memo" }))
+                .unwrap_err()
+                .code(),
+            "invalid"
+        );
+
+        // 转为待办；值没变时不再写。
+        let converted = dispatcher
+            .call(
+                &config(),
+                "update_task",
+                json!({ "id": note["id"], "isNote": false }),
+            )
+            .unwrap();
+        assert_eq!(converted["isNote"], false);
+        dispatcher
+            .call(
+                &config(),
+                "update_task",
+                json!({ "id": note["id"], "isNote": false }),
+            )
+            .unwrap();
+        assert_eq!(backend.calls_named("set_note").len(), 2);
     }
 
     #[test]

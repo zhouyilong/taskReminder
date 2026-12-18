@@ -218,6 +218,7 @@
 - **回顾**：偏好与“已看过”存本机 `settings.review_prefs` / `review_state`；弹出哪一张由前端 `review.ts::pendingReview` 决定（上周 > 下班今日 > 昨日），后端 `review.rs` 只在下班时间到点显示主窗口并发 `review-due`。周回顾看过时同时记下昨天，同一天不再弹昨日回顾；没有内容时直接记为看过。
 
 ### 7. 本地接口与 MCP（v3.2.3）
+- **功能改动要同步（容易漏）**：新增或修改待办、记事便签、循环提醒（含 `repeat_options` 规则键）、物品收纳、阅读成长的字段或行为时，同一次改动里检查 `local_api/`：工具参数（`tools.rs` 的 `task_fields` / `recurring_fields` 等）、写入（`merge_repeat_options`、`backend.rs`）、输出（`query.rs` 的 `task_json` / `recurring_json`）、日程预估（`recurring_occurrences` 须与 `ReminderScheduler` 的弹出规则一致）、工具说明与 `MCP_INSTRUCTIONS`；有意不提供的在需求文档中写明原因。记事便签（v3.2.5）与日程中的提前 / 临时提醒都曾因此落后，事后才补齐。
 - **安全边界**：默认关闭，只绑定 `127.0.0.1`；`http::guard` 校验 `Host`（`127.0.0.1:端口` / `localhost:端口`）、拒绝任何带 `Origin` 的请求（防网页与 DNS 重绑定）、Bearer 令牌常量时间比较、每分钟认证失败超过 10 次返回 429；请求体上限 1 MiB（MCP 与照片接口 `MAX_PHOTO_BODY_BYTES` 48 MiB，v3.2.12）。健康接口 `/api/v1/health` 不要令牌。
 - **写入路径**：工具一律经 `backend.rs` 调用界面所用的 Tauri 命令（`app.state::<AppState>()`），不要直接写库；写入成功后 `Backend::changed` 广播 `data-updated` 并刷新托盘。工具在 `spawn_blocking` 中执行。合并中（`is_merging`）写入返回 `busy`；便签窗口打开时不改正文（`sticky_open`）。
 - **工具与权限**：新增工具在 `tools.rs::tool_defs` 登记访问级别（`Read` / `Write` / `Delete`），`tools/list` 只列出当前权限允许的；“允许删除”依赖“允许修改”。修改类工具支持 `expectedUpdatedAt`（REST 用 `If-Match`），新建支持 `requestId`（REST 用 `Idempotency-Key`，内存缓存 10 分钟）。
