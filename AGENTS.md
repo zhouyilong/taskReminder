@@ -1,214 +1,64 @@
 # 仓库指南
 
-## 项目结构与模块组织
+## 项目结构要点
 
-仓库采用前后端分离 + Rust Monorepo 结构，包含桌面客户端（Vue 3 + Tauri 2）、自托管云端服务（Axum + MySQL）与独立部署的云端 Web 管理后台（`admin-web/`）。
+仓库是前后端分离 + Rust Monorepo：桌面客户端（Vue 3 + Tauri 2，`src/`、`src-tauri/`）、客户端与服务端共享的核心（`crates/core/`）、自托管云端服务（Axum + MySQL，`server/`）和独立部署的 Web 管理后台（`admin-web/`）。目录与模块的分工直接看代码；这里只记代码里看不出来的约定。
 
-### 1. 前端（`src/`）
-- **九个窗口入口**（新增入口需同步更新 `vite.config.ts` 多页面配置，新窗口标签还要登记到 `src-tauri/capabilities/default.json` 的 `windows`）：
-  - 主窗口：`index.html` → `src/main.ts` → `src/App.vue`（外壳：标题栏、侧边栏、Tab 视图切换、全局弹窗挂载与事件监听）。
-  - 提醒弹窗：`notification.html` → `src/notification.ts` → `src/NotificationApp.vue`（v3.2.4 起没有待处理提醒时也用来显示聊天“新消息”卡片；v3.2.12 起为 340 × 154 的紧凑卡片，v3.2.16 起只有一个会话且最后一条是图片时加高到 244（`CHAT_IMAGE_HEIGHT`），尺寸在 `scheduler.rs` 的 `NOTIFICATION_WIDTH` / `NOTIFICATION_HEIGHT`，改版式时用 `e2e/v3212.spec.ts` 校验内容不溢出）。
-  - 全屏提醒效果：`attention.html` → `src/attention.ts` → `src/AttentionApp.vue`（每块屏幕一个透明、鼠标穿透、不可聚焦的置顶窗口，标签 `attention-<批次>-<序号>`，内容注入到 `window.__ATTENTION__`）。
-  - 桌面便签：`sticky-note-item.html` → `src/stickyNoteItem.ts` → `src/StickyNoteItemApp.vue`（每张便签独立窗口，标签 `sticky-note-item-<编码后的 id>`）。
-  - 快速添加：`quick-add.html` → `src/quickAdd.ts` → `src/QuickAddApp.vue`（标签 `quick-add`，由全局快捷键或托盘打开）。
-  - 截图（v3.2.16）：`screenshot.html` → `src/screenshotWindow.ts` → `src/ScreenshotApp.vue`（每块屏幕一个铺满的置顶窗口，标签 `screenshot-<会话>-<序号>`，内容注入到 `window.__SCREENSHOT__`，画面另经 `screenshot_frame` 取）。滚动截图的控制面板（v3.2.17）共用这个入口：`window.__SCREENSHOT_SCROLL__` 为真时挂载 `src/ScreenshotScrollPanel.vue`。
-  - 语音通话（v3.2.17）：`call.html` → `src/call.ts` → `src/CallApp.vue`（单例窗口 `call`，来电与去电共用，内容注入到 `window.__CALL__`）。
-  - 便签集合（v3.2.3 前叫“待办清单便签”，内部标识沿用 `todo-sticky`）：`sticky-todo-list.html` → `src/stickyTodoList.ts` → `src/StickyTodoListApp.vue`（单例窗口 `sticky-todo-list`，列出未完成待办，双击打开对应便签）。
-  - 独立窗口（v3.2.11）：`standalone.html` → `src/standalone.ts`，按窗口标签挂载 `src/StandaloneChat.vue`（标签 `chat`，单例独立聊天，复用 `ChatView`）或 `src/StandaloneTool.vue`（标签 `workbench-<应用 key>`，每个工作台应用一个窗口）；由 `open_standalone` 命令创建。v3.2.21 起右上角有 `WindowPinButton.vue`（锚定）。登录账号、服务器或模式变化时整页重新加载，不保留旧账号的内存数据。
-- **`src/views/`**（Tab 定义在 `src/navigation.ts`，上次页签存 `localStorage.activeTab`；v3.2.6 起侧边栏按 `NAV_GROUPS` 分组（计划 / 任务 / 工具 + 底部 `NAV_FOOTER`），组折叠状态存 `localStorage.sidebarCollapsedGroups`，当前页所在组不能折叠；新增页签须登记到某个组或底部，单测会校验）：
-  - `TodayView`（今天时间线）、`CalendarView`（月/周视图，支持拖动改期）、`TasksView`（搜索、标签/项目/优先级筛选与排序）、`QuadrantView`（四象限，拖动修改优先级与加急）、`FocusView`（番茄钟、正计时与计时记录）、`CompletedView`、`RecurringView`、`StickiesView`（便签管理）、`RecordsView`、`StatsView`（统计）、`TrashView`（回收站）、`ChatView`（在线聊天，仅云端模式显示入口）、`WorkbenchView`（工作台，v3.2.8，`App.vue` 用 `KeepAlive` 保留）。
-- **`src/composables/`**（模块级单例状态）：
-  - `useAppData`（核心列表、`refreshAll`、`dataVersion`）、`useCloud`（本地/云端运行模式、登录态、同步状态与模式切换流程）、`useSettings`（本机设置草稿与弹窗开关）、`useUpdater`（应用更新状态）、`useUiPrefs`（主题、缩放、透明度、侧边栏）、`useDialogs`（编辑/详情/确认弹窗）、`useItemActions`、`useSmartAdd`（自然语言新建）、`useContextMenu`、`usePagination`、`useNow`、`useSearchPalette`、`useLabelManager`、`useListSelection`（提醒记录与已办多选）、`useChat`（聊天会话、消息缓存、实时事件与断线补拉）、`useFocus`（计时快照与每秒推算）、`useReview`（回顾弹出判断与卡片数据）、`useNavigation`（跨组件请求切换页签）、`useWorkbench`（工作台目录、常用、最近使用与已打开标签，按账号分开缓存在本地存储，v3.2.8）。
-- **`src/components/`**（可复用组件）：
-  - 外壳与全局弹窗：`AppTitlebar.vue`、`AppSidebar.vue`、`Modal.vue`、`SharedDialogs.vue`（`ConfirmModal`（全局确认框，`confirmAction` 的 `option` 为可选勾选项，独立聊天窗口也挂一份）、`TaskEditModal`、`RecurringEditModal`（循环提醒新建与编辑共用，`openRecurringCreator` / `openRecurringEditor` 打开）、`RecurringTempModal`、详情、`ContextMenu`）、`SettingsModal.vue`、`DataModal.vue`、`SearchPalette.vue`（`Ctrl+K`）、`TagProjectManager.vue`。
-  - 回顾：`ReviewModal.vue`（今日回顾 / 每周回顾卡片，v3.2.2）。
-  - 设置分组：`SoftwareUpdateSettings.vue`（软件更新）、`LocalApiSettings.vue`（AI 与本地接口，v3.2.3，改动立即保存）。v3.2.6 起设置弹窗按 `src/settingsTabs.ts` 分页（上次分页存 `localStorage.settingsTab`），外部跳转用 `useSettings().openSettings(分页)`；模板里直接绑定点击事件时要写 `openSettings()`（否则事件对象会被当成分页参数）。
-  - 云端与账号：`CloudAuthOverlay.vue`（云端登录拦截层，v3.2.7 起可切换“扫码登录”：`CloudQrLoginPanel.vue` + `QrCode.vue`）、`ModeSwitchModal.vue`（本地/云端切换与合并确认）、`AccountProfileModal.vue`（昵称与改密）、`AdminUsersModal.vue`（管理员账号管理）、`AdminReleasesModal.vue`（更新包管理）。
-  - 聊天（v3.1.1）：`ChatThread.vue`、`ChatMessageContent.vue`、`ChatContactPicker.vue`、`ChatCreateGroupModal.vue`、`ChatGroupModal.vue`、`ChatSearchPanel.vue`（历史消息搜索，v3.2.4）、`ChatAttachmentView.vue`（图片 / 文件，v3.2.6）、`ChatEmojiPicker.vue`（表情，数据在 `src/emoji.ts`）；样式在 `src/chat.css`（由 `App.vue` 引入）；图片对象 URL 缓存在 `src/chatFileCache.ts`（按 SHA-256 复用，账号切换时清空）；头像 `ChatAvatar.vue` / `AvatarEditModal.vue`（v3.2.16，缓存在 `src/avatarCache.ts`）；v3.2.17：`ChatPinBar.vue`（置顶条）、`ChatFavoritesModal.vue`（我的收藏）、`ChatForwardModal.vue`（转发，消息与收藏共用）、`ChatSnow.vue`（下雪特效）；`ChatSettingsModal.vue`（聊天设置，v3.2.19：弹出提醒、显示消息内容、从提醒打开时用主窗口、提示音、特效，新的聊天开关都加在这里）。
-  - 图片查看器 `ImageViewer.vue`（v3.2.16 从聊天拆出，类型在 `src/imageViewer.ts`）：缩放、拖动、切换、复制与另存，地址与操作由调用方给；聊天经 `ChatImageViewer.vue`、收纳经 `PhotoViewer.vue` 使用，新的图片预览也用它。
-  - 工作台（v3.2.8）：`components/workbench/AppIcon.vue`（圆角方块 + `--app-<色>-bg` 色板 + 内置线性图标）、`FavoritesManager.vue`（管理常用）、`WorkbenchSettings.vue`（工作台设置：标签上限与所有应用的打开方式，v3.2.15）。
-  - 更新日志：`ChangelogModal.vue`（v3.2.4，状态在 `useChangelog`，数据由 `src/changelog.ts` 在构建时打包 `docs/release-notes/v*.md`）。
-  - 更新与 Markdown 展示（v3.1.2）：`UpdateDialogs.vue`（版本说明与安装确认，挂在 `App.vue`）、`MarkdownView.vue`（只读渲染版本说明，解析在 `src/markdownView.ts`，不用 `v-html`）。
-  - 业务控件：`MarkdownNoteEditor.vue`（Milkdown Crepe，`card`/`ghost` 两种样式，200ms 防抖，提交前必须先调 `flush()`；`focus()` 将光标移至末尾）、`RecurringFields.vue`（循环规则）、`RecurringMoreFields.vue`（“更多选项”：休息时段、仅工作日、结束条件、生成待办；可用项须与 `recurring.ts::recurringMoreOptions` 一致）、`RecurringPreview.vue`（底部“接下来”预览）、`WeekdayPicker.vue`、`DateTimeInput.vue`（日期 / 时间选择，点选分钟后自动收起；各处选时间都用它）、`TaskBadges.vue`、`TagInput.vue`、`PriorityPicker.vue`、`SmartParseHint.vue`、`ChecklistProgress.vue`、`TaskBatchBar.vue`、`ListBatchBar.vue`、`Pagination.vue`、`StatsBarChart.vue`。
-- **工具与纯函数模块**（含同名 `*.spec.ts` 单测）：
-  - 接口与类型：`src/api.ts`（全部 Tauri `invoke` 封装）、`src/types.ts`。
-  - 业务纯函数：`navigation.ts`（页签与侧边栏分组）、`settingsTabs.ts`（设置分页）、`emoji.ts`（聊天表情）、`timeline.ts`、`calendar.ts`、`tasks.ts`、`stickies.ts`、`stats.ts`、`recurring.ts`、`nlp.ts`、`search.ts`（多词为“且”，`#标签` / `@项目` 前缀匹配）、`due.ts`、`countdown.ts`（倒数天数）、`lunar.ts`（农历月日中文名与日历上的农历小字，提醒日期只由后端换算）、`reorder.ts`、`selection.ts`、`records.ts`、`retention.ts`、`todoSticky.ts`、`pagination.ts`、`attentionEffect.ts`、`cloudMode.ts`、`syncStatus.ts`、`quietHours.ts`、`keyboard.ts`、`modalStack.ts`、`notificationSound.ts`、`chat.ts`、`quadrant.ts`、`focus.ts`、`review.ts`、`localApi.ts`（本地接口接入配置文本）、`changelog.ts`（更新日志）、`chatEffects.ts`（下雪触发词与粒子，v3.2.17）、`callSession.ts` / `callView.ts`（通话连接过程与文案，v3.2.17）、`avatarCrop.ts`（头像裁剪几何，v3.2.16）、`screenshot.ts`（截图选区与标注，v3.2.16；画布绘制在 `screenshotRender.ts`）、`qrLogin.ts`（扫码登录：二维码矩阵转 SVG 路径、状态文案、按服务端时钟差算倒计时，v3.2.7）。
-  - 编辑器与基础工具：`markdown.ts`、`markdownBaseline.ts`、`noteTextColor.ts`（便签文字颜色）、`stickyStrikeThrough.ts`（删除线移底）、`stickyTitleDrag.ts`（便签标题拖动 / 单击编辑的判定）、`clipboard.ts`、`format.ts`、`weekdays.ts`、`shortcut.ts`、`safeStorage.ts`、`startupError.ts`、`update.ts`。
-  - 工作台子应用（v3.2.8，`src/workbench/`）：`icons.ts`（图标库与色板，后台经 `admin-web/src/utils/workbenchIcons.ts` 复用，不得引用 Tauri）、`registry.ts`（key → 按需加载的组件）、`catalog.ts`（目录纯函数，单测与 core 清单比对）、`sdk.ts`（子应用只经这里与外部交互：`appStorage`、`copyText`、`workdayFlags`、`secureRandomInt`）、`apps/<key>/`（`XxxApp.vue` + `logic.ts` + 单测，共用样式 `apps/apps.css`，类名 `wba-*`）。现有 9 个应用：`drive`、`workday-calc`、`timestamp`、`json-format`、`qr-generate`、`random-pick`、`password-gen`、`inventory`、`reading`。
-  - 微盘（v3.2.18，`src/workbench/apps/drive/`）：`DriveApp.vue`（门槛页 + 左栏微盘 / 主区）、`store.ts`（微盘列表、按微盘整体拉取的快照、上传队列）、`logic.ts`（文件夹树、排序、搜索、命名，配 `logic.spec.ts`）、`actions.ts`（提示与文件菜单）、`components/`（`DriveBrowser` 由工作台、聊天侧栏 `ChatDrivePanel.vue`、`DrivePickModal` 共用；`DriveSaveModal` 存入、`DriveSendModal` 发送）；样式 `drive.css`，类名 `drv-*`。
-  - 阅读成长（v3.2.14，`src/workbench/apps/reading/`）：`ReadingApp.vue`（门槛页 + 左栏读者 / 主区页签）、`store.ts`（读者列表、当前读者快照、按版本号整体重新拉取、离线快照存 `appStorage`）、`view.ts`（页签、弹窗、计时阅读、确认框）、`logic.ts`（周期、计划进度与超前落后、连续天数、月历、年度统计，配 `logic.spec.ts`；计划进度、连续天数、默认周期与 Rust `local_api/reading_query.rs` 共用 `testdata/progress-cases.json`，v3.2.15）、`covers.ts`（封面压缩复用收纳 `compressPhoto`）、`panes/`、`components/`；样式 `reading.css`，类名 `rd-*`。
-  - 物品收纳（v3.2.9，`src/workbench/apps/inventory/`）：`InventoryApp.vue`（门槛页 + 左栏 / 主区 / 详情三栏）、`store.ts`（空间列表、当前空间快照与按 `seq` 增量合并 `mergeRows`、离线缓存、写操作）、`view.ts`（界面状态与派生查找表、提示、加入待办）、`logic.ts`（位置树、搜索、提醒分类、CSV、照片压缩参数，配 `logic.spec.ts`）、`photos.ts`（前端压缩上传与对象 URL 缓存）、`drag.ts`（鼠标事件实现的拖到位置树）、`icons.ts`（分类图标与 core `CATEGORY_ICONS` 单测比对）、`panes/`、`components/`；样式 `inventory.css`，类名 `inv-*`。
-  - `src/styles.css`：全部窗口共用的全局样式表与主题设计令牌；组件私有样式写在 `.vue` 内。
+### 前端（`src/`）
+- 新增窗口入口要同时改 `vite.config.ts` 的多页面配置，并把窗口标签登记到 `src-tauri/capabilities/default.json` 的 `windows`。
+- 提醒弹窗（`NotificationApp.vue`）没有待处理提醒时也用来显示聊天“新消息”卡片；页面按 340 × 154 设计，只有一个会话且最后一条是图片时加高到 244（常量在 `scheduler.rs`），改版式时用 `e2e/v3212.spec.ts` 校验内容不溢出。
+- 独立窗口（`standalone.html`：标签 `chat` 为独立聊天，`workbench-<应用 key>` 为工作台应用）在登录账号、服务器或模式变化时整页重新加载，不保留旧账号的内存数据。
+- 截图窗口与滚动截图控制面板共用 `screenshot.html`（`window.__SCREENSHOT_SCROLL__` 为真时挂载 `ScreenshotScrollPanel.vue`）。
+- “便签集合”的内部标识沿用旧名 `todo-sticky`（曾叫“待办清单便签”）。
+- 页签定义在 `src/navigation.ts`；新增页签须登记到 `NAV_GROUPS` 的某个组或 `NAV_FOOTER`（单测会校验），当前页所在组不能折叠。
+- 设置弹窗按 `src/settingsTabs.ts` 分页，外部跳转用 `useSettings().openSettings(分页)`；模板里直接绑定点击事件时要写 `openSettings()`，否则事件对象会被当成分页参数。
+- `src/composables/` 是模块级单例状态；全部 Tauri `invoke` 经 `src/api.ts` 封装；业务纯函数放 `src/*.ts` 并配同名 `*.spec.ts`。
+- 组件约定：
+  - 全局确认框用 `confirmAction`（`option` 为可选勾选项），独立聊天窗口也挂了一份。
+  - `MarkdownNoteEditor.vue` 有 200ms 防抖，提交前必须先调 `flush()`。
+  - 循环提醒新建与编辑共用 `RecurringEditModal`；`RecurringMoreFields.vue` 的可用项须与 `recurring.ts::recurringMoreOptions` 一致。
+  - 选日期 / 时间一律用 `DateTimeInput.vue`；图片预览一律用 `ImageViewer.vue`（地址与操作由调用方给）；新的聊天开关都加在 `ChatSettingsModal.vue`。
+  - 只读 Markdown（如版本说明）用 `MarkdownView.vue`，不用 `v-html`；“更新日志”由 `src/changelog.ts` 在构建时打包 `docs/release-notes/v*.md`。
+- 与后台共用的 `src/emoji.ts`、`src/qrLogin.ts`，以及工作台图标库 `src/workbench/icons.ts`（后台经 `admin-web/src/utils/workbenchIcons.ts` 复用），都不得引用 Tauri 或桌面端其他模块。
+- 工作台子应用在 `src/workbench/apps/<key>/`（`XxxApp.vue` + `logic.ts` + 单测），各有类名前缀（共用样式 `wba-*`，微盘 `drv-*`，阅读 `rd-*`，收纳 `inv-*`）；微盘的 `DriveBrowser` 由工作台、聊天侧栏与选择弹窗共用。阅读成长的计划进度、连续天数、默认周期与 Rust `local_api/reading_query.rs` 共用 `src/workbench/apps/reading/testdata/progress-cases.json`。
+- `src/styles.css` 是全部窗口共用的全局样式与主题令牌，组件私有样式写在 `.vue` 内；聊天样式在 `src/chat.css`。
 
-### 2. 共享核心与云端服务（Rust Workspace：`Cargo.toml`）
-- **`crates/core/`**（`task_reminder_core`）：客户端与服务端共享的模型（`models.rs`）、强类型枚举（`kinds.rs`）、LWW 冲突裁决（`lww.rs`）、REST/同步/更新包协议 DTO（`protocol.rs`）、后台权限点与角色规则（`permissions.rs`）、Web 后台 DTO（`console.rs`）、聊天协议与校验（`chat.rs`）、扫码登录协议（`qr_login.rs`，v3.2.7）、工作台内置应用清单与协议（`workbench.rs`，v3.2.8）、物品收纳协议与校验（`inventory.rs`，v3.2.9）、阅读成长协议与校验（`reading.rs`，v3.2.14）、微盘协议与校验（`drive.rs`，v3.2.18）、农历与公历互转（`lunar.rs`，v3.2.0，1900–2100 年；`tests/lunar_icu.rs` 与 ICU 比对，参照数据由 `scripts/lunar-icu-fixture.mjs` 生成）、同步可空字段的“缺省 / 显式为空”（`presence.rs`）与 SemVer 比较（`version.rs`）。
-- **`server/`**（`task_reminder_server`）：Axum + Tokio + SQLx (MySQL 8.0) 单体云端服务。
-  - `src/main.rs`（`serve` 与 `admin` CLI 应急子命令，后者在 `src/cli.rs`：`list` / `create` / `reset-password` / `set-status` / `roles` / `set-role`）、`src/error.rs`（统一错误响应）、`src/config.rs`（环境变量配置）、`src/bootstrap.rs`（启动自动迁移与初始管理员创建）、`src/auth.rs`（Argon2id、JWT、Refresh Token、按权限点鉴权的 `AuthUser`、发布令牌 `ReleaseAdmin`、来源信息 `ClientMeta`）、`src/audit.rs`（审计日志写入、查看合并与保留期清理）、`src/limiter.rs`（登录失败限流）、`src/events.rs`（进程内 SSE 广播中心，兼在线状态判定）、`src/qr_login.rs`（扫码登录会话中心 `QrLoginHub`，v3.2.7）、`src/calls.rs`（语音通话状态中心 `CallHub`，v3.2.17）、`src/routes/`（`system`、`auth`、`qr_login`（扫码登录）、`sync`、`admin`（账号）、`roles`、`sessions`、`console`（概览与审计查询）、`data`（业务数据维护）、`chat/`（在线聊天：`conversations`、`messages`、`files`、`thumbnail` 缩略图、`avatars` 头像、`pins` 置顶、`favorites` 收藏、`calls` 通话、`drive` 微盘（v3.2.18））、`chat_files`（后台聊天文件管理）、`workbench`（工作台目录、常用与后台上下架，v3.2.8）、`inventory/`（物品收纳：`spaces` 空间 / 成员 / 邀请、`data` 快照与增量 / 位置 / 分类 / 物品 / 动态、`files` 照片、`maintenance` 定时清理 / 删账号处理 / 后台统计，v3.2.9）、`reading/`（阅读成长：`readers` 读者 / 管理人 / 邀请 / 快照、`data` 书 / 计划 / 记录、`files` 封面、`maintenance` 清理 / 删账号 / 统计，v3.2.14）、`updates` 与 `updates/upload.rs`）。
-  - `server/migrations/`：MySQL 迁移脚本（由 `sqlx::migrate!` 在服务启动时自动执行）。
-  - `server/Dockerfile`：多阶段构建（`rust:1-bookworm` → `debian:bookworm-slim`），以非 root 用户 `appuser` 运行，内置 `/var/lib/task-reminder/` 下的 `updates`、`chat-files`、`inventory-files`、`reading-files` 四个持久化目录（新增目录时 Dockerfile 与 compose 卷一起加）。
-  - `server/tests/`：MySQL 集成测试（涵盖认证、扫码登录、账号与后台管理、同步合并与兼容、更新包托管、在线聊天、工作台、物品收纳与阅读成长）。
-- **`deploy/`**：生产编排模板（`docker-compose.yml`、`.env.example`、`my.cnf`）；语音通话中继 `coturn` 在 `calls` profile 里，`.env` 设了 `COMPOSE_PROFILES=calls` 才启动。
+### 共享核心与云端服务
+- 农历以 `crates/core/src/lunar.rs`（1900–2100 年）为准；`tests/lunar_icu.rs` 与 ICU 比对，参照数据由 `scripts/lunar-icu-fixture.mjs` 生成。
+- 服务端迁移在 `server/migrations/`，启动时由 `sqlx::migrate!` 自动执行；`server/tests/` 是 MySQL 集成测试。
+- `server/Dockerfile` 以非 root 用户 `appuser` 运行，持久化目录在 `/var/lib/task-reminder/` 下；新增持久化目录时 Dockerfile 与 `deploy/docker-compose.yml` 的卷一起加。语音通话中继 `coturn` 在 compose 的 `calls` profile 里，`.env` 设了 `COMPOSE_PROFILES=calls` 才启动。
 
-### 2.1 云端 Web 管理后台（`admin-web/`，v3.1.0）
-- pnpm workspace 成员，Vue 3 + Vite + vue-router（hash 路由、`base: "./"`），无第三方 UI 库；由维护者构建后自行用 Nginx 部署到**不对外公开的私密机器**（参考配置见 `admin-web/README.md`）。
-- **与客户端、服务端镜像完全解耦**：桌面端不得出现任何指向后台的入口、链接或地址；`server/Dockerfile` 与镜像工作流不构建、不托管后台。
-- 结构：`src/api/`（`client.ts` 统一请求、401 自动续期、`authorizedFetch` 读原始流；`endpoints.ts` 全部接口）、`src/composables/`（`useAuth` 令牌只存内存 + 刷新令牌存 `sessionStorage`、`usePagedList`、`useSelection`、`useBatchAction`、`useConfirm`、`useToast`、`useTheme`、`useChatConsole`）、`src/views/`（概览、账号、账号详情、角色、数据维护、更新包、审计、在线聊天（v3.2.5，以当前账号收发 + 事件调试面板）、聊天文件（v3.2.6，权限点 `chat_files.manage`）、工作台应用（v3.2.8，权限点 `workbench.manage`）、个人中心、登录、强制改密）、`src/components/data/`（待办、循环提醒、提醒记录、回收站面板）、`src/utils/`（纯函数 + `*.spec.ts`）。
-- 设计令牌维护在 `admin-web/src/styles/tokens.css`，命名与取值同 `src/styles.css`（改桌面端令牌时同步）。
-- 与桌面端共用的纯函数（v3.2.7）：`admin-web/src/utils/emoji.ts`、`utils/qrLogin.ts` 只是转出 `src/emoji.ts`、`src/qrLogin.ts`，构建时一起打包；这两个文件不得引用 Tauri 或桌面端其他模块。后台聊天图片 / 文件：`utils/chatFiles.ts`（类型预判、大小校验、`crypto.subtle` 不可用时跳过秒传）、`utils/chatMedia.ts`（图片按 SHA-256 缓存成 `data:` 地址）、`components/ChatAttachment.vue`、`ChatEmojiPicker.vue`、`QrLoginPanel.vue`。
-- 登录页（v3.2.15）：服务端声明 `auth.qr` 时默认显示“扫码登录”（每次打开都从扫码开始，不记住上次选择），可切换“账号密码”；健康接口返回前显示加载占位。
-- 构建时 `VITE_API_BASE_URL` 指定接口前缀（默认 `/api/v1`，由 Nginx 反向代理）；后台登录的设备 ID 以 `web-console-` 开头（服务端据此审计后台登录）。
-- **部署以 `docs/guide/admin-web-deploy.md` 为准**：线上挂在 Nginx 子路径 `/task-admin/`，打包必须用 `VITE_API_BASE_URL=./api/v1 pnpm admin:build`（默认的 `/api/v1` 会把请求发到站点根路径），包内容为 `dist/` 下的文件（`tar -czf … -C admin-web/dist .`）。事件流 `/task-admin/api/v1/sync/events` 须单独关闭 Nginx 缓冲（v3.2.5 在线聊天依赖）。部署的 CSP 为 `img-src 'self' data:`，后台显示接口取回的图片要转成 `data:` 地址（不要用 `blob:`）。改动部署方式时同步更新该指南。
+### Web 管理后台（`admin-web/`）
+- 与客户端、服务端镜像完全解耦：**桌面端不得出现任何指向后台的入口、链接或地址**；`server/Dockerfile` 与镜像工作流不构建、不托管后台。
+- 后台设计令牌 `admin-web/src/styles/tokens.css` 的命名与取值同 `src/styles.css`，改桌面端令牌时同步。
+- 后台的结构、构建与其他约定见 `admin-web/AGENTS.md`；部署以 `docs/guide/admin-web-deploy.md` 为准。
 
-### 3. 桌面端后端（`src-tauri/`）
-- **入口与命令**：`main.rs`（插件、命令注册、启动初始化）、`state.rs`、`errors.rs`、`models.rs`（复导出 `task_reminder_core` 模型并补充本机 `AppSettings`）、`kinds.rs`、`commands/`（按业务拆分为 `tasks`、`recurring`、`notification`、`trash`、`settings`、`sticky`、`system`、`data`、`cloud`、`chat`、`focus`、`review`、`local_api`、`workbench`、`inventory`、`reading`、`screenshot`、`call`、`updater`（更新与更新包管理），公共 `ApiResult` 在 `commands/mod.rs`）。
-- **数据库与本地合并**：
-  - `db/`：`mod.rs`（双库句柄管理：本机设置固定在主库 `taskreminder.db`，业务库按模式切换至 `taskreminder.db` 或 `accounts/<user_id>.db`）、`tasks`、`recurring`、`records`、`sticky`、`settings`、`tombstones`、`import`、`labels`、`cloud_sync`、`time_sessions`、`migrations`、`tests`。
-  - `src-tauri/migrations/`：SQLite 迁移脚本；新增后必须在 `db/migrations.rs` 的 `migration_scripts()` 中登记，新增同步列还须同步登记到 `sync_schema.rs` 的 `SYNC_TABLES`（单测会校验一致）。
-  - `sync/`（`mod.rs`、`merge.rs`、`tests.rs`）：SQLite 行级 LWW 合并（供本地备份恢复与模式切换合并复用）；`sync_schema.rs` 定义同步表与列的前向兼容规则。
-- **本机文件位置**：`local_files.rs`（“打开文件夹”，v3.2.18：SHA-256 → 本机路径记录 `<数据目录>/chat-file-paths.json`、存到“下载\任务提醒”、在资源管理器中选中）。
-- **云端同步引擎**：`cloud/drive.rs`（微盘，v3.2.18：只转发 `drive/` 开头的接口，SSE `drive` 转发为 `drive-changed`）；`cloud/reading.rs`（阅读成长，v3.2.14：只转发 `reading/` 开头的接口、封面秒传上传与按哈希缓存到 `<数据目录>/cache/reading-covers`（100 MB 修剪）、SSE `reading` 转发为 `reading-changed`；转发与图片上传 / 下载复用 `cloud/inventory.rs` 的 `forward_api` / `upload_image` / `cached_image`）；`cloud/inventory.rs`（物品收纳，v3.2.9：只转发 `inventory/` 开头的接口、照片秒传上传与按哈希缓存到 `<数据目录>/cache/inventory-photos`（300 MB 修剪）、离线快照 `<数据目录>/cache/inventory/<用户>/<键>.json`、SSE `inventory` 转发为 `inventory-changed`、`inventory_todo_id`）；`cloud/workbench.rs`（工作台目录与常用，SSE `workbench` 转发为 `workbench-changed`，v3.2.8）；`cloud/qr_login.rs`（扫码登录，v3.2.7：轮询令牌只留在 Rust 内存，确认后与密码登录共用 `finish_login`）；`cloud/avatars.rs`（头像上传与按哈希缓存到 `<数据目录>/cache/avatars`，20 MB 修剪，v3.2.16）；`cloud/chat_files.rs`（聊天图片与文件，v3.2.6：SHA-256 秒传 → 上传、按哈希缓存到 `<数据目录>/cache/chat-files`（500 MB 修剪）、“正在输入”上报）；`cloud/mod.rs`（登录、写穿防抖 Push、游标 Pull、SSE 实时通知、双模式切换合并、管理员账号接口）；`cloud/token.rs`（访问令牌缓存与刷新，v3.2.3）；`cloud/chat.rs`（聊天 REST 代理、`event: chat` 分发与新消息提醒判定）；`chat_alert.rs`（聊天新消息合并卡片、节流与托盘闪动，v3.2.4）；`cloud/sse.rs`（事件流增量解析）；`http.rs`（统一的 `reqwest` + `rustls/ring` 客户端构造器）；`secrets.rs`（系统凭据库，存放云端 Refresh Token）。
-- **提醒、窗口与系统能力**：
-  - `scheduler.rs`、`notification_queue.rs`、`attention.rs`、`recurrence/`（`mod.rs`、`extended.rs`、`todo.rs`：到点生成便签待办，v3.2.8；`rest.rs`：休息时段，v3.2.19）、`reminder_points.rs`（待办多次提醒，v3.2.0）、`quiet_hours.rs`、`time.rs`。
-  - `screenshot/`（截图，v3.2.16：`mod.rs` 会话与窗口、`capture.rs` GDI 截屏与窗口枚举；v3.2.17：`stitch.rs` 长图拼接纯函数、`scroll.rs` 滚动截图过程与自动滚动）。
-  - `tray_flash.rs`（托盘图标闪动，v3.2.17）、`call.rs`（语音通话窗口与状态，v3.2.17）。
-  - `focus.rs`（专注计时，v3.2.2）、`review.rs`（下班时间触发回顾，v3.2.2）。
-  - `local_api/`（本地接口，v3.2.3）：`mod.rs`（服务启停、令牌、最近调用与 `logs/local-api.log`）、`http.rs`（前置校验、REST、MCP）、`tools.rs`（工具定义、权限与执行，`Backend` 抽象便于单测）、`backend.rs`（调用界面同款 Tauri 命令）、`query.rs`（搜索、筛选、日程等纯函数）、`inventory*.rs`（物品收纳工具，v3.2.10）、`reading.rs` / `reading_query.rs`（阅读成长工具与纯函数，v3.2.15）。
-  - `updater/`（`mod.rs` 状态与后台检查、`client.rs` 查询与下载、`cache.rs` 安装包缓存、`installer.rs` 安装辅助进程，v3.0.2）。
-  - `windows/`（`mod.rs`、`main_window.rs`、`standalone.rs`（独立聊天与工作台应用窗口）、`sticky.rs`、`placement.rs`、`todo_sticky.rs`）、`quick_add.rs`、`tray.rs`、`shortcuts.rs`、`autostart.rs`、`single_instance.rs`、`paths.rs`、`diagnostics.rs`（诊断日志）、`backup.rs`、`maintenance.rs`。
-  - `holidays.rs` / `holiday_update.rs` 与 `src-tauri/data/holidays-cn.json`（法定节假日与调休）。
-- **打包与资源**：
-  - `src-tauri/capabilities/default.json`：窗口权限定义。
-  - `src-tauri/tauri.conf.json`：窗口、打包、元数据配置。
-  - `src-tauri/wix/install-dir.wxs`：WiX 片段，固定默认安装目录为 `Program Files\TaskReminderApp`。
-  - `src-tauri/icons/`：图标源文件在 `icons/source/`（`icon.svg`、`icon-small.svg`），修改后运行 `python3 src-tauri/icons/source/render.py` 重新生成（需 `cairosvg`、`pillow`）。
+### 桌面端后端（`src-tauri/`）
+- SQLite 迁移在 `src-tauri/migrations/`，新增后必须在 `db/migrations.rs` 的 `migration_scripts()` 中登记；新增同步列还须登记到 `sync_schema.rs` 的 `SYNC_TABLES`（单测会校验）。
+- 图标源文件在 `src-tauri/icons/source/`（`icon.svg`、`icon-small.svg`），修改后运行 `python3 src-tauri/icons/source/render.py` 重新生成（需 `cairosvg`、`pillow`）。
+- 安装目录由 WiX 片段 `src-tauri/wix/install-dir.wxs` 固定为 `Program Files\TaskReminderApp`。
 
-### 4. 文档、脚本与 CI
-- `docs/ROADMAP.md`：路线图与版本变更记录；`docs/task/`：版本需求与技术策划文档；`docs/release-notes/`：各版本发布说明（构建时打包进桌面端“更新日志”）；`docs/guide/`：部署与手机端对接指南（`admin-web-deploy.md`、`qr-login-mobile.md`、`inventory-mobile.md`、`reading-mobile.md`）。
-- `.github/workflows/ci.yml`：五个任务（忽略 `docs/**`、`**/*.md`、`deploy/**`）——`holidays`（校验节假日数据只追加）、`server & core`（MySQL 8.0 + workspace `fmt`/`clippy`/`test`）、`frontend & admin`（Ubuntu：`pnpm build`、`pnpm test`、`pnpm admin:build`、`pnpm admin:test`）、`tauri (windows)`（Windows：`src-tauri` 的 `fmt`/`clippy`/`test`，用占位 `dist/` 跳过重复前端构建）、`e2e`（Playwright Chromium，固定 `ubuntu-24.04`，升级 Playwright 前不要改成 `ubuntu-latest`）。
-- `.github/workflows/windows-msi.yml`：推送 `v*` tag 或手动触发，在 `windows-latest` 上构建 Windows x86_64 MSI 并上传为 Actions Artifact，配置仓库 Secrets（`TASKREMINDER_SERVER_URL`、`TASKREMINDER_RELEASE_TOKEN`）后可自动调用 `scripts/upload-release.mjs` 上传至自建更新服务。
-- `.github/workflows/windows-release-cache.yml`：在 main 上预编译桌面端 release 依赖并保存缓存，`windows-msi.yml` 只读取（tag 之间读不到彼此的缓存）。
-- `.github/workflows/server-docker.yml`：推送 `v*` tag 或手动触发构建并推送服务端 Docker 镜像（`ghcr.io/zhouyilong/task-reminder-server:<版本>` 与 `:latest`，默认仅构建 `linux/amd64`；手动触发时可通过 `platforms` 输入指定多架构）。
-- `scripts/`：`tauri.mjs`（Tauri CLI / VS Dev Shell 包装）、`check-holidays.mjs`（+ `holidays-check.mjs` / `*.spec.mjs`）、`check-release-version.mjs`、`upload-release.mjs`（云端 MSI 发布）、`lunar-icu-fixture.mjs`（生成农历比对数据）。
+### 文档与 CI
+- `docs/ROADMAP.md`：路线图与变更记录；`docs/task/`：版本需求与技术策划；`docs/release-notes/`：各版本发布说明；`docs/guide/`：部署、发版与手机端对接指南。
+- CI（`.github/workflows/ci.yml`）忽略 `docs/**`、`**/*.md`、`deploy/**`；`e2e` 任务固定 `ubuntu-24.04`，升级 Playwright 前不要改成 `ubuntu-latest`。
 
 ---
 
 ## 构建、测试与开发命令
 
-### 前端与桌面端
-- `pnpm dev`：启动 Vite 前端开发服务器。
-- `pnpm typecheck`：仅运行 `vue-tsc --noEmit` 类型检查。
-- `pnpm build`：先类型检查再打包前端至 `dist/`。
-- `pnpm test`：运行 Vitest 单元测试（`src/**/*.spec.ts` 与 `scripts/**/*.spec.mjs`）。
-- `pnpm e2e`：运行 Playwright 端到端测试（`e2e/*.spec.ts`，Tauri 运行时由 `e2e/tauri-mock.js` 模拟）。
-- `pnpm preview`：本地预览前端生产构建。
-- `pnpm tauri dev`：运行完整 Tauri 桌面应用（若界面停留在旧版，先执行 `pnpm build`）。
-- `pnpm tauri build --bundles msi`：构建 Windows MSI 生产安装包（产物在 `src-tauri/target/release/bundle/msi/`）。
-
-### Web 管理后台（`admin-web/`）
-- `pnpm admin:dev`：启动后台开发服务器（`http://127.0.0.1:5180`，`/api` 代理到 `TASKREMINDER_DEV_SERVER`，默认 `http://127.0.0.1:8080`）。
-- `pnpm admin:build`：类型检查并构建到 `admin-web/dist/`。
-- `pnpm admin:test`：运行后台 Vitest 单元测试（`admin-web/src/**/*.spec.ts`）。
-
-### Rust 检查（客户端 + 服务端）
-- **客户端（`src-tauri/`）**：
-  - `cd src-tauri && cargo fmt --check`
-  - `cd src-tauri && cargo clippy --all-targets -- -D warnings`
-  - `cd src-tauri && cargo test`
-- **共享核心与云端服务（仓库根 Workspace）**：
-  - `cargo fmt --all -- --check`
-  - `cargo clippy --workspace --all-targets -- -D warnings`
-  - `cargo test --workspace --locked`（运行 `server/tests/` 集成测试需设置 `TEST_DATABASE_URL=mysql://...`）
+- 前端：`pnpm build`（类型检查 + 打包到 `dist/`）、`pnpm test`（Vitest）、`pnpm e2e`（Playwright，Tauri 运行时由 `e2e/tauri-mock.js` 模拟）；其余脚本见 `package.json`。
+- `pnpm tauri dev` 运行完整桌面应用，界面停留在旧版时先执行 `pnpm build`；`pnpm tauri build --bundles msi` 构建 Windows MSI（产物在 `src-tauri/target/release/bundle/msi/`）。
+- 后台：`pnpm admin:dev`（`http://127.0.0.1:5180`，`/api` 代理到 `TASKREMINDER_DEV_SERVER`，默认 `http://127.0.0.1:8080`）、`pnpm admin:build`、`pnpm admin:test`。
+- Rust 有两个独立工作区，分别检查：
+  - 客户端：在 `src-tauri/` 里执行 `cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test`。
+  - 共享核心与服务端（仓库根）：`cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace --locked`（运行 `server/tests/` 集成测试需设置 `TEST_DATABASE_URL=mysql://...`）。
 
 ---
 
-## 版本管理与云端更新包发布
+## 版本与发版
 
-### 版本升级同步策略（避免漏改或错改）
-每次升级版本号时，严格按以下清单操作：
-
-1. **必须同步修改的四处核心版本号**（改完执行 `node scripts/check-release-version.mjs v<版本>` 校验一致）：
-   - `package.json`（`"version"`）
-   - `src-tauri/Cargo.toml`（`[package].version`）
-   - `src-tauri/tauri.conf.json`（`"version"`）
-   - 根目录 `Cargo.toml`（`[workspace.package].version`，统一控制 `crates/core` 与 `server`）
-2. **必须联动更新的配套文件**：
-   - `Cargo.lock`：同步更新 `task_reminder_core` 与 `task_reminder_server` 的 `version`（否则 CI 与 `server/Dockerfile` 的 `--locked` 构建会失败）。
-   - `src-tauri/Cargo.lock`：同步更新 `task_reminder_app` 与 `task_reminder_core` 的 `version`（CI 桌面端检查使用 `--locked`）。
-   - `deploy/docker-compose.yml`：同步更新默认镜像 `image: ${SERVER_IMAGE:-ghcr.io/zhouyilong/task-reminder-server:<版本>}`。
-   - `e2e/tauri-mock.js`：同步更新模拟返回的客户端与服务端 `version`（`e2e/updater.spec.ts` 中的候选新版本需高于当前版本）。
-   - `admin-web/package.json` 的 `version` 仅作标识，随应用版本一并更新即可（不参与版本校验）。
-3. **不要随应用版本误改的独立版本**：
-   - `crates/core/src/protocol.rs` 的 `SCHEMA_VERSION`（当前 `3.0.0`）：仅代表云端业务同步数据结构/协议版本，普通迭代**不要改动**（`server/tests/integration.rs` 也会校验它）。
-   - `src-tauri/migrations/` 与 `server/migrations/`：历史迁移版本号只追加、不修改。
-4. **发布说明与路线图**：在 `docs/release-notes/v<版本>.md` 编写发布说明，并在 `docs/ROADMAP.md` 补充变更记录。
-
-### 打包并上传到自建云端
-
-1. 按上节同步版本号并运行版本校验。
-2. 编写 `docs/release-notes/v<版本>.md`。
-3. 在 Windows 执行 `pnpm tauri build --bundles msi`。
-4. 设置 `TASKREMINDER_SERVER_URL` 和 `TASKREMINDER_RELEASE_TOKEN`，再执行 `pnpm release:upload`。也可以用 `TASKREMINDER_ADMIN_USERNAME` 和 `TASKREMINDER_ADMIN_PASSWORD` 登录。脚本默认按版本查找 MSI 与发布说明，可用 `--version`、`--file`、`--notes` 覆盖。用 `--draft` 上传未发布版本，明确传入 `--overwrite` 才覆盖同版本。
-
-### 云端更新包上传与管理接口
-
-自建服务通过 `app_releases` 表和 `UPDATES_STORAGE_DIR` 持久卷托管全部更新包。更新、发布脚本与桌面管理复用该服务。
-
-- **服务地址**：客户端复用设置中的云端地址，默认值由 `DEFAULT_SERVER_URL` 定义。下载与安装、管理与上传支持 `http://` / `https://`（`updater::client::require_update_server`）；`secureTransport`（`is_secure_transport`：HTTPS 或本机回环）仅用于界面提示明文风险，不阻止下载。
-- **鉴权方式（管理接口二选一）**：
-  1. 静态发布令牌：`X-Release-Token: <RELEASE_UPLOAD_TOKEN>`（服务端配置 `RELEASE_UPLOAD_TOKEN` 环境变量后生效，推荐用于本地脚本或 AI 自动上传）。
-  2. 管理员 JWT：`Authorization: Bearer <access_token>`（通过 `POST /api/v1/auth/login` 使用 `admin` 账号登录获取）。
-- **核心接口一览**：
-  - `GET /api/v1/updates/latest?platform=windows-x86_64&current_version=<semver>`（公开）：查询指定平台最新已发布版本及是否需要更新。
-  - `GET /api/v1/updates/download/{id}`（公开）：流式下载已发布 MSI 安装包（返回原始字节与 `Content-Length`、`X-Content-SHA256`）。
-  - `GET /api/v1/admin/releases`（需鉴权）：查看全部版本列表（含已下架记录与 `isLatestPublished` 标记）。
-  - `POST /api/v1/admin/releases`（需鉴权）：`multipart/form-data` 上传新版本 MSI 安装包，服务端会校验 MSI 文件格式并自动计算 SHA-256。
-    - `file`（必填）：`.msi` 文件本体（默认上限由服务端 `UPDATES_MAX_UPLOAD_MB` 控制，默认 100 MB）。
-    - `version`（必填）：合法 SemVer 版本号（不含 `+build` 元数据，如 `3.0.2`）。
-    - `platform`（可选，默认 `windows-x86_64`）：目标平台标识。
-    - `notes`（可选）：更新说明文本（最大 65535 字节）。
-    - `is_published`（可选，默认 `true`）：上传后是否立即上架。
-    - `overwrite`（可选，默认 `false`）：同 `version + platform` 已存在时是否允许覆盖。
-  - `PATCH /api/v1/admin/releases/{id}`（需鉴权）：JSON 修改 `notes` 或切换 `isPublished`（上架/下架止损）。
-  - `DELETE /api/v1/admin/releases/{id}`（需鉴权）：删除版本记录并清理服务端磁盘上的 MSI 文件。
-- **上传示例（`curl`）**：
-  ```bash
-  # 方式 1：使用 X-Release-Token（推荐）
-  curl -fsS -X POST "$SERVER_URL/api/v1/admin/releases" \
-    -H "X-Release-Token: $RELEASE_UPLOAD_TOKEN" \
-    -F "file=@src-tauri/target/release/bundle/msi/任务提醒_3.0.2_x64_zh-CN.msi" \
-    -F "version=3.0.2" \
-    -F "platform=windows-x86_64" \
-    -F "notes=<docs/release-notes/v3.0.2.md" \
-    -F "is_published=true"
-
-  # 方式 2：用 POST "$SERVER_URL/api/v1/auth/login" 登录，上传时改用 Authorization: Bearer $ADMIN_ACCESS_TOKEN
-  ```
-
-### 云端服务部署与更新（GHCR 镜像）
-
-- **镜像来源**：推送 `v<版本>` tag 或手动触发 `.github/workflows/server-docker.yml` 后，GitHub Actions 自动构建并推送服务端镜像 `ghcr.io/zhouyilong/task-reminder-server:<版本>` 与 `:latest`（默认仅构建 `linux/amd64` 以匹配当前云主机并跳过 QEMU 仿真；如需多架构可在手动触发时传入 `platforms=linux/amd64,linux/arm64`）。云端直接拉取预构建镜像，不在云主机上从源码编译 Rust。
-- **部署配置**：`deploy/docker-compose.yml` 默认使用 `image: ${SERVER_IMAGE:-ghcr.io/zhouyilong/task-reminder-server:<版本>}`；如需临时指定版本或回滚，可通过 `deploy/.env` 或命令前传入 `SERVER_IMAGE=...` 覆盖。
-- **线上标准更新步骤**（服务器地址见 `DEFAULT_SERVER_URL`，默认部署目录 `/root/workspace/task-reminder/deploy`）：
-  1. **备份数据库**（升级前先在部署目录上级 `backups/` 保留一份 SQL 备份）：
-     ```bash
-     set -a && source /root/workspace/task-reminder/deploy/.env && set +a
-     mkdir -p /root/workspace/task-reminder/backups
-     docker exec -e MYSQL_PWD="$MYSQL_PASSWORD" task-reminder-mysql mysqldump --no-tablespaces -u"$MYSQL_USER" "$MYSQL_DATABASE" \
-       > /root/workspace/task-reminder/backups/task_reminder-$(date +%Y%m%d-%H%M%S).sql
-     ```
-  2. **同步配置并拉取镜像**：将最新的 `deploy/docker-compose.yml` 同步到服务器（或在服务端直接指定 `SERVER_IMAGE=ghcr.io/zhouyilong/task-reminder-server:<版本>`），在部署目录执行：
-     ```bash
-     cd /root/workspace/task-reminder/deploy
-     docker compose pull server
-     docker compose up -d server
-     ```
-     服务启动时会自动执行 `server/migrations/` 中的增量 SQL 迁移，无需手动执行 SQL。
-  3. **验收检查**：检查容器日志并访问健康接口确认版本号与状态：
-     ```bash
-     docker logs --tail 50 task-reminder-server
-     curl -fsS http://127.0.0.1:8080/api/v1/health
-     ```
-- **本地从源码构建（可选兜底）**：仅在需要离线或本地调试构建镜像时，在仓库根目录执行 `docker build -f server/Dockerfile -t ghcr.io/zhouyilong/task-reminder-server:<版本> .`。
+- 升级版本号、写发布说明、打包上传更新包、更新线上服务端的完整清单与步骤在 `docs/guide/release.md`，**发版或改版本号前先读它**。
+- 不要随应用版本改动：`crates/core/src/protocol.rs` 的 `SCHEMA_VERSION`（当前 `3.0.0`，只代表云端同步协议版本，`server/tests/integration.rs` 会校验）；`src-tauri/migrations/` 与 `server/migrations/` 的历史迁移只追加、不修改。
 
 ---
 
