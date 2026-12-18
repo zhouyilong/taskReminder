@@ -11,7 +11,7 @@ export const MAX_BATCH = 100;
 const collator = new Intl.Collator("zh-Hans-CN", { numeric: true, sensitivity: "base" });
 
 /** 文件夹在前；其余按所选方式排序，相同时按名称。 */
-export const sortNodes = (nodes: readonly DriveNode[], key: SortKey) =>
+export const sortNodes = <T extends Pick<DriveNode, "kind" | "name" | "size" | "updatedAt">>(nodes: readonly T[], key: SortKey) =>
   [...nodes].sort((a, b) => {
     if (a.kind !== b.kind) return a.kind === "folder" ? -1 : 1;
     const byName = collator.compare(a.name, b.name);

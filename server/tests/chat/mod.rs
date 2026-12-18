@@ -1076,5 +1076,6 @@ async fn send_rate_limit_and_retention() {
 mod avatars;
 mod drive;
 mod files;
+mod share;
 mod transfer;
 mod v3217;

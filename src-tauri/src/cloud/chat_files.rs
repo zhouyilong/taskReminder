@@ -112,10 +112,16 @@ fn upload_body(bytes: Bytes, progress: impl Fn(usize) + Send + Sync + 'static) -
     reqwest::Body::wrap_stream(futures_util::stream::iter(chunks))
 }
 
-/// 文件从哪里取：会话里的消息、本人的收藏（v3.2.17，原消息可能已看不到），或微盘（v3.2.18）。
+/// 文件从哪里取：会话里的消息、本人的收藏（v3.2.17，原消息可能已看不到）、微盘（v3.2.18），
+/// 或别人分享的链接（v3.2.23，`token` 为输对提取码后拿到的访问令牌）。
 #[derive(Clone, Debug, Deserialize)]
 #[serde(untagged, rename_all_fields = "camelCase")]
 pub enum ChatFileSource {
+    Share {
+        share_code: String,
+        node_id: String,
+        token: String,
+    },
     Favorite {
         favorite_id: i64,
     },
@@ -133,6 +139,16 @@ pub enum ChatFileSource {
 impl ChatFileSource {
     fn path(&self) -> Result<String, AppError> {
         Ok(match self {
+            Self::Share {
+                share_code,
+                node_id,
+                token,
+            } => format!(
+                "/api/v1/shares/{}/nodes/{}/file?t={}",
+                super::chat::path_id(share_code)?,
+                super::chat::path_id(node_id)?,
+                super::chat::path_id(token)?
+            ),
             Self::Favorite { favorite_id } => {
                 format!("/api/v1/chat/favorites/{}/file", favorite_id)
             }
@@ -304,7 +320,11 @@ impl CloudSyncService {
 
         let mut path = source.path()?;
         if thumbnail {
-            path.push_str("?thumbnail=true");
+            path.push_str(if path.contains('?') {
+                "&thumbnail=true"
+            } else {
+                "?thumbnail=true"
+            });
         }
         let resp = self
             .authed_send(|client, base, token| {
@@ -393,6 +413,11 @@ mod tests {
             path(json!({ "driveKey": "personal", "nodeId": "n-1" })).unwrap(),
             "/api/v1/drive/spaces/personal/nodes/n-1/file"
         );
+        assert_eq!(
+            path(json!({ "shareCode": "Ab12Cd34Ef", "nodeId": "n-1", "token": "0af3" })).unwrap(),
+            "/api/v1/shares/Ab12Cd34Ef/nodes/n-1/file?t=0af3"
+        );
+        assert!(path(json!({ "shareCode": "Ab12", "nodeId": "n", "token": "a&b" })).is_err());
         assert!(path(json!({ "conversationId": "c1" })).is_err());
     }
 

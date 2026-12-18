@@ -92,6 +92,10 @@ pub struct ServerConfig {
     pub drive_quota_bytes: i64,
     /// 微盘回收站保留天数（`DRIVE_TRASH_DAYS`，默认 30）。
     pub drive_trash_days: i64,
+    /// 微盘分享开关（`DRIVE_SHARE_ENABLED`，默认开启，v3.2.23）；关闭时已有链接全部打不开。
+    pub drive_share_enabled: bool,
+    /// 分享链接的对外地址（`DRIVE_SHARE_BASE_URL`，可选，不带末尾 `/`）；为空时客户端用自己连接的服务器地址。
+    pub drive_share_base_url: Option<String>,
     /// 物品收纳总开关（`INVENTORY_ENABLED`，默认开启，v3.2.9）。
     pub inventory_enabled: bool,
     /// 收纳照片存放目录（`INVENTORY_FILES_STORAGE_DIR`），同一内容按 SHA-256 只存一份。
@@ -223,6 +227,17 @@ impl ServerConfig {
             .and_then(|v| v.trim().parse::<i64>().ok())
             .unwrap_or(DEFAULT_DRIVE_TRASH_DAYS)
             .clamp(1, 365);
+        let drive_share_enabled = env_bool("DRIVE_SHARE_ENABLED", true)?;
+        let drive_share_base_url = match env::var("DRIVE_SHARE_BASE_URL") {
+            Ok(value) if !value.trim().is_empty() => {
+                let value = value.trim().trim_end_matches('/').to_string();
+                if !(value.starts_with("http://") || value.starts_with("https://")) {
+                    return Err("DRIVE_SHARE_BASE_URL 须以 http:// 或 https:// 开头".to_string());
+                }
+                Some(value)
+            }
+            _ => None,
+        };
         let inventory_enabled = env_bool("INVENTORY_ENABLED", true)?;
         let inventory_files_storage_dir = env::var_os("INVENTORY_FILES_STORAGE_DIR")
             .filter(|value| !value.is_empty())
@@ -274,6 +289,8 @@ impl ServerConfig {
             drive_enabled,
             drive_quota_bytes,
             drive_trash_days,
+            drive_share_enabled,
+            drive_share_base_url,
             inventory_enabled,
             inventory_files_storage_dir,
             inventory_photo_max_bytes,

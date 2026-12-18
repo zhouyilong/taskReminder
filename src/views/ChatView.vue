@@ -159,11 +159,12 @@
     </div>
     <ChatFavoritesModal v-if="canFavorite" />
     <ChatSettingsModal :open="settingsOpen" @close="settingsOpen = false" />
+    <ShareOpenModal v-if="shareRequest" :initial-text="shareRequest" @close="shareRequest = null" />
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api } from "../api";
 import ChatAvatar from "../components/ChatAvatar.vue";
@@ -181,8 +182,10 @@ import { useChat } from "../composables/useChat";
 import { useCloud } from "../composables/useCloud";
 import { useNow } from "../composables/useNow";
 import type { ChatConversation } from "../types";
+import { shareRequest } from "../workbench/apps/drive/opener";
 
 defineProps<{ standalone?: boolean }>();
+const ShareOpenModal = defineAsyncComponent(() => import("../workbench/apps/drive/components/ShareOpenModal.vue"));
 
 const {
   available,

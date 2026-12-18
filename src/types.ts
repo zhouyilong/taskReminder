@@ -644,7 +644,9 @@ export type ChatFileSource =
   | { conversationId: string; messageId: number }
   | { favoriteId: number }
   /** 微盘（v3.2.18）：`driveKey` 为 `personal` 或会话 ID。 */
-  | { driveKey: string; nodeId: string };
+  | { driveKey: string; nodeId: string }
+  /** 别人分享的链接（v3.2.23）：`token` 为输对提取码后拿到的访问令牌。 */
+  | { shareCode: string; nodeId: string; token: string };
 
 /** 一通语音通话（v3.2.17）。 */
 export interface ChatCall {

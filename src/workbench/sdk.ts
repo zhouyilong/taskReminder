@@ -172,6 +172,11 @@ export const drive = {
   conversations: (): Promise<ChatConversation[]> => api.chatListConversations(),
   sendFile: (conversationId: string, file: ChatAttachment, name: string, kind: "image" | "file", clientMsgId: string) =>
     api.chatSendMessage(conversationId, { content: name, msgType: kind, fileId: file.id, clientMsgId }),
+  /** 发一条文字消息（分享链接，v3.2.23）。 */
+  sendText: (conversationId: string, content: string, clientMsgId: string) =>
+    api.chatSendMessage(conversationId, { content, clientMsgId }),
+  /** 用系统浏览器打开（仅 http/https）。 */
+  openInBrowser: (url: string) => api.chatOpenLink(url),
   /** 打开聊天并定位到原消息。 */
   locateMessage: (conversationId: string, messageId: number) => api.chatLocateMessage(conversationId, messageId),
   /** 微盘有改动（`payload` 为空表示重新连上，全部重新拉取）。 */

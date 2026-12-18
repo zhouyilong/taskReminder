@@ -107,6 +107,21 @@ impl SendLimiter {
         self.try_acquire_at(key, limit, Instant::now())
     }
 
+    /// 窗口内是否已达上限（只查看，不计数）：用于“失败才计数”的场景（v3.2.23 分享提取码）。
+    pub fn exceeded(&self, key: &str, limit: usize) -> bool {
+        self.exceeded_at(key, limit, Instant::now())
+    }
+
+    fn exceeded_at(&self, key: &str, limit: usize, now: Instant) -> bool {
+        let map = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        map.get(key).is_some_and(|sent| {
+            sent.iter()
+                .filter(|at| now.duration_since(**at) < self.window)
+                .count()
+                >= limit
+        })
+    }
+
     fn try_acquire_at(&self, key: &str, limit: usize, now: Instant) -> bool {
         let mut map = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         if map.len() > PRUNE_THRESHOLD {
@@ -189,6 +204,18 @@ mod tests {
         assert!(limiter.try_acquire_at("other", 2, start + Duration::from_secs(5)));
         assert!(limiter.try_acquire_at("u", 2, start + SEND_WINDOW));
         assert!(!limiter.try_acquire_at("u", 2, start + SEND_WINDOW));
+    }
+
+    #[test]
+    fn exceeded_only_looks() {
+        let limiter = SendLimiter::default();
+        let start = Instant::now();
+        assert!(!limiter.exceeded_at("k", 2, start));
+        assert!(limiter.try_acquire_at("k", 2, start));
+        assert!(limiter.try_acquire_at("k", 2, start));
+        assert!(limiter.exceeded_at("k", 2, start));
+        assert!(limiter.exceeded_at("k", 2, start), "查看不计数");
+        assert!(!limiter.exceeded_at("k", 2, start + SEND_WINDOW));
     }
 
     #[test]

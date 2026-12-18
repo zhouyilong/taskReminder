@@ -125,7 +125,7 @@
     // 网络代理（v3.2.5）。
     network: { proxyMode: "none", effectiveProxy: null, serverUrl: "https://cloud.example.test", ...(seed.network ?? {}) },
     updater: {
-      revision: 0, phase: "idle", release: null, currentVersion: "3.2.22",
+      revision: 0, phase: "idle", release: null, currentVersion: "3.2.23",
       serverUrl: "https://updates.example.test", secureTransport: true, platformSupported: true,
       lastCheckAt: null, downloadedBytes: 0, error: null, ...(seed.updater ?? {})
     },
@@ -270,7 +270,7 @@
     });
     return {
       enabled: true,
-      features: ["chat.hide", "chat.delete_for_everyone", "chat.search", "chat.files", "chat.typing", "chat.avatars", "chat.pins", "chat.conversation_pin", "chat.favorites", "chat.calls", "chat.drive"],
+      features: ["chat.hide", "chat.delete_for_everyone", "chat.search", "chat.files", "chat.typing", "chat.avatars", "chat.pins", "chat.conversation_pin", "chat.favorites", "chat.calls", "chat.drive", "drive.share"],
       fileLimits: { imageMaxBytes: 10 * 1024 * 1024, fileMaxBytes: 50 * 1024 * 1024 },
       // v3.2.6：选择文件对话框返回的文件与已上传的文件。
       pickFiles: [],
@@ -498,6 +498,20 @@
         ],
         "c-alice": [shared, node("议程.docx", shared.id, file("fd4", "议程.docx", "application/octet-stream", 2048), { createdByName: "爱丽丝" })]
       },
+      // 分享（v3.2.23）：我的分享，以及别人分享、可在应用内打开的链接（分享码 → 提取码与内容）。
+      shareSupported: true,
+      shares: [],
+      publicShares: {
+        Xy12Ab34Cd: {
+          password: "k7m2",
+          info: { code: "Xy12Ab34Cd", title: "旅行照片", sharerName: "爱丽丝", createdAt: at(), expiresAt: null, needsPassword: true, status: "active" },
+          nodes: [
+            { id: "s-1", parentId: null, kind: "folder", name: "旅行照片", size: 0, mime: "", sha256: "", thumbnailSha256: null, updatedAt: at() },
+            { id: "s-2", parentId: "s-1", kind: "file", name: "海边.png", size: 30720, mime: "image/png", sha256: "5".padEnd(64, "0"), thumbnailSha256: null, updatedAt: at() },
+            { id: "s-3", parentId: "s-1", kind: "file", name: "行程.pdf", size: 4096, mime: "application/pdf", sha256: "6".padEnd(64, "0"), thumbnailSha256: null, updatedAt: at() }
+          ]
+        }
+      },
       ...(seed.drive ?? {})
     };
   })();
@@ -517,6 +531,25 @@
         fileCount: files.length, usedBytes: files.reduce((sum, item) => sum + item.size, 0), quotaBytes: drive.quotaBytes, version: drive.version
       };
     };
+    // v3.2.23：分享。
+    if (parts[1] === "shares") {
+      if (method === "GET") return ok(drive.shares);
+      if (parts[2] === "cancel") {
+        drive.shares = drive.shares.filter(item => !body.ids.includes(item.id));
+        return ok({ ids: body.ids });
+      }
+      const share = drive.shares.find(item => item.id === parts[2]);
+      if (!share) return fail(404, "分享不存在或已被取消");
+      if ("password" in body) share.password = body.password;
+      if ("expiresInDays" in body) share.expiresAt = body.expiresInDays ? new Date(Date.now() + body.expiresInDays * 86400000).toISOString() : null;
+      return ok(share);
+    }
+    if (parts[1] === "shared") {
+      const shared = drive.publicShares[parts[2]];
+      if (!shared) return fail(404, "分享不存在或已被取消");
+      if (shared.password && (body.password ?? "") !== shared.password) return fail(403, body.password ? "提取码错误" : "请输入提取码");
+      return ok({ info: shared.info, nodes: shared.nodes, token: "0a1b2c", own: false });
+    }
     // v3.2.22：文件传输助手也有微盘，排在会话微盘最前面。
     if (pathname === "drive/spaces")
       return ok(["personal", ...[...chat.conversations].sort((a, b) => Number(b.kind === "transfer") - Number(a.kind === "transfer")).map(item => item.id)].map(spaceOf));
@@ -559,6 +592,23 @@
         .filter(item => !query.get("kind") || item.msgType === query.get("kind"))
         .reverse();
       return ok({ messages, hasMore: false });
+    }
+    if (route === "POST shares") {
+      const items = nodesOf(key).filter(item => body.ids.includes(item.id));
+      const share = {
+        id: `sh-${drive.shares.length + 1}`, code: `Ab12Cd34E${drive.shares.length}`, url: null, spaceKey: key, spaceName: spaceOf(key).name,
+        title: items.length > 1 ? `${items[0].name} 等 ${items.length} 项` : items[0].name, itemCount: items.length, liveCount: items.length,
+        folder: items.length === 1 && items[0].kind === "folder", password: body.password,
+        expiresAt: body.expiresInDays ? new Date(Date.now() + body.expiresInDays * 86400000).toISOString() : null,
+        createdAt: at8601(), status: "active", viewCount: 3, downloadCount: 1, saveCount: 0
+      };
+      drive.shares.unshift(share);
+      return ok(share);
+    }
+    if (route === "POST save-share") {
+      const shared = drive.publicShares[body.code];
+      const roots = body.ids.length ? shared.nodes.filter(item => body.ids.includes(item.id)) : shared.nodes.filter(item => !item.parentId);
+      return mutate(roots.map(item => add(item.name, body.parentId, item.kind === "file" ? drive.file(item.id, item.name, item.mime, item.size) : null)));
     }
     if (route === "POST folders") return mutate([add(body.name.trim(), body.parentId, null)]);
     if (route === "POST files") {
@@ -1605,7 +1655,7 @@
     }),
     cloud_test_connection: () => ({
       status: "ok",
-      version: "3.2.22",
+      version: "3.2.23",
       schemaVersion: "3.0.0",
       syncFeatures: ["task.reminderOffsets", "recurring.repeatOptions", "time.sessions", "task.note"],
       authFeatures: ["auth.qr"]
@@ -1884,7 +1934,7 @@
     list_backups: () => ({ backups: [], dir: "" }),
     create_backup_now: () => null,
     open_backup_dir: () => null,
-    "plugin:app|version": () => "3.2.22",
+    "plugin:app|version": () => "3.2.23",
     "plugin:app|name": () => "任务提醒",
     "plugin:event|listen": ({ event, handler }) => {
       const list = listeners.get(event) ?? [];
@@ -1913,7 +1963,7 @@
     admin_list_releases: () => state.releases,
     admin_pick_release_file: () => ({
       path: "/mock/任务提醒_3.2.5_x64_zh-CN.msi",
-      fileName: "任务提醒_3.2.22_x64_zh-CN.msi", fileSize: 2048, guessedVersion: "3.2.22"
+      fileName: "任务提醒_3.2.23_x64_zh-CN.msi", fileSize: 2048, guessedVersion: "3.2.23"
     }),
     admin_upload_release: ({ upload }) => {
       const release = {
@@ -1963,7 +2013,8 @@
     chat_open_folder: ({ name }) => `C:/Users/me/Downloads/任务提醒/${name}`,
     chat_locate_message: () => null,
     drive_status: () => ({
-      cloud: state.cloud.mode === "cloud", userId: state.cloud.userId ?? "", online: !drive.offline, supported: drive.supported, fileLimits: chat.fileLimits
+      cloud: state.cloud.mode === "cloud", userId: state.cloud.userId ?? "", online: !drive.offline, supported: drive.supported, fileLimits: chat.fileLimits,
+      shareSupported: drive.supported && drive.shareSupported, serverUrl: "http://127.0.0.1:8080"
     }),
     drive_api: ({ method, path, body }) => driveApi(method, path, body),
     // 头像（v3.2.16）。`chat_set_avatar` 的请求体是原始字节，群聊 ID 在请求头里。

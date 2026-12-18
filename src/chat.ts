@@ -31,6 +31,8 @@ export const CHAT_FEATURE_FAVORITES = "chat.favorites";
 export const CHAT_FEATURE_CALLS = "chat.calls";
 /** 微盘（v3.2.18）。 */
 export const CHAT_FEATURE_DRIVE = "chat.drive";
+/** 微盘分享链接（v3.2.23）。 */
+export const CHAT_FEATURE_DRIVE_SHARE = "drive.share";
 export const FAVORITE_PAGE = 30;
 /** 输入时最多每 3 秒上报一次“正在输入”，接收方 6 秒没有新信号即隐藏。 */
 export const TYPING_SEND_INTERVAL_MS = 3_000;
