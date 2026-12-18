@@ -48,7 +48,7 @@ test("文件传输助手有专用图标，发送后只有删除没有撤回", as
   await expect(dialog.getByRole("checkbox")).toHaveCount(0);
 });
 
-test("文件传输助手的微盘就是我的微盘，聊天文件仍按本会话列出", async ({ page }) => {
+test("文件传输助手有自己的微盘，聊天文件按本会话列出", async ({ page }) => {
   await openChat(page);
   await page.locator(".chat-item", { hasText: "文件传输助手" }).click();
   await page.locator(".chat-thread-header").getByRole("button", { name: "微盘" }).click();
@@ -57,7 +57,7 @@ test("文件传输助手的微盘就是我的微盘，聊天文件仍按本会�
   await panel.getByRole("tab", { name: "聊天文件" }).click();
   await expect
     .poll(async () => (await invokeCalls(page, "drive_api")).map(call => String(call.args.path)))
-    .toEqual(expect.arrayContaining(["drive/spaces/personal/snapshot", "drive/spaces/c-transfer/chat-files"]));
+    .toEqual(expect.arrayContaining(["drive/spaces/c-transfer/snapshot", "drive/spaces/c-transfer/chat-files"]));
 });
 
 test("可以把消息转发到文件传输助手", async ({ page }) => {
@@ -88,12 +88,14 @@ for (const label of ["chat", "workbench-timestamp", "workbench-drive"]) {
   test(`独立窗口 ${label} 可以锚定与取消`, async ({ page }) => {
     await openWindow(page, label);
     const pin = page.locator(".window-pin");
-    await expect(pin).toHaveText("锚定");
+    // 聊天窗口只显示图标（v3.2.22），名称在 aria-label。
+    const name = label === "chat" ? (value: string) => expect(pin).toHaveAttribute("aria-label", value) : (value: string) => expect(pin).toHaveText(value);
+    await name("锚定");
     await pin.click();
-    await expect(pin).toHaveText("已锚定");
+    await name("已锚定");
     await expect(pin).toHaveAttribute("aria-pressed", "true");
     await pin.click();
-    await expect(pin).toHaveText("锚定");
+    await name("锚定");
     expect((await invokeCalls(page, "set_standalone_pinned")).map(call => call.args)).toEqual([{ pinned: true }, { pinned: false }]);
   });
 }

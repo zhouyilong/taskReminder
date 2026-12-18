@@ -73,7 +73,9 @@ test("头像：裁剪后上传本人头像，可以移除；别人换头像即�
 
 test("群头像：群主在群设置里上传", async ({ page }) => {
   await openChat(page);
-  await page.getByRole("button", { name: "新建群聊" }).click();
+  // v3.2.22：“新建群聊”在“+”菜单里。
+  await page.getByRole("button", { name: "发起聊天" }).click();
+  await page.locator(".context-menu").getByText("新建群聊", { exact: true }).click();
   const create = page.locator(".modal", { hasText: "新建群聊" });
   await create.getByLabel("群名称").fill("项目组");
   await create.locator(".chat-picker-item").first().click();

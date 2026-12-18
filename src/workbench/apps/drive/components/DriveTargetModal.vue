@@ -79,7 +79,9 @@ const busy = ref(false);
 const error = ref("");
 
 const spaceLabel = (space: DriveSpace) =>
-  space.key === PERSONAL_KEY ? space.name : `${space.conversationKind === "direct" ? "私聊" : "会话"} · ${space.name}`;
+  space.key === PERSONAL_KEY || space.conversationKind === "transfer"
+    ? space.name
+    : `${space.conversationKind === "direct" ? "私聊" : "会话"} · ${space.name}`;
 const snapshot = computed(() => state.snapshots[key.value]);
 const path = computed(() => folderPath(snapshot.value?.nodes ?? [], folderId.value));
 const folders = computed(() => {

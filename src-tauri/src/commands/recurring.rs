@@ -278,6 +278,26 @@ pub fn preview_recurring_rule(
     ))
 }
 
+/// 按表单草稿预估下一次提前提醒的时间（v3.2.22），勾选了避开非工作日时是挪过之后的那天；
+/// 没有设置提前提醒时为 None。接下来那次的提前时间已经过去时取再下一次的。
+#[tauri::command]
+pub fn preview_recurring_advance(payload: CreateRecurringPayload) -> ApiResult<Option<String>> {
+    let mut draft = draft_from_payload(payload);
+    into_api(recurrence::sanitize_recurring_task(&mut draft))?;
+    draft.next_trigger = into_api(recurrence::compute_next_trigger(&draft, None))?;
+    let now = time::now();
+    let until = now + chrono::Duration::days(366 * 20);
+    for next in into_api(recurrence::upcoming_triggers(&draft, until, 3))? {
+        draft.next_trigger = next;
+        match recurrence::advance_alert_time(&draft) {
+            None => return Ok(None),
+            Some(at) if at > now => return Ok(Some(time::format_datetime(&at))),
+            Some(_) => {}
+        }
+    }
+    Ok(None)
+}
+
 /// 预估每个循环提醒在 `until`（含）之前的触发时间，每个任务最多 `limit` 个。
 #[tauri::command]
 pub fn preview_recurring_triggers(

@@ -27,6 +27,10 @@ describe("labels", () => {
     expect(
       describeRepeatRule({ ...base, repeatMode: "MONTHLY", scheduleDay: 15, repeatOptions: '{"advanceDays":3,"workdayOnly":true}' })
     ).toBe("每月 15 日 09:30（提前 3 天） · 仅工作日");
+    // v3.2.22：提前提醒避开非工作日。
+    expect(
+      describeRepeatRule({ ...base, repeatMode: "MONTHLY", scheduleDay: 15, repeatOptions: '{"advanceDays":1,"advanceWorkday":true}' })
+    ).toBe("每月 15 日 09:30（提前 1 天，避开非工作日）");
     expect(describeRepeatRule({ ...base, repeatMode: "WORKDAY", repeatOptions: '{"workdayOnly":true}' })).toBe("法定工作日 09:30");
     expect(describeRepeatRule({ ...base, repeatMode: "INTERVAL_RANGE", startTime: "09:00" })).toBe(
       "每 60 分钟（09:00 - 23:59）"

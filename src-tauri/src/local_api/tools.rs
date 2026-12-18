@@ -211,6 +211,7 @@ fn recurring_fields() -> Map<String, Value> {
         "includeLeap": { "type": "boolean", "description": "LUNAR_YEARLY：闰月也提醒" },
         "sinceYear": { "type": "integer", "description": "YEARLY、LUNAR_YEARLY：起始年份，用于显示“第 N 周年”" },
         "advanceDays": { "type": ["integer", "null"], "description": "提前几天再提醒一次（每月类、每隔几周 / 几个月、每年类）" },
+        "advanceWorkday": { "type": ["boolean", "null"], "description": "提前提醒避开非工作日：提前的那天是法定节假日或周末时继续往前，挪到最近的工作日（需同时设置 advanceDays）" },
         "workdayOnly": { "type": "boolean", "description": "仅法定工作日生效：落在法定节假日和周末的那一次跳过，调休上班日照常提醒（WORKDAY、MONTHLY_LAST_WORKDAY 以外的模式）" },
         "todoOnTrigger": { "type": "boolean", "description": "到点生成便签待办：每次提醒时新建一条待办（标题为提醒描述，当天 17:30 截止，已过 17:30 则次日），一天最多一条（INTERVAL_RANGE 以外的模式）" },
         "intervalMinutes": { "type": "integer", "minimum": 1, "description": "INTERVAL_RANGE：间隔分钟数，默认 60" },

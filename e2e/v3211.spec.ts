@@ -160,7 +160,7 @@ test("上传成功后发送失败，重试复用文件并在独立窗口窄屏�
   const sends = await invokeCalls(page, "chat_send_message");
   expect(sends).toHaveLength(2);
   expect(sends[1].args).toEqual(sends[0].args);
-  await page.getByText("‹ 返回").click();
+  await page.getByRole("button", { name: "返回", exact: true }).click();
   await expect(page.locator(".chat-list")).toBeVisible();
 });
 

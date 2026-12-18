@@ -74,7 +74,7 @@ async fn transfer_assistant_is_private_and_reaches_own_devices() {
         StatusCode::BAD_REQUEST
     );
 
-    // 没有单独的微盘，但能按文件浏览，也能存进我的微盘。
+    // v3.2.22：有自己的微盘，排在“我的微盘”之后、其他会话之前；聊天文件照常按会话列出。
     let spaces: Vec<DriveSpace> = {
         let (status, body) = send_json(
             &ctx.app,
@@ -87,7 +87,8 @@ async fn transfer_assistant_is_private_and_reaches_own_devices() {
         assert_eq!(status, StatusCode::OK);
         parse_json(&body)
     };
-    assert!(spaces.iter().all(|space| space.key != id));
+    assert_eq!(spaces[0].key, "personal");
+    assert_eq!(spaces[1].key, id);
     let (status, body) = send_json(
         &ctx.app,
         Method::GET,
@@ -107,7 +108,17 @@ async fn transfer_assistant_is_private_and_reaches_own_devices() {
         None::<&Value>,
     )
     .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(status, StatusCode::OK);
+    // 别人看不到。
+    let (status, _) = send_json(
+        &ctx.app,
+        Method::GET,
+        &format!("/api/v1/drive/spaces/{id}/snapshot"),
+        Some(&bob.token),
+        None::<&Value>,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
 }
 
 #[tokio::test]

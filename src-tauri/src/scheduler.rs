@@ -18,10 +18,10 @@ use crate::models::{
 use crate::notification_queue::NotificationQueue;
 use crate::quiet_hours;
 use crate::recurrence::{
-    advance_after_trigger, advance_alert_time, anniversary, apply_end_condition,
-    compute_next_trigger, consume_replaced_occurrence, has_ended, is_todo_on_trigger,
-    next_is_replaced, recurring_todo_due, recurring_todo_id, refreshed_workday_trigger,
-    sanitize_recurring_task, should_trigger_now,
+    advance_after_trigger, advance_alert_time, advance_avoids_holidays, anniversary,
+    apply_end_condition, compute_next_trigger, consume_replaced_occurrence, has_ended,
+    is_todo_on_trigger, next_is_replaced, recurring_todo_due, recurring_todo_id,
+    refreshed_workday_trigger, sanitize_recurring_task, should_trigger_now,
 };
 use crate::reminder_points;
 use crate::state::AppState;
@@ -451,6 +451,10 @@ impl ReminderScheduler {
         let mut updated = 0;
         for mut task in self.db.list_recurring_tasks()? {
             let Some(next) = refreshed_workday_trigger(&task, now)? else {
+                // 提前提醒避开非工作日（v3.2.22）：下次触发不变，提前的那天也可能变了。
+                if advance_avoids_holidays(&task) {
+                    self.schedule_advance(&task)?;
+                }
                 continue;
             };
             task.next_trigger = next;

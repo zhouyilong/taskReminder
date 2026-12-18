@@ -454,6 +454,18 @@ describe("v3.2.0 新重复规则", () => {
     expect(draftFromRecurringTask({ ...yearly, repeatOptions: { month: 3, advanceDays: 7 } }, now).advanceDays).toBe(7);
   });
 
+  it("提前提醒避开非工作日（v3.2.22）", () => {
+    const monthly = { ...createRecurringDraft(now), mode: "MONTHLY" as const, scheduleDay: 10, advanceDays: 1, advanceWorkday: true };
+    expect(buildRecurringPayload(monthly).repeatOptions).toEqual({ advanceDays: 1, advanceWorkday: true });
+    // 不提前时勾选不提交。
+    expect(buildRecurringPayload({ ...monthly, advanceDays: 0 }).repeatOptions).toBeNull();
+    expect(buildRecurringPayload({ ...monthly, mode: "DAILY" }).repeatOptions).toBeNull();
+    const task = { ...yearly, repeatOptions: { month: 3, advanceDays: 3, advanceWorkday: true } };
+    expect(formatRecurringRule(task)).toBe("每年 3 月 15 日 09:30（提前 3 天，避开非工作日）");
+    expect(draftFromRecurringTask(task, now).advanceWorkday).toBe(true);
+    expect(draftFromRecurringTask({ ...yearly, repeatOptions: { month: 3, advanceDays: 3 } }, now).advanceWorkday).toBe(false);
+  });
+
   it("起始年份与周年", () => {
     const draft = { ...createRecurringDraft(now), mode: "LUNAR_YEARLY" as const, scheduleMonth: 12, scheduleDay: 23 };
     expect(buildRecurringPayload({ ...draft, sinceYear: 2000 }).repeatOptions).toEqual({ month: 12, sinceYear: 2000 });

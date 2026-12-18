@@ -1,7 +1,67 @@
 /* 在线聊天（v3.1.1）：颜色只用全局设计令牌。 */
 
-.chat-settings-btn {
+.chat-heading-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
   margin-left: auto;
+}
+
+/* v3.2.22：聊天里的图标按钮（标题栏、会话头部、侧栏、附件与引用的移除），名称放在 title / aria-label。 */
+.chat-icon-btn {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease;
+}
+
+.chat-icon-btn svg {
+  width: 17px;
+  height: 17px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.chat-icon-btn svg.is-dots {
+  stroke-width: 2.8;
+}
+
+.chat-icon-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text-title);
+}
+
+.chat-icon-btn.is-active {
+  background: var(--primary-soft);
+  border-color: var(--primary-border);
+  color: var(--primary-text);
+}
+
+.chat-icon-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.chat-icon-btn.is-small {
+  width: 22px;
+  height: 22px;
+}
+
+.chat-icon-btn.is-small svg {
+  width: 13px;
+  height: 13px;
 }
 
 .chat-banner {
@@ -120,35 +180,6 @@
   box-shadow: 0 0 0 2px var(--bg-subtle);
 }
 
-.chat-aside-toggle {
-  flex-shrink: 0;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 34px;
-  height: 34px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--bg-surface);
-  color: var(--text-muted);
-  cursor: pointer;
-}
-
-.chat-aside-toggle:hover {
-  background: var(--bg-hover);
-  color: var(--text-base);
-}
-
-.chat-aside-toggle svg {
-  width: 18px;
-  height: 18px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.8;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
 .chat-aside-search {
   display: flex;
   align-items: center;
@@ -172,15 +203,23 @@
   margin-bottom: 0;
 }
 
-.chat-aside-actions {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
+.chat-aside-bar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
 }
 
 .chat-aside-top .segmented {
+  flex: 1;
   display: grid;
   grid-template-columns: 1fr 1fr;
+  margin-right: 4px;
+}
+
+.chat-aside-top .segmented-item {
+  min-width: 0;
+  padding: 0 6px;
+  white-space: nowrap;
 }
 
 .chat-list {
@@ -413,8 +452,16 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 10px 14px;
+  min-height: 54px;
+  padding: 8px 10px 8px 16px;
   border-bottom: 1px solid var(--border);
+}
+
+.chat-thread-actions {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 2px;
 }
 
 .chat-back {
@@ -712,6 +759,22 @@ button.chat-quote {
   gap: 8px;
 }
 
+.chat-send {
+  height: 32px;
+  padding: 0 12px;
+  gap: 5px;
+}
+
+.chat-send svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
 textarea.chat-input {
   flex: 1;
   min-width: 0;
@@ -815,7 +878,7 @@ textarea.chat-input {
 
   /* 单栏布局不收起：列表本来就和会话二选一。 */
   .chat-aside.is-collapsed .chat-rail,
-  .chat-aside-search .chat-aside-toggle {
+  .chat-aside-bar .chat-aside-toggle {
     display: none;
   }
 
@@ -856,12 +919,6 @@ textarea.chat-input {
 
 .chat-newer .button {
   box-shadow: var(--shadow-soft);
-}
-
-.chat-more {
-  min-width: 34px;
-  padding-inline: 8px;
-  font-weight: var(--weight-bold);
 }
 
 /* 消息区外层：搜索面板（v3.2.4）覆盖在消息区上方。 */
@@ -1286,22 +1343,6 @@ textarea.chat-input {
   margin-bottom: 10px;
 }
 
-.chat-popout {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.chat-popout svg {
-  width: 16px;
-  height: 16px;
-  stroke: currentColor;
-  stroke-width: 1.8;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  fill: none;
-}
-
 .chat-draft-label {
   color: var(--danger-text);
 }
@@ -1410,9 +1451,8 @@ textarea.chat-input {
     gap: 4px;
   }
 
-  .chat-thread-header .button {
-    padding-inline: 7px;
-    min-width: 0;
+  .chat-thread-actions {
+    gap: 0;
   }
 
   .chat-messages {
@@ -1534,13 +1574,6 @@ textarea.chat-input {
   font-size: 11px;
 }
 
-.chat-call-button {
-  display: inline-flex;
-  align-items: center;
-  padding-inline: 10px;
-}
-
-.chat-call-button svg,
 .chat-call-record svg {
   width: 16px;
   height: 16px;

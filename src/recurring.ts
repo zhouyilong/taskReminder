@@ -60,6 +60,7 @@ const RULE_OPTION_KEYS = [
   "interval",
   "anchor",
   "advanceDays",
+  "advanceWorkday",
   "sinceYear",
   "workdayOnly",
   "todoOnTrigger",
@@ -120,6 +121,9 @@ export const isTodoOnTrigger = (task: Pick<RecurringTask, "repeatMode" | "repeat
   supportsTodoOnTrigger(task.repeatMode) && task.repeatOptions?.todoOnTrigger === true;
 
 export const TODO_ON_TRIGGER_HINT = "到点时新建一条待办：标题为提醒描述，当天 17:30 截止（晚于 17:30 则次日），出现在便签集合；一天最多一条，删掉的不会再生成";
+
+/** 提前提醒避开非工作日（v3.2.22）的说明，与后端 `recurrence::extended::shift_to_workday` 一致。 */
+export const ADVANCE_WORKDAY_HINT = "提前的那天是周末或法定节假日时继续往前，在最近的工作日提醒";
 
 /** 提前提醒（v3.2.0）可选的天数。 */
 export const ADVANCE_DAY_OPTIONS = [1, 2, 3, 7, 14, 30];
@@ -305,13 +309,14 @@ const everyWeeksDays = (mask: number) =>
 const dash = (value: unknown) => (value === undefined || value === null || value === "" ? "-" : String(value));
 
 /**
- * 规则说明；设置了提前提醒（v3.2.0）时附注“（提前 N 天）”，仅法定工作日（v3.2.3）时追加“ · 仅工作日”，
+ * 规则说明；设置了提前提醒（v3.2.0）时附注“（提前 N 天）”（避开非工作日时为“（提前 N 天，避开非工作日）”，v3.2.22），仅法定工作日（v3.2.3）时追加“ · 仅工作日”，
  * 到点生成便签待办（v3.2.8）时追加“ · 生成待办”，与后端 describe_rule 一致。
  */
 export const formatRecurringRule = (task: RecurringTask) => {
   const base = formatBaseRule(task);
   const advance = task.repeatOptions?.advanceDays;
-  const rule = typeof advance === "number" && advance > 0 ? `${base}（提前 ${advance} 天）` : base;
+  const avoid = task.repeatOptions?.advanceWorkday === true ? "，避开非工作日" : "";
+  const rule = typeof advance === "number" && advance > 0 ? `${base}（提前 ${advance} 天${avoid}）` : base;
   const workday = isWorkdayOnly(task) ? `${rule} · 仅工作日` : rule;
   return isTodoOnTrigger(task) ? `${workday} · 生成待办` : workday;
 };
@@ -468,6 +473,8 @@ export interface RecurringDraft {
   monthAnchor: string;
   /** 提前几天再提醒一次（v3.2.0），0 为不提前。 */
   advanceDays: number;
+  /** 提前提醒避开非工作日（v3.2.22）：提前的那天不是法定工作日时继续往前；不提前时保留勾选，提交时不写入。 */
+  advanceWorkday: boolean;
   /** 每年类的起始年份（v3.2.0），用于“第 N 周年”；null 为不填。 */
   sinceYear: number | null;
   /** 仅法定工作日生效（v3.2.3）；切到不支持的模式时保留勾选，提交时不写入。 */
@@ -556,6 +563,7 @@ export const createRecurringDraft = (now = new Date()): RecurringDraft => ({
   monthInterval: 3,
   monthAnchor: monthOf(now),
   advanceDays: 0,
+  advanceWorkday: false,
   sinceYear: null,
   workdayOnly: false,
   todoOnTrigger: false,
@@ -595,6 +603,7 @@ export const draftFromRecurringTask = (task: RecurringTask, now = new Date()): R
   monthInterval: task.repeatMode === "EVERY_N_MONTHS" && interval ? interval : fresh.monthInterval,
   monthAnchor: task.repeatMode === "EVERY_N_MONTHS" && anchor ? anchor : fresh.monthAnchor,
   advanceDays: optionNumber(options, "advanceDays") ?? 0,
+  advanceWorkday: options.advanceWorkday === true,
   sinceYear: optionNumber(options, "sinceYear"),
   workdayOnly: options.workdayOnly === true,
   todoOnTrigger: options.todoOnTrigger === true,
@@ -776,6 +785,7 @@ const buildRepeatOptions = (draft: RecurringDraft): RepeatOptions | null => {
   }
   const advance = effectiveAdvanceDays(draft);
   if (advance) options.advanceDays = advance;
+  if (advance && draft.advanceWorkday) options.advanceWorkday = true;
   if (draftWorkdayOnly(draft)) options.workdayOnly = true;
   if (draftTodoOnTrigger(draft)) options.todoOnTrigger = true;
   if (draftHasRest(draft)) options.restPeriods = draft.restPeriods.map(item => ({ ...item }));

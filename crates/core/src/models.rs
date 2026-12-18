@@ -233,14 +233,18 @@ impl RepeatOptions {
     pub const TODO_ON_TRIGGER: &'static str = "todoOnTrigger";
     /// 休息时段（v3.2.19）：`INTERVAL_RANGE`，`[{"start":"HH:mm","end":"HH:mm"}]`，期间不提醒。
     pub const REST_PERIODS: &'static str = "restPeriods";
+    /// 提前提醒避开非工作日（v3.2.22）：提前的那天不是法定工作日时继续往前，挪到最近的工作日。
+    /// 只认 true，只在设置了提前提醒时保留。
+    pub const ADVANCE_WORKDAY: &'static str = "advanceWorkday";
     /// 本版本按模式管理的键；其他键（含后续版本新增的）原样保留。
-    pub const RULE_KEYS: [&'static str; 10] = [
+    pub const RULE_KEYS: [&'static str; 11] = [
         Self::MONTH,
         Self::LEAP,
         Self::INCLUDE_LEAP,
         Self::INTERVAL,
         Self::ANCHOR,
         Self::ADVANCE_DAYS,
+        Self::ADVANCE_WORKDAY,
         Self::SINCE_YEAR,
         Self::WORKDAY_ONLY,
         Self::TODO_ON_TRIGGER,

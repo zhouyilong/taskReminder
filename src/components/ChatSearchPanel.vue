@@ -12,7 +12,9 @@
           aria-label="搜索聊天记录"
         />
       </div>
-      <button class="button ghost" type="button" @click="emit('close')">关闭</button>
+      <button class="chat-icon-btn" type="button" title="关闭搜索（Esc）" aria-label="关闭" @click="emit('close')">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="CHAT_ICONS.close" /></svg>
+      </button>
     </div>
 
     <div class="chat-search-results">
@@ -49,6 +51,7 @@
 </template>
 
 <script setup lang="ts">
+import { CHAT_ICONS } from "../chatIcons";
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { api } from "../api";
 import { formatDividerTime, highlightParts, SEARCH_PAGE, searchSnippet } from "../chat";

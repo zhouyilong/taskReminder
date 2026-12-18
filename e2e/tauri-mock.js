@@ -125,7 +125,7 @@
     // 网络代理（v3.2.5）。
     network: { proxyMode: "none", effectiveProxy: null, serverUrl: "https://cloud.example.test", ...(seed.network ?? {}) },
     updater: {
-      revision: 0, phase: "idle", release: null, currentVersion: "3.2.21",
+      revision: 0, phase: "idle", release: null, currentVersion: "3.2.22",
       serverUrl: "https://updates.example.test", secureTransport: true, platformSupported: true,
       lastCheckAt: null, downloadedBytes: 0, error: null, ...(seed.updater ?? {})
     },
@@ -517,7 +517,9 @@
         fileCount: files.length, usedBytes: files.reduce((sum, item) => sum + item.size, 0), quotaBytes: drive.quotaBytes, version: drive.version
       };
     };
-    if (pathname === "drive/spaces") return ok(["personal", ...chat.conversations.filter(item => item.kind !== "transfer").map(item => item.id)].map(spaceOf));
+    // v3.2.22：文件传输助手也有微盘，排在会话微盘最前面。
+    if (pathname === "drive/spaces")
+      return ok(["personal", ...[...chat.conversations].sort((a, b) => Number(b.kind === "transfer") - Number(a.kind === "transfer")).map(item => item.id)].map(spaceOf));
     const key = parts[2];
     const rest = parts.slice(3);
     const route = `${method} ${rest[0]}${rest[1] && rest[0] !== "nodes" ? `/${rest[1]}` : ""}`;
@@ -1522,6 +1524,12 @@
     // v3.2.0：按草稿预览接下来几次（农历八月十五 20:00 的真实日期）。
     preview_recurring_rule: ({ count }) =>
       ["2027-09-15T20:00:00", "2028-10-03T20:00:00", "2029-09-22T20:00:00"].slice(0, count ?? 3),
+    // v3.2.22：下一次提前提醒（避开非工作日时往前挪）。
+    preview_recurring_advance: ({ payload }) => {
+      const days = payload?.repeatOptions?.advanceDays;
+      if (!days) return null;
+      return payload.repeatOptions.advanceWorkday ? "2027-09-10T20:00:00" : `2027-09-${String(15 - days).padStart(2, "0")}T20:00:00`;
+    },
     get_settings: () => ({ ...state.settings }),
     save_settings: ({ settings }) => {
       state.settings = { ...state.settings, ...settings };
@@ -1597,7 +1605,7 @@
     }),
     cloud_test_connection: () => ({
       status: "ok",
-      version: "3.2.21",
+      version: "3.2.22",
       schemaVersion: "3.0.0",
       syncFeatures: ["task.reminderOffsets", "recurring.repeatOptions", "time.sessions", "task.note"],
       authFeatures: ["auth.qr"]
@@ -1876,7 +1884,7 @@
     list_backups: () => ({ backups: [], dir: "" }),
     create_backup_now: () => null,
     open_backup_dir: () => null,
-    "plugin:app|version": () => "3.2.21",
+    "plugin:app|version": () => "3.2.22",
     "plugin:app|name": () => "任务提醒",
     "plugin:event|listen": ({ event, handler }) => {
       const list = listeners.get(event) ?? [];
@@ -1905,7 +1913,7 @@
     admin_list_releases: () => state.releases,
     admin_pick_release_file: () => ({
       path: "/mock/任务提醒_3.2.5_x64_zh-CN.msi",
-      fileName: "任务提醒_3.2.21_x64_zh-CN.msi", fileSize: 2048, guessedVersion: "3.2.21"
+      fileName: "任务提醒_3.2.22_x64_zh-CN.msi", fileSize: 2048, guessedVersion: "3.2.22"
     }),
     admin_upload_release: ({ upload }) => {
       const release = {
@@ -2185,6 +2193,7 @@
     "create_recurring_task",
     "update_recurring_task",
     "preview_recurring_rule",
+    "preview_recurring_advance",
     "pause_recurring_task",
     "resume_recurring_task",
     "delete_recurring_task",
