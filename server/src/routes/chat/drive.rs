@@ -40,6 +40,12 @@ use crate::error::{ServerError, ServerResult};
 use crate::events::ServerEvent;
 use crate::state::AppState;
 
+mod share;
+pub use share::{
+    cancel_shares, create_share, list_shares, open_shared, public_download, public_info,
+    public_nodes, public_unlock, purge_expired_shares, save_shared, update_share,
+};
+
 /// 已登录且聊天与微盘都开启时的请求上下文。
 pub struct DriveUser(pub AuthUser);
 
@@ -1126,7 +1132,7 @@ pub async fn purge_drive_trash(pool: &MySqlPool, days: i64) -> Result<u64, sqlx:
         .rows_affected())
 }
 
-/// 每 6 小时清理一次（服务启动时立即执行一次）。
+/// 每 6 小时清理一次回收站与过期的分享（服务启动时立即执行一次）。
 pub fn spawn_drive_cleanup_task(pool: MySqlPool, days: i64) {
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(std::time::Duration::from_secs(6 * 60 * 60));
@@ -1136,6 +1142,11 @@ pub fn spawn_drive_cleanup_task(pool: MySqlPool, days: i64) {
                 Ok(0) => {}
                 Ok(count) => tracing::info!(count, "已清理微盘回收站"),
                 Err(err) => tracing::error!(error = %err, "清理微盘回收站失败"),
+            }
+            match purge_expired_shares(&pool).await {
+                Ok(0) => {}
+                Ok(count) => tracing::info!(count, "已清理过期的微盘分享"),
+                Err(err) => tracing::error!(error = %err, "清理过期的微盘分享失败"),
             }
         }
     });

@@ -38,6 +38,11 @@ pub struct AppState {
     /// 阅读邀请按账号每小时限流、封面上传按账号限流（v3.2.14）。
     pub reading_invite_limiter: SendLimiter,
     pub reading_upload_limiter: SendLimiter,
+    /// 微盘分享（v3.2.23）：提取码输错按“IP + 分享”与按分享计数，查不存在的分享码按 IP 计数，新建按账号限流。
+    pub share_failure_limiter: SendLimiter,
+    pub share_total_failure_limiter: SendLimiter,
+    pub share_lookup_limiter: SendLimiter,
+    pub share_create_limiter: SendLimiter,
     pub started_at: DateTime<Utc>,
 }
 
@@ -63,6 +68,12 @@ impl AppState {
             inventory_upload_limiter: SendLimiter::default(),
             reading_invite_limiter: SendLimiter::with_window(std::time::Duration::from_secs(3600)),
             reading_upload_limiter: SendLimiter::default(),
+            share_failure_limiter: SendLimiter::with_window(std::time::Duration::from_secs(600)),
+            share_total_failure_limiter: SendLimiter::with_window(std::time::Duration::from_secs(
+                3600,
+            )),
+            share_lookup_limiter: SendLimiter::with_window(std::time::Duration::from_secs(600)),
+            share_create_limiter: SendLimiter::with_window(std::time::Duration::from_secs(60)),
             started_at: Utc::now(),
         }
     }

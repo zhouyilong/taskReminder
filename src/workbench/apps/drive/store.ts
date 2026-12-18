@@ -11,9 +11,11 @@ import {
   type DriveImportSource,
   type DriveMutation,
   type DriveNode,
+  type DriveShare,
   type DriveSnapshot,
   type DriveSpace,
-  type DriveStatus
+  type DriveStatus,
+  type SharedContent
 } from "./types";
 
 export type Phase = "idle" | "loading" | "local" | "unsupported" | "ready" | "error";
@@ -265,3 +267,25 @@ export const preferredTarget = (conversationId: string | null) =>
   conversationId && drive.storage.get<string>("saveTo", "conversation") !== PERSONAL_KEY ? conversationId : PERSONAL_KEY;
 export const rememberTarget = (key: string) =>
   drive.storage.set("saveTo", key === PERSONAL_KEY ? PERSONAL_KEY : "conversation");
+
+// ---------- 分享（v3.2.23） ----------
+
+/** 新建分享：`expiresInDays` 为空时永久，`password` 为空时不设提取码。 */
+export const createShare = (key: string, ids: string[], expiresInDays: number | null, password: string | null) =>
+  request<DriveShare>("POST", `spaces/${key}/shares`, { ids, expiresInDays, password });
+
+export const loadShares = () => request<DriveShare[]>("GET", "shares");
+
+/** 修改提取码或有效期：省略的字段不变。 */
+export const updateShare = (id: string, patch: { expiresInDays?: number | null; password?: string | null }) =>
+  request<DriveShare>("PATCH", `shares/${id}`, patch);
+
+export const cancelShares = (ids: string[]) => inBatches(ids, batch => request("POST", "shares/cancel", { ids: batch }));
+
+/** 应用内打开别人的分享（自己的分享不需要提取码）。 */
+export const openShared = (code: string, password: string) =>
+  request<SharedContent>("POST", `shared/${code}/open`, { password: password || null });
+
+/** 把分享里选中的项（为空时全部）保存到微盘。 */
+export const saveShared = (key: string, parentId: string | null, code: string, password: string, ids: string[]) =>
+  write("POST", key, "save-share", { code, password: password || null, ids, parentId });

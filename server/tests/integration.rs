@@ -142,6 +142,8 @@ async fn setup_test_app() -> Option<TestApp> {
         drive_enabled: true,
         drive_quota_bytes: 4 * 1024 * 1024,
         drive_trash_days: 30,
+        drive_share_enabled: true,
+        drive_share_base_url: None,
         inventory_enabled: true,
         inventory_files_storage_dir: storage.path().join("inventory-files"),
         inventory_photo_max_bytes: 256 * 1024,

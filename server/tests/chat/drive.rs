@@ -109,7 +109,7 @@ impl Chat {
             .await
     }
 
-    async fn drive_group(&self, owner: &Account, members: &[&Account]) -> String {
+    pub(super) async fn drive_group(&self, owner: &Account, members: &[&Account]) -> String {
         let ids: Vec<&str> = members.iter().map(|m| m.id.as_str()).collect();
         self.ok::<ChatConversationSummary>(
             Method::POST,

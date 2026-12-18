@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex, nofollow" />
+  <meta name="referrer" content="no-referrer" />
+  <title>微盘分享 · 任务提醒</title>
+  <link rel="stylesheet" href="assets/share.css" />
+</head>
+<body>
+  <main class="page">
+    <header class="brand">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></svg>
+      </span>
+      <span>任务提醒 · 微盘分享</span>
+    </header>
+
+    <section id="loading" class="card center" aria-live="polite">正在打开分享…</section>
+
+    <section id="message" class="card center" hidden>
+      <h1 id="message-title" class="title"></h1>
+      <p id="message-text" class="muted"></p>
+    </section>
+
+    <section id="unlock" class="card" hidden>
+      <h1 id="unlock-title" class="title"></h1>
+      <p id="unlock-meta" class="muted"></p>
+      <form id="unlock-form" class="unlock-form">
+        <label for="password" class="label">请输入提取码</label>
+        <div class="row">
+          <input id="password" class="input" name="password" maxlength="8" autocomplete="off" autocapitalize="off" spellcheck="false" required />
+          <button type="submit" class="button">提取文件</button>
+        </div>
+        <p id="unlock-error" class="error" role="alert" hidden></p>
+      </form>
+    </section>
+
+    <section id="content" class="card" hidden>
+      <div class="head">
+        <div class="head-text">
+          <h1 id="content-title" class="title"></h1>
+          <p id="content-meta" class="muted"></p>
+        </div>
+      </div>
+      <nav id="crumbs" class="crumbs" aria-label="当前位置"></nav>
+      <ul id="list" class="list"></ul>
+      <p id="empty" class="muted center" hidden>这个文件夹是空的</p>
+    </section>
+
+    <p class="tip">使用任务提醒桌面端的账号，可在微盘中“打开分享链接”，保存到自己的微盘。</p>
+  </main>
+
+  <div id="viewer" class="viewer" hidden>
+    <button type="button" id="viewer-close" class="viewer-close" aria-label="关闭预览">×</button>
+    <img id="viewer-image" alt="" />
+    <a id="viewer-download" class="button viewer-download" href="#">下载原图</a>
+  </div>
+
+  <script src="assets/share.js"></script>
+</body>
+</html>

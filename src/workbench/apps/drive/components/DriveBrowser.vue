@@ -44,6 +44,9 @@
       <div v-if="selected.length && !picking" class="drv-selection" role="status">
         <span>已选 {{ selected.length }} 项</span>
         <span class="drv-spacer"></span>
+        <button v-if="canShare" type="button" class="button secondary drv-sm" @click="sharing = selected">
+          <Ico :d="ICONS.share" :size="14" />分享
+        </button>
         <button v-if="selectedFiles.length" type="button" class="button secondary drv-sm" @click="sending = selectedFiles">发送到聊天</button>
         <button v-if="selectedFiles.length" type="button" class="button secondary drv-sm" @click="copying = selectedFiles">复制到…</button>
         <button v-if="canManageSelected" type="button" class="button secondary drv-sm" @click="moving = selected">移动</button>
@@ -138,6 +141,7 @@
     />
     <DriveSaveModal v-if="copying" :sources="copySources" :conversation-id="null" @close="copying = null" @done="finish('已复制')" />
     <DriveSendModal v-if="sending" :nodes="sending" :initial-id="spaceKey === PERSONAL_KEY ? null : spaceKey" @close="sending = null" @done="finish(`已发送给 ${$event}`)" />
+    <DriveShareModal v-if="sharing" :space-key="spaceKey" :nodes="sharing" @close="sharing = null" @done="finish($event)" />
     <Modal :open="Boolean(deleting)" title="删除" hide-footer @close="deleting = null">
       <p class="drv-confirm">{{ deleteText }}</p>
       <div class="drv-modal-actions">
@@ -167,6 +171,7 @@ import {
   folderFileCounts,
   folderPath,
   isImageNode,
+  MAX_BATCH,
   nameError,
   searchNodes,
   SORT_LABELS,
@@ -192,6 +197,7 @@ import { PERSONAL_KEY, type DriveImportSource, type DriveNode, type DriveSource 
 import ChatFilesPane from "./ChatFilesPane.vue";
 import DriveSaveModal from "./DriveSaveModal.vue";
 import DriveSendModal from "./DriveSendModal.vue";
+import DriveShareModal from "./DriveShareModal.vue";
 import DriveTargetModal from "./DriveTargetModal.vue";
 import FileThumb from "./FileThumb.vue";
 import Ico from "./Ico.vue";
@@ -264,6 +270,9 @@ const isSelected = (id: string) => selectedIds.value.has(id);
 const selected = computed(() => nodes.value.filter(node => selectedIds.value.has(node.id)));
 const selectedFiles = computed(() => selected.value.filter(node => node.file?.available));
 const canManageSelected = computed(() => state.online && selected.value.every(node => node.canManage));
+/** 分享（v3.2.23）：能看到就能分享，一次最多 100 项。 */
+const shareSupported = computed(() => Boolean(state.status?.shareSupported) && state.online);
+const canShare = computed(() => shareSupported.value && selected.value.length > 0 && selected.value.length <= MAX_BATCH);
 const toggle = (node: DriveNode) => {
   if (props.picking && !node.file?.available) return;
   const next = new Set(selectedIds.value);
@@ -361,6 +370,7 @@ const rename = async () => {
 const moving = ref<DriveNode[] | null>(null);
 const copying = ref<DriveNode[] | null>(null);
 const sending = ref<DriveNode[] | null>(null);
+const sharing = ref<DriveNode[] | null>(null);
 const deleting = ref<DriveNode[] | null>(null);
 const copySources = computed<DriveImportSource[]>(() =>
   (copying.value ?? []).map(node => ({ type: "node", spaceKey: props.spaceKey, nodeId: node.id }))
@@ -386,6 +396,7 @@ const openMenu = (event: MouseEvent, node: DriveNode) => {
   const file = node.file?.available ? node.file : null;
   showContextMenu(event, [
     ...(node.kind === "folder" ? [{ label: "打开", action: () => openFolder(node.id) }] : []),
+    ...(shareSupported.value && (node.kind === "folder" || file) ? [{ label: "分享…", action: () => (sharing.value = [node]) }] : []),
     ...(file
       ? [
           { label: "发送到聊天…", action: () => (sending.value = [node]) },

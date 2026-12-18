@@ -9,6 +9,7 @@ pub mod qr_login;
 pub mod reading;
 pub mod roles;
 pub mod sessions;
+mod share_page;
 pub mod sync;
 pub mod system;
 mod updates;
@@ -178,6 +179,20 @@ pub fn build_router(state: AppState) -> Router {
             "/drive/spaces/{key}/chat-files",
             get(chat::drive_chat_files),
         )
+        // v3.2.23：微盘分享（分享人管理、应用内打开与保存）
+        .route("/drive/spaces/{key}/shares", post(chat::drive_create_share))
+        .route(
+            "/drive/spaces/{key}/save-share",
+            post(chat::drive_save_shared),
+        )
+        .route("/drive/shares", get(chat::drive_list_shares))
+        .route("/drive/shares/cancel", post(chat::drive_cancel_shares))
+        .route("/drive/shares/{id}", patch(chat::drive_update_share))
+        .route("/drive/shared/{code}/open", post(chat::drive_open_shared))
+        // 公开分享（不需要登录，提取码换取的令牌放在 `?t=`）
+        .route("/shares/{code}", get(chat::share_public_info))
+        .route("/shares/{code}/unlock", post(chat::share_public_unlock))
+        .route("/shares/{code}/nodes", get(chat::share_public_nodes))
         // 管理员账号管理
         .route(
             "/admin/users",
@@ -436,6 +451,10 @@ pub fn build_router(state: AppState) -> Router {
             "/drive/spaces/{key}/nodes/{id}/file",
             get(chat::drive_download_node),
         )
+        .route(
+            "/shares/{code}/nodes/{id}/file",
+            get(chat::share_public_download),
+        )
         .route("/admin/chat-files/{id}/download", get(chat_files::download))
         .route(
             "/inventory/spaces/{id}/files/{sha}",
@@ -448,6 +467,9 @@ pub fn build_router(state: AppState) -> Router {
 
     Router::new()
         .nest("/api/v1", api)
+        // v3.2.23：浏览器打开的分享页（静态页面，内容经上面的公开接口读取）。
+        .route("/s/{code}", get(share_page::page))
+        .route("/s/assets/{name}", get(share_page::asset))
         // v3.2.10：记下请求来源（X-Client-Source），收纳动态据此标注“经本地 AI”。
         .layer(axum::middleware::from_fn(inventory::capture_client_source))
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))

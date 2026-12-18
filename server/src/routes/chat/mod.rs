@@ -42,6 +42,13 @@ pub use drive::{
     purge_drive_trash, purge_nodes as drive_purge_nodes, rename_node as drive_rename_node,
     restore_nodes as drive_restore_nodes, snapshot as drive_snapshot, spawn_drive_cleanup_task,
 };
+pub use drive::{
+    cancel_shares as drive_cancel_shares, create_share as drive_create_share,
+    list_shares as drive_list_shares, open_shared as drive_open_shared,
+    public_download as share_public_download, public_info as share_public_info,
+    public_nodes as share_public_nodes, public_unlock as share_public_unlock, purge_expired_shares,
+    save_shared as drive_save_shared, update_share as drive_update_share,
+};
 pub use favorites::{add_favorite, download_favorite_file, list_favorites, remove_favorite};
 pub use files::{download_file, lookup_file, typing, upload_file};
 pub use messages::{

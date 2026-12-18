@@ -5,6 +5,7 @@
 use serde::Serialize;
 use task_reminder_core::chat::ChatFileLimits;
 use task_reminder_core::drive::{DriveEventPayload, CHAT_FEATURE_DRIVE};
+use task_reminder_core::drive_share::CHAT_FEATURE_DRIVE_SHARE;
 use tauri::Emitter;
 
 use super::inventory::InventoryApiResponse;
@@ -27,6 +28,10 @@ pub struct DriveStatus {
     pub supported: bool,
     /// 单个图片与文件的大小上限。
     pub file_limits: Option<ChatFileLimits>,
+    /// 服务端支持分享链接（v3.2.23）。
+    pub share_supported: bool,
+    /// 连接的服务器地址（不带末尾 `/`）：服务端没有配置分享地址时，用它拼出分享链接。
+    pub server_url: String,
 }
 
 /// 只允许转发微盘接口：`drive/` 开头，路径与查询串只含安全字符。
@@ -58,13 +63,18 @@ impl CloudSyncService {
         };
         let base = self.server_base_url()?;
         let health = self.test_connection(&base).await.ok();
+        let declares = |feature: &str| {
+            health
+                .as_ref()
+                .is_some_and(|h| h.chat_features.iter().any(|f| f == feature))
+        };
         Ok(DriveStatus {
             cloud: true,
             user_id,
             online: health.is_some(),
-            supported: health
-                .as_ref()
-                .is_some_and(|h| h.chat_features.iter().any(|f| f == CHAT_FEATURE_DRIVE)),
+            supported: declares(CHAT_FEATURE_DRIVE),
+            share_supported: declares(CHAT_FEATURE_DRIVE_SHARE),
+            server_url: base.trim_end_matches('/').to_string(),
             file_limits: health.and_then(|h| h.chat_file_limits),
         })
     }

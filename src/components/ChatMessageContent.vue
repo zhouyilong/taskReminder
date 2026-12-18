@@ -17,16 +17,25 @@
 </template>
 
 <script setup lang="ts">
-// 消息正文只以文本节点渲染（不使用 v-html）。链接交给后端用系统浏览器打开，避免应用窗口跳走。
+// 消息正文只以文本节点渲染（不使用 v-html）。链接交给后端用系统浏览器打开，避免应用窗口跳走；
+// 微盘分享链接（v3.2.23）先在应用内打开，这个服务器上没有时再交给浏览器。
 import { computed } from "vue";
 import { api } from "../api";
 import { parseMessageSegments } from "../chat";
+import { useChat } from "../composables/useChat";
 import { errorMessage } from "../format";
+import { requestOpenShare } from "../workbench/apps/drive/opener";
+import { shareLinkCode } from "../workbench/apps/drive/share";
 
 const props = defineProps<{ content: string }>();
 const segments = computed(() => parseMessageSegments(props.content));
+const { canDriveShare } = useChat();
 
 const openLink = async (url: string) => {
+  if (canDriveShare.value && shareLinkCode(url)) {
+    requestOpenShare(url);
+    return;
+  }
   try {
     await api.chatOpenLink(url);
   } catch (error) {

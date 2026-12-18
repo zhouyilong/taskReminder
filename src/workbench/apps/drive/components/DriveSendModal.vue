@@ -1,7 +1,7 @@
 <template>
-  <Modal :open="true" :title="nodes.length > 1 ? `发送 ${nodes.length} 个文件到聊天` : '发送到聊天'" hide-footer @close="emit('close')">
+  <Modal :open="true" :title="files.length > 1 ? `发送 ${files.length} 个文件到聊天` : '发送到聊天'" hide-footer @close="emit('close')">
     <div class="drv-target">
-      <p class="drv-faint drv-ellipsis">{{ nodes.map(node => node.name).join("、") }}</p>
+      <p class="drv-faint drv-ellipsis">{{ summary }}</p>
       <input v-model="keyword" class="input" placeholder="搜索会话" aria-label="搜索会话" />
       <div class="drv-target-list">
         <button
@@ -24,7 +24,7 @@
         <span class="drv-spacer"></span>
         <button type="button" class="button secondary" @click="emit('close')">取消</button>
         <button type="button" class="button" :disabled="!target || busy" @click="send">
-          {{ busy ? `正在发送 ${sent + 1} / ${nodes.length}` : target ? `发送给 ${target.name}` : "请选择会话" }}
+          {{ busy && files.length > 1 ? `正在发送 ${sent + 1} / ${files.length}` : target ? `发送给 ${target.name}` : "请选择会话" }}
         </button>
       </div>
     </div>
@@ -32,7 +32,7 @@
 </template>
 
 <script setup lang="ts">
-// 把微盘里的文件发到某个会话：直接引用已有文件，不重新上传。
+// 把微盘里的文件发到某个会话：直接引用已有文件，不重新上传。传 `text` 时改为发一条文字消息（分享链接，v3.2.23）。
 import { computed, onMounted, ref, watch } from "vue";
 import Modal from "../../../../components/Modal.vue";
 import { DEFAULT_FILE_LIMITS, matchesKeyword } from "../../../../chat";
@@ -42,7 +42,9 @@ import { isImageNode } from "../logic";
 import { errorText, state } from "../store";
 import type { DriveNode } from "../types";
 
-const props = defineProps<{ nodes: DriveNode[]; initialId?: string | null }>();
+const props = defineProps<{ nodes?: DriveNode[]; text?: string; initialId?: string | null }>();
+const files = computed(() => props.nodes ?? []);
+const summary = computed(() => props.text ?? files.value.map(node => node.name).join("、"));
 const emit = defineEmits<{ close: []; done: [name: string] }>();
 
 const conversations = ref<ChatConversation[]>([]);
@@ -69,7 +71,7 @@ watch(
   targetId,
   () => {
     sent.value = 0;
-    messageIds = props.nodes.map(() => crypto.randomUUID());
+    messageIds = props.text ? [crypto.randomUUID()] : files.value.map(() => crypto.randomUUID());
   },
   { immediate: true }
 );
@@ -91,9 +93,10 @@ const send = async () => {
   busy.value = true;
   error.value = "";
   try {
+    if (props.text) await drive.sendText(id, props.text, messageIds[0]);
     // 失败后重试从没发出去的那个接着发。
-    for (; sent.value < props.nodes.length; sent.value += 1) {
-      const node = props.nodes[sent.value];
+    for (; sent.value < files.value.length; sent.value += 1) {
+      const node = files.value[sent.value];
       if (!node.file?.available) continue;
       const kind = isImageNode(node) && node.size <= limits.imageMaxBytes ? "image" : "file";
       await drive.sendFile(id, node.file, node.name, kind, messageIds[sent.value]);
@@ -101,7 +104,7 @@ const send = async () => {
     emit("done", name);
     emit("close");
   } catch (caught) {
-    error.value = `「${props.nodes[sent.value]?.name}」发送失败：${errorText(caught)}`;
+    error.value = props.text ? `发送失败：${errorText(caught)}` : `「${files.value[sent.value]?.name}」发送失败：${errorText(caught)}`;
   } finally {
     busy.value = false;
   }

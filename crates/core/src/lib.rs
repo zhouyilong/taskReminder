@@ -3,6 +3,7 @@
 pub mod chat;
 pub mod console;
 pub mod drive;
+pub mod drive_share;
 pub mod inventory;
 pub mod kinds;
 pub mod lunar;

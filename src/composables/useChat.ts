@@ -13,6 +13,7 @@ import {
   CHAT_FEATURE_CALLS,
   CHAT_FEATURE_CONVERSATION_PIN,
   CHAT_FEATURE_DRIVE,
+  CHAT_FEATURE_DRIVE_SHARE,
   CHAT_FEATURE_FAVORITES,
   CHAT_FEATURE_FILES,
   CHAT_FEATURE_DELETE_FOR_EVERYONE,
@@ -162,6 +163,7 @@ const canPinMessage = computed(() => features.value.includes(CHAT_FEATURE_PINS))
 const canPinConversation = computed(() => features.value.includes(CHAT_FEATURE_CONVERSATION_PIN));
 const canFavorite = computed(() => features.value.includes(CHAT_FEATURE_FAVORITES));
 const canDrive = computed(() => features.value.includes(CHAT_FEATURE_DRIVE));
+const canDriveShare = computed(() => canDrive.value && features.value.includes(CHAT_FEATURE_DRIVE_SHARE));
 const canCall = computed(() => callSupported.value && features.value.includes(CHAT_FEATURE_CALLS));
 
 const applyServerInfo = (info: { features?: string[]; fileLimits?: ChatFileLimits | null }) => {
@@ -1083,6 +1085,7 @@ export const useChat = () => ({
   canFavorite,
   canCall,
   canDrive,
+  canDriveShare,
   pins,
   setPin,
   setPinned,
