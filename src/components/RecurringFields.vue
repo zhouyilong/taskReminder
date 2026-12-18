@@ -127,6 +127,10 @@
         <option :value="0">不提前</option>
         <option v-for="days in advanceChoices" :key="days" :value="days">提前 {{ days }} 天</option>
       </select>
+      <label v-if="draft.advanceDays > 0" class="form-grid-check" :title="ADVANCE_WORKDAY_HINT">
+        <input type="checkbox" v-model="draft.advanceWorkday" /> 避开非工作日
+      </label>
+      <span v-if="draft.advanceDays > 0 && draft.advanceWorkday" class="field-hint is-block">{{ ADVANCE_WORKDAY_HINT }}</span>
     </div>
   </template>
 </template>
@@ -141,6 +145,7 @@ import {
   MAX_MONTH_INTERVAL,
   MAX_WEEK_INTERVAL,
   MIN_REPEAT_INTERVAL,
+  ADVANCE_WORKDAY_HINT,
   advanceDayChoices,
   formatMonthEndWorkdayHint,
   formatWorkdayHint,

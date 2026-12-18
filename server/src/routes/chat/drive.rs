@@ -107,16 +107,13 @@ async fn open_drive(state: &AppState, auth: &AuthUser, key: &str) -> ServerResul
     let conversation = if key == PERSONAL_KEY {
         None
     } else {
-        let access = require_access(state, &auth.user_id, key).await?;
-        if access.kind == ChatConversationKind::Transfer {
-            return Err(bad("文件传输助手没有单独的微盘，请使用“我的微盘”"));
-        }
-        Some(access)
+        Some(require_access(state, &auth.user_id, key).await?)
     };
     let manage_all = match &conversation {
         None => true,
         Some(access) => match access.kind {
-            ChatConversationKind::Direct => true,
+            // 文件传输助手（v3.2.22 起有自己的微盘）只有本人。
+            ChatConversationKind::Direct | ChatConversationKind::Transfer => true,
             ChatConversationKind::Channel => auth.has(permissions::CHAT_FILES_MANAGE),
             _ => access.owner_id.as_deref() == Some(auth.user_id.as_str()),
         },
@@ -210,9 +207,9 @@ async fn load_spaces(
     let summaries = if only == Some(PERSONAL_KEY) {
         Vec::new()
     } else {
-        // 文件传输助手只有自己，用“我的微盘”就够了，不另列一个（v3.2.21）。
+        // 文件传输助手（v3.2.22）排在会话微盘的最前面，其余按会话列表的顺序。
         let mut summaries = load_summaries(state, user_id, only).await?;
-        summaries.retain(|item| item.kind != ChatConversationKind::Transfer);
+        summaries.sort_by_key(|item| item.kind != ChatConversationKind::Transfer);
         summaries
     };
     let ids: Vec<&str> = summaries.iter().map(|item| item.id.as_str()).collect();

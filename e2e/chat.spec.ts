@@ -116,7 +116,9 @@ test("实时新消息、撤回与离线降级", async ({ chat }) => {
 });
 
 test("建群后可打开群设置", async ({ chat }) => {
-  await chat.getByRole("button", { name: "新建群聊" }).click();
+  // v3.2.22：“新建群聊”在“+”菜单里。
+  await chat.getByRole("button", { name: "发起聊天" }).click();
+  await chat.locator(".context-menu").getByText("新建群聊", { exact: true }).click();
   const modal = chat.locator(".modal", { hasText: "新建群聊" });
   await modal.getByLabel("群名称").fill("项目组");
   await modal.locator(".chat-picker-item", { hasText: "爱丽丝" }).locator("input").check();

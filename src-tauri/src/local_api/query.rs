@@ -408,6 +408,7 @@ pub fn merge_repeat_options(
         RepeatOptions::INTERVAL,
         RepeatOptions::ANCHOR,
         RepeatOptions::ADVANCE_DAYS,
+        RepeatOptions::ADVANCE_WORKDAY,
         RepeatOptions::SINCE_YEAR,
         RepeatOptions::WORKDAY_ONLY,
         RepeatOptions::TODO_ON_TRIGGER,

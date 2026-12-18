@@ -120,7 +120,9 @@ export function describeRepeatRule(task: RepeatRuleSource): string {
   const base = describeBaseRule(task);
   const options = parseRepeatOptions(task.repeatOptions);
   const advance = options.advanceDays;
-  const rule = typeof advance === "number" && advance > 0 ? `${base}（提前 ${advance} 天）` : base;
+  // 提前提醒避开非工作日（v3.2.22）。
+  const avoid = options.advanceWorkday === true ? "，避开非工作日" : "";
+  const rule = typeof advance === "number" && advance > 0 ? `${base}（提前 ${advance} 天${avoid}）` : base;
   const mode = task.repeatMode || "INTERVAL_RANGE";
   const workday = options.workdayOnly === true && !WORKDAY_MODES.includes(mode) ? `${rule} · 仅工作日` : rule;
   // 到点生成便签待办（v3.2.8），区间间隔模式不生效。

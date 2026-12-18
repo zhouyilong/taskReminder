@@ -224,6 +224,10 @@ export const api = {
   async previewRecurringRule(payload: RecurringPayload, count = 3): Promise<string[]> {
     return invoke("preview_recurring_rule", { payload, count });
   },
+  /** 按表单草稿预估下一次提前提醒的时间（v3.2.22，避开非工作日时为挪过之后的那天）；没有提前提醒时为 null。 */
+  async previewRecurringAdvance(payload: RecurringPayload): Promise<string | null> {
+    return invoke("preview_recurring_advance", { payload });
+  },
   async updateRecurringTask(task: RecurringTask): Promise<void> {
     return invoke("update_recurring_task", { task });
   },

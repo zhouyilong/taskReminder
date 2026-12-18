@@ -1,9 +1,10 @@
 <template>
   <button
     type="button"
-    class="button secondary window-pin"
-    :class="{ 'is-active': pinned }"
+    class="window-pin"
+    :class="[iconOnly ? 'is-icon' : 'button secondary', { 'is-active': pinned }]"
     :aria-pressed="pinned"
+    :aria-label="iconOnly ? (pinned ? '已锚定' : '锚定') : undefined"
     :title="pinned ? '取消锚定（取消置顶）' : '锚定窗口（置顶，仍可拖动；下次打开回到原来的位置）'"
     @click="toggle"
   >
@@ -16,7 +17,7 @@
         stroke-linejoin="round"
       />
     </svg>
-    {{ pinned ? "已锚定" : "锚定" }}
+    <template v-if="!iconOnly">{{ pinned ? "已锚定" : "锚定" }}</template>
   </button>
 </template>
 
@@ -25,6 +26,9 @@
 import { onMounted, ref } from "vue";
 import { api } from "../api";
 import { errorMessage } from "../format";
+
+// iconOnly（v3.2.22）：只显示图标（聊天窗口标题栏），名称放在 aria-label 与提示里。
+defineProps<{ iconOnly?: boolean }>();
 
 const pinned = ref(false);
 
@@ -55,5 +59,33 @@ const toggle = async () => {
 .window-pin svg {
   width: 13px;
   height: 13px;
+}
+
+.window-pin.is-icon {
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: background 0.16s ease, color 0.16s ease;
+}
+
+.window-pin.is-icon svg {
+  width: 15px;
+  height: 15px;
+}
+
+.window-pin.is-icon:hover {
+  background: var(--bg-hover);
+  color: var(--text-title);
+}
+
+.window-pin.is-icon.is-active {
+  background: var(--primary-soft);
+  color: var(--primary-text);
 }
 </style>

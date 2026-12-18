@@ -2181,7 +2181,7 @@ dependencies = [
 
 [[package]]
 name = "task_reminder_core"
-version = "3.2.21"
+version = "3.2.22"
 dependencies = [
  "chrono",
  "semver",
@@ -2191,7 +2191,7 @@ dependencies = [
 
 [[package]]
 name = "task_reminder_server"
-version = "3.2.21"
+version = "3.2.22"
 dependencies = [
  "argon2",
  "axum",

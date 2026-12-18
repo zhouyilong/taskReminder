@@ -1,7 +1,9 @@
 <template>
   <div class="chat-thread">
     <header class="chat-thread-header">
-      <button class="button ghost chat-back" type="button" @click="closeConversation">‹ 返回</button>
+      <button class="chat-icon-btn chat-back" type="button" title="返回会话列表" aria-label="返回" @click="closeConversation">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="CHAT_ICONS.back" /></svg>
+      </button>
       <div class="chat-thread-title">
         <span class="chat-thread-name" :title="conversation.name">{{ conversation.name }}</span>
         <span v-if="typingLabel" class="chat-thread-sub chat-typing" role="status">{{ typingLabel }}</span>
@@ -10,62 +12,77 @@
           {{ subtitle }}
         </span>
       </div>
-      <button
-        v-if="callable"
-        class="button secondary chat-call-button"
-        type="button"
-        title="语音通话"
-        aria-label="语音通话"
-        :disabled="!online || calling"
-        @click="startCall"
-      >
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="PHONE_ICON" /></svg>
-      </button>
-      <button
-        v-if="!transfer"
-        class="button secondary"
-        :class="{ 'is-active': conversation.muted }"
-        type="button"
-        :title="conversation.muted ? '恢复本会话的新消息提醒' : '本会话的新消息不再通知和响铃'"
-        :disabled="!online"
-        @click="toggleMuted"
-      >
-        {{ conversation.muted ? "已免打扰" : "免打扰" }}
-      </button>
-      <button v-if="conversation.kind === 'group'" class="button secondary" type="button" @click="groupInfoId = conversation.id">
-        群设置
-      </button>
-      <button
-        v-if="canDrive"
-        class="button secondary"
-        :class="{ 'is-active': driveOpen }"
-        type="button"
-        :title="transfer ? '我的微盘与传过的文件' : '本会话的微盘与聊天文件'"
-        @click="toggleDrive"
-      >
-        微盘
-      </button>
-      <button
-        v-if="canSearch"
-        class="button secondary"
-        :class="{ 'is-active': searchOpen }"
-        type="button"
-        title="搜索本会话的历史消息（Ctrl+F）"
-        @click="toggleSearch"
-      >
-        搜索
-      </button>
-      <button
-        v-if="canHide"
-        class="button secondary chat-more"
-        type="button"
-        title="更多操作"
-        aria-label="更多操作"
-        :disabled="!online"
-        @click.stop="openMoreMenu"
-      >
-        ⋯
-      </button>
+      <div class="chat-thread-actions">
+        <button
+          v-if="callable"
+          class="chat-icon-btn chat-call-button"
+          type="button"
+          title="语音通话"
+          aria-label="语音通话"
+          :disabled="!online || calling"
+          @click="startCall"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="PHONE_ICON" /></svg>
+        </button>
+        <button
+          v-if="!transfer"
+          class="chat-icon-btn"
+          :class="{ 'is-active': conversation.muted }"
+          type="button"
+          :title="conversation.muted ? '已免打扰，点击恢复本会话的新消息提醒' : '免打扰：本会话的新消息不再通知和响铃'"
+          :aria-label="conversation.muted ? '已免打扰' : '免打扰'"
+          :aria-pressed="conversation.muted"
+          :disabled="!online"
+          @click="toggleMuted"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="conversation.muted ? CHAT_ICONS.bellOff : CHAT_ICONS.bell" /></svg>
+        </button>
+        <button
+          v-if="canDrive"
+          class="chat-icon-btn"
+          :class="{ 'is-active': driveOpen }"
+          type="button"
+          :title="transfer ? '微盘：只有你自己能看到的文件与传过的文件' : '微盘：本会话共享的文件与聊天文件'"
+          aria-label="微盘"
+          :aria-pressed="driveOpen"
+          @click="toggleDrive"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="CHAT_ICONS.drive" /></svg>
+        </button>
+        <button
+          v-if="canSearch"
+          class="chat-icon-btn"
+          :class="{ 'is-active': searchOpen }"
+          type="button"
+          title="搜索本会话的历史消息（Ctrl+F）"
+          aria-label="搜索"
+          :aria-pressed="searchOpen"
+          @click="toggleSearch"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="CHAT_ICONS.search" /></svg>
+        </button>
+        <button
+          v-if="conversation.kind === 'group'"
+          class="chat-icon-btn"
+          type="button"
+          title="群设置：成员、群名与群头像"
+          aria-label="群设置"
+          @click="groupInfoId = conversation.id"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="CHAT_ICONS.users" /></svg>
+        </button>
+        <button
+          v-if="canHide"
+          class="chat-icon-btn"
+          type="button"
+          title="更多操作"
+          aria-label="更多操作"
+          :disabled="!online"
+          @click.stop="openMoreMenu"
+        >
+          <svg class="is-dots" viewBox="0 0 24 24" aria-hidden="true"><path :d="CHAT_ICONS.more" /></svg>
+        </button>
+      </div>
     </header>
 
     <ChatPinBar :pins="pinnedMessages" :disabled="!online" @jump="jumpTo" @unpin="togglePin($event, false)" />
@@ -241,7 +258,9 @@
     <form class="chat-composer" @submit.prevent="submit">
       <div v-if="reply" class="chat-reply-bar">
         <span class="chat-reply-text">回复 <strong>{{ reply.senderName }}</strong>：{{ quoteText(reply) }}</span>
-        <button class="chat-action" type="button" title="取消引用" @click="replies[conversation.id] = null">✕</button>
+        <button class="chat-icon-btn is-small" type="button" title="取消引用" aria-label="取消引用" @click="replies[conversation.id] = null">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="CHAT_ICONS.close" /></svg>
+        </button>
       </div>
       <div class="chat-toolbar">
         <div class="chat-toolbar-anchor">
@@ -291,7 +310,9 @@
             <span class="chat-file-name" :title="file.name">{{ file.name }}</span>
             <span class="chat-file-meta">{{ formatFileSize(file.size) }}</span>
           </span>
-          <button type="button" class="chat-action" :aria-label="'移除 ' + file.name" @click="removeFile(id, index)">✕</button>
+          <button type="button" class="chat-icon-btn is-small" title="移除" :aria-label="'移除 ' + file.name" @click="removeFile(id, index)">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="CHAT_ICONS.close" /></svg>
+          </button>
         </div>
       </div>
       <div class="chat-input-row">
@@ -307,7 +328,10 @@
           @input="onInput"
           @paste="onPaste"
         ></textarea>
-        <button class="button" type="submit" :disabled="!canSend">发送</button>
+        <button class="button chat-send" type="submit" :disabled="!canSend" title="发送（Enter）">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="CHAT_ICONS.send" /></svg>
+          发送
+        </button>
       </div>
       <span v-if="length > MAX_MESSAGE_CHARS - 200" class="chat-count" :class="{ 'is-over': length > MAX_MESSAGE_CHARS }">
         {{ length }} / {{ MAX_MESSAGE_CHARS }}
@@ -332,6 +356,7 @@ import ChatSearchPanel from "./ChatSearchPanel.vue";
 import ChatSnow from "./ChatSnow.vue";
 import { api } from "../api";
 import { PHONE_ICON } from "../callView";
+import { CHAT_ICONS } from "../chatIcons";
 import { snowLevel } from "../chatEffects";
 import { insertAt } from "../emoji";
 import {

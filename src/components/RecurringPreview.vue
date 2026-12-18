@@ -28,9 +28,13 @@ const refresh = async () => {
     return;
   }
   try {
-    const times = await api.previewRecurringRule(buildRecurringPayload(props.draft), 3);
+    const payload = buildRecurringPayload(props.draft);
+    const times = await api.previewRecurringRule(payload, 3);
+    // 提前提醒（v3.2.22）：显示实际那天，避开非工作日时可能比设置的更早。
+    const advance = props.draft.advanceDays > 0 ? await api.previewRecurringAdvance(payload).catch(() => null) : null;
     if (current !== seq) return;
-    if (times.length) show(`接下来：${formatTriggerPreview(times)}`);
+    const advanceText = advance ? `；提前提醒在 ${formatTriggerPreview([advance])}` : "";
+    if (times.length) show(`接下来：${formatTriggerPreview(times)}${advanceText}`);
     else show("按现在的设置不会再提醒，请检查结束条件", true);
   } catch (error) {
     if (current === seq) show(errorMessage(error), true);

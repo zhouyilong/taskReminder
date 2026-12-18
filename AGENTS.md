@@ -17,6 +17,7 @@
   - 全局确认框用 `confirmAction`（`option` 为可选勾选项），独立聊天窗口也挂了一份。
   - `MarkdownNoteEditor.vue` 有 200ms 防抖，提交前必须先调 `flush()`。
   - 循环提醒新建与编辑共用 `RecurringEditModal`；`RecurringMoreFields.vue` 的可用项须与 `recurring.ts::recurringMoreOptions` 一致。
+  - 聊天界面的按钮用图标按钮 `.chat-icon-btn`（`is-active` / `is-small`），图标放 `src/chatIcons.ts`，名称写在 `title` 与 `aria-label`（v3.2.22）。
   - 选日期 / 时间一律用 `DateTimeInput.vue`；图片预览一律用 `ImageViewer.vue`（地址与操作由调用方给）；新的聊天开关都加在 `ChatSettingsModal.vue`。
   - 只读 Markdown（如版本说明）用 `MarkdownView.vue`，不用 `v-html`；“更新日志”由 `src/changelog.ts` 在构建时打包 `docs/release-notes/v*.md`。
 - 与后台共用的 `src/emoji.ts`、`src/qrLogin.ts`，以及工作台图标库 `src/workbench/icons.ts`（后台经 `admin-web/src/utils/workbenchIcons.ts` 复用），都不得引用 Tauri 或桌面端其他模块。
@@ -143,7 +144,7 @@
 - **全屏提醒效果与多屏定位**：仅 Windows 启用（`attention::supported`）；创建效果窗口与托盘“查看待处理提醒”均须在后台线程执行，避免 Windows 主线程死锁。弹窗与效果定位使用物理像素（`attention::popup_position`）。
 - **循环模式兼容**：`schedule_weekdays` 存每周多天位掩码，同时写入 `schedule_weekday`（最早一天）兼容旧版；状态与模式由 `kinds.rs` 强类型枚举承载，**不认识的值原样保留（`Unknown`）**且本机不调度、不改写。
 - **扩展循环规则（v3.2.0）**：`YEARLY`、`LUNAR_YEARLY`、`EVERY_N_WEEKS`、`EVERY_N_MONTHS` 的参数存 JSON 同步列 `recurring_tasks.repeat_options`，读写经 `recurrence/extended.rs`（`store_options` 只保留本模式用到的键，未知键原样保留）。农历提醒以 `lunar.rs` 的表为准，不要改用 ICU / `Intl`（日历视图的农历小字才用 `Intl`，仅供显示，极少数日期会差一天）。
-- **提前提醒（v3.2.0）**：`repeat_options.advanceDays`，在原定时间之外提前 N 天多提醒一次；上限由 `max_advance_days` 决定（每月类 14 天，每隔 N 周为 7N − 1 天且不超过 30，每隔几个月与每年类 30 天，其余模式不支持），前端 `recurring.ts::maxAdvanceDays` 须一致。
+- **提前提醒（v3.2.0）**：`repeat_options.advanceDays`，在原定时间之外提前 N 天多提醒一次；上限由 `max_advance_days` 决定（每月类 14 天，每隔 N 周为 7N − 1 天且不超过 30，每隔几个月与每年类 30 天，其余模式不支持），前端 `recurring.ts::maxAdvanceDays` 须一致。`advanceWorkday`（v3.2.22，只认 `true`，只随 `advanceDays` 保留）：提前的那天不是法定工作日时经 `shift_to_workday` 往前挪到最近的工作日，总提前天数不超过上述上限（找不到时用原来那天）；节假日数据更新后 `reschedule_workday_tasks` 对它重新计时。
 - **待办多次提醒（v3.2.0）**：同步列 `tasks.reminder_offsets` 存相对 `due_at` 的提前分钟数，`reminder_time` 是下一个待触发的提醒点（游标）。推进与重算只用 `reminder_points.rs`（`cursor_for` / `next_point_after`），推迟提醒须经 `cap_postpone`，不越过下一个提醒点。
 - **结束条件与临时提醒**：
   - 到达结束条件（`ends_on` / `remaining_count`）时，所有修改 `next_trigger` 的路径都必须调用 `apply_end_condition` 写入 `is_paused = 1`；剩余次数仅在 `advance_after_trigger` 真正触发时扣减，跳过本次不扣。
@@ -194,7 +195,7 @@
 - **列表缩略图（v3.2.13）**：新上传的图片由服务端 `chat/thumbnail.rs` 生成 640 px JPEG，与原图放在一起（`<哈希>.preview.jpg`），附件带 `thumbnailSha256`；解码失败或没有变小时不生成，客户端直接用原图。消息列表用 `chatFileUrl(…, true)`，查看、复制与另存一律取原图。
 - **独立聊天窗口（v3.2.11）**：标签 `chat`，由聊天页“独立窗口”或托盘“打开独立聊天”打开。关闭只是隐藏（`windows::handle_window_event`），以保留草稿与正在进行的上传；改动 `ChatView` 时两个窗口都要验证。附件草稿只在内存中，按会话保存，切换账号即清除。
 - **左栏收起（v3.2.15）**：`ChatView` 的 `chatAsideCollapsed`（本机，主窗口与独立聊天窗口经 `storage` 事件同步）；收起后为头像窄栏 `.chat-rail`（未读角标 `.chat-unread.is-corner`）。`Ctrl+B` 只在聊天页的监听里处理（不进全局快捷键，避免和编辑器加粗冲突）；`Ctrl+F` 先经视图级 `search` 事件让收起的左栏展开再聚焦（打开会话时 `Ctrl+F` 仍是 `ChatThread` 的搜索聊天记录）；容器宽度 ≤ 690px 的单栏布局不收起。
-- **文件传输助手（v3.2.21）**：会话类型 `transfer`，只有本人一个成员，由 `conversations::ensure_transfer` 在取会话列表时创建，唯一键 `transfer_key` 复用 `direct_key` 列。没有单独的微盘（`open_drive` 拒绝、`load_spaces` 排除，客户端改用 `personal`，“聊天文件”仍按会话 ID 取）；删除与清空直接删消息行，收藏的快照保留；删账号时 `delete_transfer`。界面按 `kind === "transfer"` 隐藏免打扰、撤回、通话与正在输入，新增按会话类型区分的文案时要覆盖它。
+- **文件传输助手（v3.2.21）**：会话类型 `transfer`，只有本人一个成员，由 `conversations::ensure_transfer` 在取会话列表时创建，唯一键 `transfer_key` 复用 `direct_key` 列。v3.2.22 起有自己的会话微盘（只有本人，微盘列表中排在“我的微盘”之后）；删除与清空直接删消息行，收藏的快照保留；删账号时 `delete_transfer`。界面按 `kind === "transfer"` 隐藏免打扰、撤回、通话与正在输入，新增按会话类型区分的文案时要覆盖它。
 - **从提醒打开聊天（v3.2.21）**：新消息卡片与闪动的托盘图标都经 `cloud::open_chat_from_alert`，默认打开独立聊天窗口，`ChatPreferences.open_in_main`（`settings.chat_open_in_main`）为真时用主窗口；快捷键走 `open_chat_from_shortcut`，规则不变。
 - **独立窗口锚定（v3.2.21）**：`windows/standalone.rs` 按窗口标签把锚定、位置（物理像素）与内容区大小（逻辑像素）存本机 `settings.standalone_windows`，失去焦点或关闭时保存，新建窗口时恢复；锚定只置顶、不锁定拖动。
 - **头像（v3.2.16）**：健康接口 `chatFeatures` 含 `chat.avatars` 才显示入口。客户端裁成 256 × 256 JPEG 再传（`PUT /chat/avatar`、`PUT /chat/conversations/{id}/avatar`，请求体为原始字节，≤ 256 KB，只收 WebP / JPEG / PNG），内容存 MySQL `chat_avatars`（按 SHA-256 去重，不占文件卷）；换掉、移除、删账号时须在同一事务里清引用后调 `avatars::release`。消息不带头像，前端用 `useChat().avatars` 按发送人取。群头像只有群主能改，会发系统消息。

@@ -13,7 +13,7 @@ mod extended;
 mod rest;
 mod todo;
 
-pub use extended::{advance_alert_time, anniversary};
+pub use extended::{advance_alert_time, advance_avoids_holidays, anniversary};
 pub use rest::describe_rest;
 pub use todo::{is_todo_on_trigger, recurring_todo_due, recurring_todo_id};
 

@@ -3,14 +3,15 @@
     <div class="section-heading">
       <div class="section-title">聊天</div>
       <span v-if="unreadTotal" class="section-meta">{{ unreadTotal }} 条未读</span>
-      <button v-if="available" type="button" class="button secondary chat-settings-btn" title="新消息提醒、提示音与特效" @click="settingsOpen = true">
-        聊天设置
-      </button>
-      <WindowPinButton v-if="standalone" />
-      <button v-if="!standalone" type="button" class="button secondary chat-popout" title="在独立窗口打开聊天" @click="popout">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M10 5H5v14h14v-5" /></svg>
-        独立窗口
-      </button>
+      <div class="chat-heading-actions">
+        <button v-if="available" type="button" class="chat-icon-btn" title="聊天设置：新消息提醒、提示音与特效" aria-label="聊天设置" @click="settingsOpen = true">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="CHAT_ICONS.settings" /><circle cx="12" cy="12" r="3" /></svg>
+        </button>
+        <WindowPinButton v-if="standalone" icon-only />
+        <button v-if="!standalone" type="button" class="chat-icon-btn chat-popout" title="在独立窗口打开聊天" aria-label="独立窗口" @click="popout">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="CHAT_ICONS.popout" /></svg>
+        </button>
+      </div>
     </div>
 
     <div v-if="!online" class="chat-banner" role="status">云端连接中断，正在重连；消息仍可发送，失败的会在恢复后自动重发</div>
@@ -35,8 +36,8 @@
       <aside class="chat-aside" :class="{ 'is-collapsed': asideCollapsed }">
         <!-- v3.2.15：收起后只留会话头像窄栏（未读数为角标），宽度不足时（单栏布局）不生效。 -->
         <div class="chat-rail">
-          <button type="button" class="chat-aside-toggle" title="展开会话列表（Ctrl+B）" aria-label="展开会话列表" @click="setAsideCollapsed(false)">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM9 5v14M13 10l2 2-2 2" /></svg>
+          <button type="button" class="chat-icon-btn chat-aside-toggle" title="展开会话列表（Ctrl+B）" aria-label="展开会话列表" @click="setAsideCollapsed(false)">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="CHAT_ICONS.expand" /></svg>
           </button>
           <div class="chat-rail-list">
             <button
@@ -64,12 +65,6 @@
               <button v-if="canAvatar" type="button" class="chat-me" title="我的头像，点击更换" aria-label="更换我的头像" @click="editMyAvatar">
                 <ChatAvatar class="is-small" :name="myName" :avatar="myAvatar" />
               </button>
-              <button type="button" class="chat-aside-toggle" title="收起会话列表（Ctrl+B）" aria-label="收起会话列表" @click="setAsideCollapsed(true)">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM9 5v14M15 10l-2 2 2 2" /></svg>
-              </button>
-              <button v-if="canFavorite" type="button" class="chat-aside-toggle" title="我的收藏" aria-label="我的收藏" @click="favoritesOpen = true">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4l2.4 5 5.6.8-4 3.9.9 5.5-4.9-2.6-4.9 2.6.9-5.5-4-3.9 5.6-.8z" /></svg>
-              </button>
               <div class="search-field">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5" /><path d="M16 16l4 4" /></svg>
                 <input
@@ -81,14 +76,21 @@
                   aria-label="搜索会话或联系人"
                 />
               </div>
+              <button type="button" class="chat-icon-btn" title="发起私聊或新建群聊" aria-label="发起聊天" @click.stop="openStartMenu">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="CHAT_ICONS.plus" /></svg>
+              </button>
             </div>
-            <div class="chat-aside-actions">
-              <button class="button secondary" type="button" :disabled="!online" @click="createGroupOpen = true">新建群聊</button>
-              <button class="button secondary" type="button" @click="startDirect">发起私聊</button>
-            </div>
-            <div class="segmented">
-              <button class="segmented-item" :class="{ active: section === 'sessions' }" type="button" @click="section = 'sessions'">会话</button>
-              <button class="segmented-item" :class="{ active: section === 'contacts' }" type="button" @click="section = 'contacts'">联系人</button>
+            <div class="chat-aside-bar">
+              <div class="segmented">
+                <button class="segmented-item" :class="{ active: section === 'sessions' }" type="button" @click="section = 'sessions'">会话</button>
+                <button class="segmented-item" :class="{ active: section === 'contacts' }" type="button" @click="section = 'contacts'">联系人</button>
+              </div>
+              <button v-if="canFavorite" type="button" class="chat-icon-btn" title="我的收藏" aria-label="我的收藏" @click="favoritesOpen = true">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="CHAT_ICONS.star" /></svg>
+              </button>
+              <button type="button" class="chat-icon-btn chat-aside-toggle" title="收起会话列表（Ctrl+B）" aria-label="收起会话列表" @click="setAsideCollapsed(true)">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="CHAT_ICONS.collapse" /></svg>
+              </button>
             </div>
           </div>
 
@@ -170,6 +172,7 @@ import ChatSettingsModal from "../components/ChatSettingsModal.vue";
 import ChatThread from "../components/ChatThread.vue";
 import WindowPinButton from "../components/WindowPinButton.vue";
 import { safeStorage } from "../safeStorage";
+import { CHAT_ICONS } from "../chatIcons";
 import { conversationPreview, displayName, formatListTime, formatUnread, matchesKeyword } from "../chat";
 import { errorMessage } from "../format";
 import { VIEW_SHORTCUT_EVENT, type ShortcutAction } from "../keyboard";
@@ -243,6 +246,15 @@ const startDirect = async () => {
   section.value = "contacts";
   await nextTick();
   searchInput.value?.focus();
+};
+
+// v3.2.22：“发起私聊 / 新建群聊”收进搜索框旁的“+”菜单。
+const openStartMenu = (event: MouseEvent) => {
+  showContextMenu(event, [
+    { label: "发起私聊", action: () => void startDirect() },
+    // 建群需要连接（与原来的按钮一致）。
+    ...(online.value ? [{ label: "新建群聊", action: () => (createGroupOpen.value = true) }] : [])
+  ]);
 };
 
 const chatWith = async (userId: string) => {

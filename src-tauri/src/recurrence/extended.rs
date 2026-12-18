@@ -11,6 +11,7 @@ use super::{
     first_weekday, month_datetime, parse_time, weekday_bit, weekday_mask, WEEKDAY_MASK_ALL,
 };
 use crate::errors::AppError;
+use crate::holidays;
 use crate::kinds::RepeatMode;
 use crate::models::{RecurringTask, RepeatOptions};
 use crate::time;
@@ -58,12 +59,16 @@ fn store_options(
     keep: &[&str],
 ) -> Result<(), AppError> {
     let mut keep = keep.to_vec();
+    // 提前提醒避开非工作日（v3.2.22）：只认 true，设置了提前天数才保留。
+    let advance_workday = options.get_bool(RepeatOptions::ADVANCE_WORKDAY);
+    options.set_bool(RepeatOptions::ADVANCE_WORKDAY, advance_workday);
     if let Some(max) = max_advance_days(task, &options) {
         if options.0.contains_key(RepeatOptions::ADVANCE_DAYS) {
             options
                 .get_u32(RepeatOptions::ADVANCE_DAYS)
                 .filter(|days| (1..=max).contains(days))
                 .ok_or_else(|| invalid(format!("提前天数需为 1 到 {} 天", max)))?;
+            keep.push(RepeatOptions::ADVANCE_WORKDAY);
         }
         keep.push(RepeatOptions::ADVANCE_DAYS);
     }
@@ -97,8 +102,25 @@ pub(super) fn sanitize_legacy_options(task: &mut RecurringTask) -> Result<(), Ap
 }
 
 /// 周期提醒的提前提醒时间（v3.2.0）：下次触发往前推 `advanceDays` 天的同一时刻。
+/// 勾选了“避开非工作日”（v3.2.22）时，那天不是法定工作日就继续往前挪到最近的工作日。
 /// 已删除、暂停、已结束、不认识的模式、本模式不支持或没有设置时为 None。
 pub fn advance_alert_time(task: &RecurringTask) -> Option<NaiveDateTime> {
+    advance_alert_time_with(task, holidays::is_workday)
+}
+
+/// 是否勾选了“提前提醒避开非工作日”（v3.2.22）且设置了提前天数：节假日数据更新后要重新计时。
+pub fn advance_avoids_holidays(task: &RecurringTask) -> bool {
+    task.repeat_options.as_ref().is_some_and(|options| {
+        options.get_bool(RepeatOptions::ADVANCE_WORKDAY)
+            && options.get_u32(RepeatOptions::ADVANCE_DAYS).is_some()
+    })
+}
+
+/// 同 [`advance_alert_time`]，工作日判定由调用方给出（单测用固定的日历）。
+fn advance_alert_time_with(
+    task: &RecurringTask,
+    is_workday: impl Fn(NaiveDate) -> bool,
+) -> Option<NaiveDateTime> {
     if task.deleted_at.is_some()
         || task.is_paused
         || !task.repeat_mode.is_known()
@@ -112,7 +134,25 @@ pub fn advance_alert_time(task: &RecurringTask) -> Option<NaiveDateTime> {
         .get_u32(RepeatOptions::ADVANCE_DAYS)
         .filter(|days| (1..=max).contains(days))?;
     let next = time::parse_datetime_any(&task.next_trigger)?;
-    Some(next - Duration::days(i64::from(days)))
+    let at = next - Duration::days(i64::from(days));
+    if !options.get_bool(RepeatOptions::ADVANCE_WORKDAY) {
+        return Some(at);
+    }
+    Some(shift_to_workday(at, days, max, is_workday))
+}
+
+/// 从 `at` 往前找最近的法定工作日（同一时刻）。总的提前天数不超过本模式的上限 `max`，
+/// 以免早于上一次提醒；上限内找不到工作日（例如提前 14 天又遇长假）时仍用原来那天。
+fn shift_to_workday(
+    at: NaiveDateTime,
+    days: u32,
+    max: u32,
+    is_workday: impl Fn(NaiveDate) -> bool,
+) -> NaiveDateTime {
+    (0..=max.saturating_sub(days))
+        .map(|extra| at - Duration::days(i64::from(extra)))
+        .find(|candidate| is_workday(candidate.date()))
+        .unwrap_or(at)
 }
 
 fn require_time(task: &RecurringTask, mode_label: &str) -> Result<(), AppError> {
@@ -812,6 +852,98 @@ mod tests {
             serde_json::json!({ "month": 1 }),
         );
         assert_eq!(advance_alert_time(&plain), None);
+    }
+
+    #[test]
+    fn advance_alert_moves_back_to_a_workday() {
+        // 每月 8 号 09:00，提前 1 天：2026-10-07 是国庆假期，往前直到 9 月 30 日（周三）。
+        let mut t = task(
+            RepeatMode::Monthly,
+            Some(8),
+            serde_json::json!({ "advanceDays": 1, "advanceWorkday": true }),
+        );
+        sanitize_recurring_task(&mut t).unwrap();
+        t.next_trigger = "2026-10-08T09:00:00".to_string();
+        assert_eq!(advance_alert_time(&t), Some(dt("2026-09-30T09:00:00")));
+        // 提前的那天本来就是工作日：不变。
+        t.next_trigger = "2026-12-08T09:00:00".to_string();
+        assert_eq!(advance_alert_time(&t), Some(dt("2026-12-07T09:00:00")));
+        // 周一的提醒提前 1 天落在周日：挪到周五。
+        let weekend = |date: NaiveDate| date.weekday().number_from_monday() <= 5;
+        t.next_trigger = "2026-12-14T09:00:00".to_string();
+        assert_eq!(
+            advance_alert_time_with(&t, weekend),
+            Some(dt("2026-12-11T09:00:00"))
+        );
+        // 不勾选：仍是周日。
+        let mut plain = t.clone();
+        plain
+            .repeat_options
+            .as_mut()
+            .unwrap()
+            .set_bool(RepeatOptions::ADVANCE_WORKDAY, false);
+        assert_eq!(
+            advance_alert_time_with(&plain, weekend),
+            Some(dt("2026-12-13T09:00:00"))
+        );
+        // 总提前天数不超过本模式上限（每月 14 天）；上限内都不是工作日时用原来那天。
+        let never = |_: NaiveDate| false;
+        assert_eq!(
+            advance_alert_time_with(&t, never),
+            Some(dt("2026-12-13T09:00:00"))
+        );
+        let only_far = |date: NaiveDate| date == NaiveDate::from_ymd_opt(2026, 11, 30).unwrap();
+        assert_eq!(
+            advance_alert_time_with(&t, only_far),
+            Some(dt("2026-11-30T09:00:00")),
+            "正好提前 14 天"
+        );
+        let too_far = |date: NaiveDate| date == NaiveDate::from_ymd_opt(2026, 11, 29).unwrap();
+        assert_eq!(
+            advance_alert_time_with(&t, too_far),
+            Some(dt("2026-12-13T09:00:00"))
+        );
+    }
+
+    #[test]
+    fn advance_workday_is_kept_only_with_advance_days() {
+        let mut t = task(
+            RepeatMode::Yearly,
+            Some(8),
+            serde_json::json!({ "month": 12, "advanceWorkday": true }),
+        );
+        sanitize_recurring_task(&mut t).unwrap();
+        assert!(t
+            .repeat_options
+            .as_ref()
+            .is_none_or(|options| !options.0.contains_key(RepeatOptions::ADVANCE_WORKDAY)));
+        let mut t = task(
+            RepeatMode::Yearly,
+            Some(8),
+            serde_json::json!({ "month": 12, "advanceDays": 3, "advanceWorkday": "yes" }),
+        );
+        sanitize_recurring_task(&mut t).unwrap();
+        assert!(!t
+            .repeat_options
+            .as_ref()
+            .unwrap()
+            .0
+            .contains_key(RepeatOptions::ADVANCE_WORKDAY));
+        let mut t = task(
+            RepeatMode::Yearly,
+            Some(8),
+            serde_json::json!({ "month": 12, "advanceDays": 3, "advanceWorkday": true }),
+        );
+        sanitize_recurring_task(&mut t).unwrap();
+        assert!(t
+            .repeat_options
+            .as_ref()
+            .unwrap()
+            .get_bool(RepeatOptions::ADVANCE_WORKDAY));
+        // 改成不支持提前提醒的模式：一并删掉。
+        t.repeat_mode = RepeatMode::Daily;
+        sanitize_recurring_task(&mut t).unwrap();
+        assert_eq!(t.repeat_options, None);
     }
 
     #[test]

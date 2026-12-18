@@ -57,6 +57,8 @@ const hint = computed(() => {
       return "群成员都能查看和上传，群主可以管理全部文件";
     case "channel":
       return "所有账号都能查看和上传";
+    case "transfer":
+      return "文件传输助手的微盘，只有你自己能看到";
     default:
       return "只有你自己能看到";
   }

@@ -212,10 +212,14 @@ fn every_weeks_days(mask: i64) -> String {
     }
 }
 
-/// 循环规则的中文描述，与前端 `formatRecurringRule` 一致；设置了提前提醒（v3.2.0）时附注“（提前 N 天）”。
+/// 循环规则的中文描述，与前端 `formatRecurringRule` 一致；设置了提前提醒（v3.2.0）时附注“（提前 N 天）”，
+/// 勾选了避开非工作日（v3.2.22）时为“（提前 N 天，避开非工作日）”。
 pub fn describe_rule(task: &RecurringTask) -> String {
     let base = describe_base_rule(task);
     let rule = match option_u32(task, RepeatOptions::ADVANCE_DAYS) {
+        Some(days) if days > 0 && crate::recurrence::advance_avoids_holidays(task) => {
+            format!("{}（提前 {} 天，避开非工作日）", base, days)
+        }
         Some(days) if days > 0 => format!("{}（提前 {} 天）", base, days),
         _ => base,
     };
@@ -1105,6 +1109,15 @@ mod tests {
         assert_eq!(
             describe_rule(&advance),
             "每年农历八月十五 17:30（提前 3 天）"
+        );
+        let avoid = with_options(
+            "LUNAR_YEARLY",
+            Some(15),
+            serde_json::json!({ "month": 8, "advanceDays": 3, "advanceWorkday": true }),
+        );
+        assert_eq!(
+            describe_rule(&avoid),
+            "每年农历八月十五 17:30（提前 3 天，避开非工作日）"
         );
         assert_eq!(ics_rrule(&lunar), None, "日历规则不支持农历");
         let leap = with_options(
