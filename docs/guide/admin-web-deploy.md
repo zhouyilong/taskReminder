@@ -90,6 +90,16 @@ location = /task-admin/api/v1/sync/events {
     proxy_read_timeout 1h;
 }
 
+# 6. 微盘分享页（v3.2.23 起需要）：客户端经本代理连接时，分享链接是 /task-admin/s/<分享码>
+#    页面用相对地址请求 ../api/v1/shares/…，会走上面的第 2 段；缺少这一段时打开分享链接是 Nginx 的 404
+location ^~ /task-admin/s/ {
+    proxy_pass http://104.168.101.151:8080/s/;
+    proxy_set_header Host 104.168.101.151:8080;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+}
+
 # 5. 后台静态页面入口（使用 ^~ 避免被站点其他正则 location 劫持）
 location ^~ /task-admin/ {
     alias /srv/task-reminder-admin/;
@@ -110,6 +120,7 @@ location ^~ /task-admin/ {
   - `location ^~ /task-admin/` 与 `alias /srv/task-reminder-admin/;` 末尾都必须带 `/`。
   - `proxy_pass http://104.168.101.151:8080/api/;` 末尾必须带 `/api/`，这样 `/task-admin/api/v1/...` 会准确改写为云端的 `/api/v1/...`。
 - **事件流（v3.2.5）**：“在线聊天”页用 `fetch` 长连接读取 `/task-admin/api/v1/sync/events`，经过普通的 `/task-admin/api/` 时会被 Nginx 缓冲，实时消息到不了浏览器，必须用第 4 段单独关闭缓冲。从 v3.2.5 之前的配置升级时，只需在已有 `server` 块中补上第 4 段。
+- **微盘分享页（v3.2.23）**：分享链接按客户端连接的服务器地址拼成，客户端填的是本代理地址时链接就是 `/task-admin/s/<分享码>`，必须有第 6 段（`proxy_pass` 末尾带 `/s/`）。分享页给没有账号的人打开，不要给这一段和 `/task-admin/api/v1/shares/` 加 IP 白名单。经代理访问时云端看到的来源 IP 都是代理的，提取码试错限制按代理 IP 合并计算。
 - **访问控制建议**：若该 Nginx 可从公网访问，建议在 `/task-admin/` 和 `/task-admin/api/` 中增加 IP 白名单（`allow <你的IP/网段>; deny all;`）或通过内网 / VPN 隔离。**不建议**对 `/task-admin/api/` 启用 HTTP `auth_basic`，否则会与后台接口自身的 `Authorization: Bearer` 认证头冲突。
 - **关于来源 IP 审计**：云端服务默认 `TRUST_PROXY_HEADERS=false`。只要云端 `8080` 端口本身仍直接暴露公网，就**不要**开启该项（避免被伪造 `X-Forwarded-For` 绕过限流）；仅当云端服务限制为只能经可信反向代理访问时再考虑开启。
 
