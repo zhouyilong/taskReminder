@@ -176,7 +176,7 @@ curl -fsS http://127.0.0.1:8080/api/v1/health
 - **语音通话（可选）**：默认关闭。按 `deploy/.env.example` 中的步骤配置 `COMPOSE_PROFILES=calls` 与 `TURN_*`、放行端口后，启动 `coturn` 中继即可开启。
 - **升级**：升级前先备份数据库，并先升级服务端、再升级客户端；服务启动时自动执行数据库迁移。
 - **桌面软件更新**：Windows 端默认在后台检查并下载，标题栏版本号处显示进度与新版本标记，点击并确认后才安装和重启。下载与发布支持 HTTP 和 HTTPS，公网 HTTP 地址会提示明文传输风险。
-- **云端更新包托管**：服务端默认挂载持久卷 `updates_data` 到 `/var/lib/task-reminder/updates`，支持通过管理员 JWT 或可选 `RELEASE_UPLOAD_TOKEN`（`X-Release-Token` 头）经 `POST /api/v1/admin/releases` 上传与管理 MSI 安装包。详细接口与发布步骤见 [AGENTS.md](AGENTS.md)。
+- **云端更新包托管**：服务端默认挂载持久卷 `updates_data` 到 `/var/lib/task-reminder/updates`，支持通过管理员 JWT 或可选 `RELEASE_UPLOAD_TOKEN`（`X-Release-Token` 头）经 `POST /api/v1/admin/releases` 上传与管理 MSI 安装包。详细接口与发布步骤见 [docs/guide/release.md](docs/guide/release.md)。
 
 ### Web 管理后台部署
 `admin-web/` 是独立静态站点，不包含在客户端与服务端镜像中，建议部署在不对外公开的机器上。构建与 Nginx 配置以 [docs/guide/admin-web-deploy.md](docs/guide/admin-web-deploy.md) 为准。
@@ -184,7 +184,8 @@ curl -fsS http://127.0.0.1:8080/api/v1/health
 ---
 
 ## 相关文档
-- [AGENTS.md](AGENTS.md)：仓库架构细节、开发约束、测试规范与云端发布接口指南
+- [AGENTS.md](AGENTS.md)：仓库开发约束、踩坑记录与测试规范
+- [docs/guide/release.md](docs/guide/release.md)：版本号同步、更新包上传接口与线上部署步骤
 - [docs/ROADMAP.md](docs/ROADMAP.md)：功能路线图与版本演进记录
 - [docs/release-notes/](docs/release-notes/)：各版本发布说明
 - [docs/guide/](docs/guide/)：管理后台部署指南，以及扫码登录、物品收纳、阅读成长的手机端对接说明
