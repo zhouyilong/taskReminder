@@ -1,15 +1,15 @@
 import { expect, invokeCalls, test } from "./fixtures";
 
-// v3.2.10：本地接口的物品收纳访问范围。只断言界面与 invoke 参数。
+// v3.2.10：本地接口的物品管理访问范围。只断言界面与 invoke 参数。
 
-test("本地接口：物品收纳访问范围默认不允许，开放家庭时先确认", async ({ app }) => {
+test("本地接口：物品管理访问范围默认不允许，开放家庭时先确认", async ({ app }) => {
   await app.getByRole("button", { name: "设置", exact: true }).click();
   await app.getByRole("tab", { name: "AI 与本地接口" }).click();
   const section = app.locator("#local-api-settings");
   await section.getByText("启用本地接口").click();
   await expect(section).toContainText("运行中");
-  await expect(section.getByRole("radio", { name: "物品收纳：不允许" })).toBeChecked();
-  await expect(section).toContainText("AI 不能访问物品收纳");
+  await expect(section.getByRole("radio", { name: "物品管理：不允许" })).toBeChecked();
+  await expect(section).toContainText("AI 不能访问物品管理");
 
   // 仅个人空间：直接保存（本地模式下提示暂不可用）。
   await section.getByRole("radio", { name: "仅个人空间" }).check();

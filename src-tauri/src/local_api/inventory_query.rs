@@ -1,4 +1,4 @@
-//! 物品收纳的查询纯函数（v3.2.10，本地接口用）：位置路径与按路径解析、搜索、需关注分类。
+//! 物品管理的查询纯函数（v3.2.10，本地接口用）：位置路径与按路径解析、搜索、需关注分类。
 //!
 //! 搜索与提醒规则与界面（`src/workbench/apps/inventory/logic.ts`）一致，两边共用
 //! `src/workbench/apps/inventory/testdata/search-cases.json` 的用例。

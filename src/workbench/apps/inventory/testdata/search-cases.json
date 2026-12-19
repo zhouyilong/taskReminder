@@ -1,5 +1,5 @@
 {
-  "comment": "物品收纳搜索规则的共用用例：前端 logic.spec.ts 与桌面端 local_api/inventory_query.rs 都跑这一份，保证界面与本地接口找到的一样（v3.2.10）。",
+  "comment": "物品管理搜索规则的共用用例：前端 logic.spec.ts 与桌面端 local_api/inventory_query.rs 都跑这一份，保证界面与本地接口找到的一样（v3.2.10）。",
   "locations": [
     { "id": "bed", "name": "主卧", "parentId": null },
     { "id": "wardrobe", "name": "衣柜", "parentId": "bed" },

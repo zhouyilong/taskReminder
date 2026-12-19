@@ -259,7 +259,11 @@ pub async fn create_family(
     if body.import_personal {
         // 个人空间的序号推进，并把 min_seq 推到同一值：该空间的旧游标会收到 410 并重新加载快照。
         let personal_seq = bump_seq(&mut tx, &personal_id).await?;
-        for table in ["inventory_locations", "inventory_categories"] {
+        for table in [
+            "inventory_locations",
+            "inventory_categories",
+            "inventory_purchases",
+        ] {
             sqlx::query(&format!(
                 "UPDATE {table} SET space_id = ?, seq = 1 WHERE space_id = ?"
             ))

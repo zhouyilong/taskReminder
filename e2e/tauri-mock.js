@@ -125,7 +125,7 @@
     // 网络代理（v3.2.5）。
     network: { proxyMode: "none", effectiveProxy: null, serverUrl: "https://cloud.example.test", ...(seed.network ?? {}) },
     updater: {
-      revision: 0, phase: "idle", release: null, currentVersion: "3.2.23",
+      revision: 0, phase: "idle", release: null, currentVersion: "3.2.24",
       serverUrl: "https://updates.example.test", secureTransport: true, platformSupported: true,
       lastCheckAt: null, downloadedBytes: 0, error: null, ...(seed.updater ?? {})
     },
@@ -453,7 +453,7 @@
         { key: "life", name: "生活", sortOrder: 40 }
       ],
       apps: [
-        { ...builtinApp("inventory", "物品收纳", "记录东西放在哪，家人一起查找", "life", "box", "amber", 5, true, ["wpsn"]), minClientVersion: "3.2.9" },
+        { ...builtinApp("inventory", "物品管理", "东西放在哪、采购与库存，家人一起管理", "life", "box", "amber", 5, true, ["物品", "收纳", "采购", "wpgl", "wpsn"]), minClientVersion: "3.2.9" },
         { ...builtinApp("drive", "微盘", "存放文件，与聊天会话共享", "efficiency", "folder", "blue", 4, true, ["wp"]), minClientVersion: "3.2.18" },
         { ...builtinApp("reading", "阅读成长", "读书计划与每日打卡，可为孩子代管", "life", "book", "green", 6, true, ["ydcz"]), minClientVersion: "3.2.14" },
         builtinApp("workday-calc", "工作日计算", "两个日期间的工作日数，加减 N 个工作日", "time", "calendar-check", "blue", 10, true, ["gzr"]),
@@ -660,8 +660,9 @@
     return fail(404, `未模拟的微盘接口：${method} ${path}`);
   };
   const at8601 = () => new Date().toISOString();
-  // 物品收纳（v3.2.9）：内存版收纳服务端，`inventory_api` 按方法与路径分发。
-  // 种子 `inventory: { supported: false }` 模拟旧服务端；`inventory.offline = true` 模拟连不上。
+  // 物品管理（v3.2.9）：内存版收纳服务端，`inventory_api` 按方法与路径分发。
+  // 种子 `inventory: { supported: false }` 模拟旧服务端；`inventory.offline = true` 模拟连不上；
+  // `inventory: { features: ["inventory.core"] }` 模拟不支持采购的服务端（v3.2.24 之前）。
   const inventory = (() => {
     const me = () => state.cloud.userId || "u-me";
     const iso = (offsetDays = 0) => new Date(Date.now() + offsetDays * 86400000).toISOString();
@@ -691,6 +692,8 @@
       categories: [],
       items: [],
       activities: [],
+      purchases: [],
+      features: ["inventory.core", "inventory.purchase"],
       files: new Map(),
       todos: []
     };
@@ -726,6 +729,17 @@
       db.items.push(row);
       return row;
     };
+    const addPurchase = (spaceId, name, patch = {}) => {
+      const row = {
+        id: id("buy"), spaceId, itemId: null, name, categoryId: null, quantity: 1, unit: "", estPrice: null, channel: "",
+        link: "", locationId: null, assigneeUserId: null, needBy: null, note: "", source: "manual", status: "pending",
+        receivedQuantity: null, paidAmount: null, purchaseDate: null, receivedAt: null, receivedBy: null, receivedItemId: null,
+        seq: 1, createdBy: "u-me", updatedBy: "u-me", createdAt: iso(-1), updatedAt: iso(-1), deletedAt: null, purgedAt: null,
+        ...patch
+      };
+      db.purchases.push(row);
+      return row;
+    };
     const userName = userId => {
       const user = users.find(u => u.id === userId);
       return user ? user.nickname || user.username : "已删除账号";
@@ -755,10 +769,17 @@
           addItem(f, "冬季被芯 220×240", { locationId: wardrobe.id, categoryId: category(f, "日用品"), quantity: 2, unit: "条", tags: ["冬季"], price: 699 });
           addItem(f, "羽绒服（黑）", { locationId: wardrobe.id, categoryId: category(f, "衣物鞋包"), ownerUserId: "u-mom" });
           addItem(f, "布洛芬缓释胶囊", { locationId: medbox.id, categoryId: category(f, "药品保健"), expireDate: day(-3) });
-          addItem(f, "纯牛奶 250ml", { locationId: shelf.id, categoryId: category(f, "食品饮料"), quantity: 6, unit: "盒", expireDate: day(3) });
-          addItem(f, "抽纸", { locationId: shelf.id, categoryId: category(f, "日用品"), quantity: 2, unit: "包", minQuantity: 3 });
+          const milk = addItem(f, "纯牛奶 250ml", { locationId: shelf.id, categoryId: category(f, "食品饮料"), quantity: 6, unit: "盒", expireDate: day(3) });
+          const tissue = addItem(f, "抽纸", { locationId: shelf.id, categoryId: category(f, "日用品"), quantity: 2, unit: "包", minQuantity: 3 });
           addItem(f, "投影仪", { locationId: living.id, categoryId: category(f, "数码电器"), status: "lent", lentTo: "小王", lentDue: day(-5), ownerUserId: "u-me" });
           addItem(f, "笔记本充电器", { locationId: shelf.id, categoryId: category(f, "数码电器"), ownerUserId: "u-me" });
+          // 采购（v3.2.24）：库存不足自动加入的、手动加的、本月已入库的。
+          addPurchase(f, "抽纸", { itemId: tissue.id, categoryId: tissue.categoryId, quantity: 3, unit: "包", source: "lowstock", createdAt: iso(-2) });
+          addPurchase(f, "洗衣液", { categoryId: category(f, "日用品"), unit: "瓶", estPrice: 39.9, channel: "京东", needBy: day(2), locationId: shelf.id });
+          addPurchase(f, "纯牛奶 250ml", {
+            itemId: milk.id, categoryId: milk.categoryId, quantity: 6, unit: "盒", channel: "盒马", status: "received",
+            receivedQuantity: 6, paidAmount: 36, purchaseDate: day(0), receivedAt: iso(0), receivedBy: "u-mom", receivedItemId: milk.id
+          });
           db.invites.push({ id: "inv-sent", spaceId: f, inviterId: "u-me", inviteeId: "u-zheng", status: "pending", createdAt: iso(-2), expiresAt: iso(5) });
           const personal = addSpace("space-personal", "personal", "我的物品", "u-me");
           addItem(personal.id, "护照", { categoryId: category(personal.id, "证件文件"), expireDate: day(29) });
@@ -804,10 +825,29 @@
       space: spaceDto(space), members: members(space.id), seq: space.seq,
       locations: db.locations.filter(l => l.spaceId === space.id && !l.deletedAt).map(strip),
       categories: db.categories.filter(c => c.spaceId === space.id && !c.deletedAt).map(strip),
-      items: db.items.filter(i => i.spaceId === space.id && !i.deletedAt).map(strip)
+      items: db.items.filter(i => i.spaceId === space.id && !i.deletedAt).map(strip),
+      ...(purchaseOn() ? { purchases: db.purchases.filter(p => p.spaceId === space.id && !p.deletedAt).map(strip) } : {})
     });
-    const mutation = (seqValue, { locations = [], categories = [], items = [] } = {}) =>
-      ok({ seq: seqValue, locations: locations.map(strip), categories: categories.map(strip), items: items.map(strip) });
+    const mutation = (seqValue, { locations = [], categories = [], items = [], purchases = [] } = {}) =>
+      ok({
+        seq: seqValue, locations: locations.map(strip), categories: categories.map(strip), items: items.map(strip),
+        purchases: purchases.map(strip)
+      });
+    const purchaseOn = () => db.features.includes("inventory.purchase");
+    /** 同服务端 `needs_restock`：设了库存提醒、没处理掉，已用完或数量不超过提醒值。 */
+    const needsRestock = item =>
+      item && item.minQuantity !== null && !item.deletedAt && item.status !== "disposed" && (item.status === "used_up" || item.quantity <= item.minQuantity);
+    /** 从“不缺”变成“缺”时自动加入采购清单（已有待购买的不重复加）。 */
+    const autoRestock = (spaceId, before, after, v) => {
+      if (!purchaseOn() || needsRestock(before) || !needsRestock(after)) return [];
+      if (db.purchases.some(p => p.itemId === after.id && p.status === "pending" && !p.deletedAt)) return [];
+      const row = addPurchase(spaceId, after.name, {
+        itemId: after.id, categoryId: after.categoryId, quantity: Math.max(1, Math.ceil(after.minQuantity)), unit: after.unit,
+        estPrice: after.price, source: "lowstock", seq: v, createdAt: iso(0), updatedAt: iso(0)
+      });
+      log(spaceId, "purchase.auto", "item", after.id, after.name, "库存不足，自动加入采购清单");
+      return [row];
+    };
     const applyItem = (row, body) => {
       for (const [key, value] of Object.entries(body)) {
         if (key === "id") continue;
@@ -878,7 +918,8 @@
           space: spaceDto(space), members: members(s), seq: space.seq,
           locations: db.locations.filter(l => l.spaceId === s && l.seq > after).map(strip),
           categories: db.categories.filter(c => c.spaceId === s && c.seq > after).map(strip),
-          items: db.items.filter(i => i.spaceId === s && i.seq > after).map(strip)
+          items: db.items.filter(i => i.spaceId === s && i.seq > after).map(strip),
+          ...(purchaseOn() ? { purchases: db.purchases.filter(p => p.spaceId === s && p.seq > after).map(strip) } : {})
         });
       }
       if (sub === "members" && method === "GET") return ok(members(s));
@@ -971,20 +1012,23 @@
         const v = nextSeq(space);
         const row = addItem(s, body.name, { ...body, seq: v, createdAt: iso(0), updatedAt: iso(0) });
         log(s, "item.create", "item", row.id, row.name, "新增");
-        return mutation(v, { items: [row] });
+        return mutation(v, { items: [row], purchases: autoRestock(s, null, row, v) });
       }
       if (sub === "items/batch") {
         const v = nextSeq(space);
         const rows = db.items.filter(i => body.ids.includes(i.id) && !i.deletedAt);
         const { ids: _ids, addTags = [], removeTags = [], ...patch } = body;
+        const auto = [];
         rows.forEach(row => {
+          const before = { ...row };
           applyItem(row, patch);
+          auto.push(...autoRestock(s, before, row, v));
           row.tags = [...row.tags.filter(t => !removeTags.includes(t)), ...addTags.filter(t => !row.tags.includes(t))];
           row.seq = v;
           row.updatedAt = iso(0);
           log(s, "item.update", "item", row.id, row.name, "批量修改");
         });
-        return mutation(v, { items: rows });
+        return mutation(v, { items: rows, purchases: auto });
       }
       if (sub === "items/delete" || sub === "items/restore") {
         const v = nextSeq(space);
@@ -1010,9 +1054,76 @@
         applyItem(next, body);
         if (next.status === "lent" && !next.lentTo) return fail(400, "借出时请填写借给谁");
         const v = nextSeq(space);
+        const before = { ...row };
         Object.assign(row, next, { seq: v, updatedAt: iso(0) });
         log(s, body.locationId !== undefined && Object.keys(body).length === 1 ? "item.move" : "item.update", "item", row.id, row.name, Object.keys(body).join("、"));
-        return mutation(v, { items: [row] });
+        return mutation(v, { items: [row], purchases: autoRestock(s, before, row, v) });
+      }
+      // ---- 采购（v3.2.24） ----
+      if (sub.startsWith("purchases") && !purchaseOn()) return fail(404, "未知接口");
+      if (sub === "purchases" && method === "POST") {
+        const existing = db.purchases.find(p => p.id === body.id);
+        if (existing) return mutation(space.seq, { purchases: [existing] });
+        if (!body.name?.trim()) return fail(400, "请填写名称");
+        if (body.link && !/^https?:\/\/\S+$/i.test(body.link)) return fail(400, "商品链接须以 http:// 或 https:// 开头");
+        const v = nextSeq(space);
+        const row = addPurchase(s, body.name.trim(), { ...body, quantity: body.quantity ?? 1, seq: v, createdAt: iso(0), updatedAt: iso(0) });
+        log(s, "purchase.create", "purchase", row.id, row.name, "加入采购清单");
+        return mutation(v, { purchases: [row] });
+      }
+      if (sub === "purchases/delete") {
+        const v = nextSeq(space);
+        const rows = db.purchases.filter(p => p.spaceId === s && body.ids.includes(p.id) && !p.deletedAt);
+        rows.forEach(row => Object.assign(row, { deletedAt: iso(0), purgedAt: iso(0), seq: v }));
+        return mutation(v, { purchases: rows });
+      }
+      if (sub === "purchases/receive") {
+        const v = nextSeq(space);
+        const date = body.purchaseDate ?? day(0);
+        const purchases = [];
+        const items = [];
+        for (const entry of body.entries) {
+          const row = db.purchases.find(p => p.id === entry.id && p.spaceId === s && !p.deletedAt);
+          if (!row) return fail(404, "采购项不存在或已删除");
+          if (row.status === "received") continue;
+          const quantity = entry.quantity ?? row.quantity;
+          const price = entry.paidAmount === undefined ? null : Math.round((entry.paidAmount / quantity) * 100) / 100;
+          let item = row.itemId ? db.items.find(i => i.id === row.itemId && !i.deletedAt) : null;
+          if (item) {
+            item.quantity = Math.round((item.quantity + quantity) * 100) / 100;
+            item.purchaseDate = date;
+            if (price !== null) item.price = price;
+            if (entry.expireDate) item.expireDate = entry.expireDate;
+            if (item.status === "used_up") item.status = "stored";
+            if ("locationId" in entry) item.locationId = entry.locationId;
+            Object.assign(item, { seq: v, updatedAt: iso(0) });
+          } else {
+            item = addItem(s, row.name, {
+              quantity, unit: row.unit, categoryId: row.categoryId, purchaseDate: date, price, expireDate: entry.expireDate ?? null,
+              locationId: "locationId" in entry ? entry.locationId : row.locationId, seq: v, createdAt: iso(0), updatedAt: iso(0)
+            });
+          }
+          items.push(item);
+          Object.assign(row, {
+            status: "received", receivedQuantity: quantity, paidAmount: entry.paidAmount ?? null, purchaseDate: date,
+            receivedAt: iso(0), receivedBy: me(), receivedItemId: item.id, seq: v, updatedAt: iso(0)
+          });
+          purchases.push(row);
+          log(s, "item.purchase", "item", item.id, item.name, `采购入库 +${quantity}${row.unit}`);
+        }
+        return mutation(v, { items, purchases });
+      }
+      if (parts[2] === "purchases" && method === "PATCH") {
+        const row = db.purchases.find(p => p.id === parts[3] && p.spaceId === s && !p.deletedAt);
+        if (!row) return fail(404, "采购项不存在或已删除");
+        const allowed = ["paidAmount", "purchaseDate", "channel", "note"];
+        if (row.status === "received" && Object.keys(body).some(key => !allowed.includes(key))) {
+          return fail(400, "已入库的采购只能修改实付、购买日期、渠道与备注");
+        }
+        const v = nextSeq(space);
+        Object.assign(row, body, { seq: v, updatedAt: iso(0) });
+        log(s, "purchase.update", "purchase", row.id, row.name, "修改了采购");
+        return mutation(v, { purchases: [row] });
       }
       return fail(404, `未模拟的收纳接口：${method} ${path}`);
     };
@@ -1027,7 +1138,8 @@
           userName: cloud ? state.cloud.nickname || state.cloud.username : "",
           online: cloud && !db.offline,
           supported: cloud && !db.offline && db.supported,
-          photoMaxBytes: 2 * 1024 * 1024
+          photoMaxBytes: 2 * 1024 * 1024,
+          features: cloud && !db.offline && db.supported ? [...db.features] : []
         };
       },
       api: ({ method, path, body }) => {
@@ -1655,7 +1767,7 @@
     }),
     cloud_test_connection: () => ({
       status: "ok",
-      version: "3.2.23",
+      version: "3.2.24",
       schemaVersion: "3.0.0",
       syncFeatures: ["task.reminderOffsets", "recurring.repeatOptions", "time.sessions", "task.note"],
       authFeatures: ["auth.qr"]
@@ -1934,7 +2046,7 @@
     list_backups: () => ({ backups: [], dir: "" }),
     create_backup_now: () => null,
     open_backup_dir: () => null,
-    "plugin:app|version": () => "3.2.23",
+    "plugin:app|version": () => "3.2.24",
     "plugin:app|name": () => "任务提醒",
     "plugin:event|listen": ({ event, handler }) => {
       const list = listeners.get(event) ?? [];
@@ -1963,7 +2075,7 @@
     admin_list_releases: () => state.releases,
     admin_pick_release_file: () => ({
       path: "/mock/任务提醒_3.2.5_x64_zh-CN.msi",
-      fileName: "任务提醒_3.2.23_x64_zh-CN.msi", fileSize: 2048, guessedVersion: "3.2.23"
+      fileName: "任务提醒_3.2.24_x64_zh-CN.msi", fileSize: 2048, guessedVersion: "3.2.24"
     }),
     admin_upload_release: ({ upload }) => {
       const release = {

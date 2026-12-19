@@ -909,7 +909,7 @@ export const api = {
   async getWorkdayFlags(start: string, days: number): Promise<string> {
     return invoke("get_workday_flags", { start, days });
   },
-  // ---- 物品收纳（v3.2.9，只给工作台子应用经 sdk.ts 使用） ----
+  // ---- 物品管理（v3.2.9，只给工作台子应用经 sdk.ts 使用） ----
   /** 阅读成长（v3.2.14）：是否可用。 */
   async driveStatus(): Promise<DriveStatus> {
     return invoke("drive_status");

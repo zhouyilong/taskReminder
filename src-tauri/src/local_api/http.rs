@@ -31,7 +31,9 @@ const HEALTH_PATH: &str = "/api/v1/health";
 
 const MCP_INSTRUCTIONS: &str = "任务提醒（桌面应用）的待办、记事便签与循环提醒。时间一律为用户本地时间 \
 YYYY-MM-DDTHH:mm:ss。记事便签（isNote）不是待办，list_tasks 默认不列出。回答“今天 / 这周要做什么”用 get_agenda；新建前可用 list_labels 沿用已有标签和项目；\
-修改时带上读取到的 updatedAt 作为 expectedUpdatedAt；删除前先向用户确认（删除的内容进回收站，可恢复）。";
+修改时带上读取到的 updatedAt 作为 expectedUpdatedAt；删除前先向用户确认（删除的内容进回收站，可恢复）。\
+开放了物品管理时（inventory_ 工具）：找东西用 inventory_find；要买的东西用 inventory_add_purchase 加入采购清单（已有物品补货传 itemId），\
+买到后用 inventory_receive_purchases 入库，结果里没有位置的物品问用户放哪再用 inventory_move_items 放好。";
 
 /// 一次调用的记录（设置页“最近调用”）。
 #[derive(Clone, Debug, serde::Serialize)]
@@ -154,7 +156,7 @@ fn call_target(args: &Value, result: Option<&Value>) -> String {
         .collect()
 }
 
-/// 物品收纳调用的对象：只记物品 / 位置名称或 ID，不记搜索词与备注（v3.2.10）。
+/// 物品管理调用的对象：只记物品 / 位置名称或 ID，不记搜索词与备注（v3.2.10）。
 fn inventory_target(args: &Value, result: Option<&Value>) -> String {
     let name = |value: &Value| {
         value
@@ -169,7 +171,12 @@ fn inventory_target(args: &Value, result: Option<&Value>) -> String {
         .or_else(|| {
             args.get("ids")
                 .and_then(Value::as_array)
-                .map(|ids| format!("{} 件物品", ids.len()))
+                .map(|ids| format!("{} 项", ids.len()))
+        })
+        .or_else(|| {
+            args.get("entries")
+                .and_then(Value::as_array)
+                .map(|entries| format!("{} 项", entries.len()))
         })
         .unwrap_or_default()
         .chars()
@@ -212,7 +219,7 @@ pub fn router(ctx: HttpContext) -> Router {
         )
         .route("/api/v1/recurring/{id}/{action}", post(recurring_action))
         .route("/api/v1/agenda", get(agenda))
-        // 物品收纳（v3.2.10）
+        // 物品管理（v3.2.10）
         .route("/api/v1/inventory/spaces", get(inventory_spaces))
         .route("/api/v1/inventory/find", get(inventory_find))
         .route("/api/v1/inventory/reminders", get(inventory_reminders))
@@ -237,6 +244,16 @@ pub fn router(ctx: HttpContext) -> Router {
         .route(
             "/api/v1/inventory/spaces/{space}/items/{id}/photos/remove",
             post(inventory_remove_photos),
+        )
+        // 采购（v3.2.24）
+        .route("/api/v1/inventory/purchases", get(inventory_purchases))
+        .route(
+            "/api/v1/inventory/spaces/{space}/purchases",
+            post(inventory_add_purchase),
+        )
+        .route(
+            "/api/v1/inventory/spaces/{space}/purchases/{id}",
+            patch(inventory_update_purchase).post(inventory_purchase_action),
         )
         // 阅读成长（v3.2.15）；读者 ID 可写 `me` 表示本人
         .route("/api/v1/reading/readers", get(reading_readers))
@@ -347,7 +364,7 @@ async fn health(State(ctx): State<HttpContext>, headers: HeaderMap) -> Response 
         let config = ctx.config();
         body["allowWrite"] = json!(config.allow_write);
         body["allowDelete"] = json!(config.allow_write && config.allow_delete);
-        // v3.2.10：物品收纳的访问范围（none / personal / all）。
+        // v3.2.10：物品管理的访问范围（none / personal / all）。
         body["inventoryScope"] = json!(config.inventory_scope.as_str());
         // v3.2.15：阅读成长的访问范围（none / self / all）。
         body["readingScope"] = json!(config.reading_scope.as_str());
@@ -420,7 +437,7 @@ fn with_id(mut args: Map<String, Value>, id: String) -> Map<String, Value> {
     args
 }
 
-// ---- 物品收纳（v3.2.10） ----
+// ---- 物品管理（v3.2.10） ----
 
 fn with_space(mut args: Map<String, Value>, space: String) -> Map<String, Value> {
     args.insert("spaceId".into(), Value::String(space));
@@ -582,6 +599,78 @@ async fn inventory_item_action(
     let tool = match action.as_str() {
         "move" => "inventory_move_items",
         "delete" => "inventory_delete_items",
+        _ => return not_found().await,
+    };
+    let args = match parse_body(&body) {
+        Ok(args) => args,
+        Err(response) => return response,
+    };
+    rest(&ctx, tool, with_space(args, space), false).await
+}
+
+// ---- 采购（v3.2.24） ----
+
+async fn inventory_purchases(
+    State(ctx): State<HttpContext>,
+    Query(query): Query<HashMap<String, String>>,
+) -> Response {
+    let mut args = query_args(query);
+    if let Some(q) = args.remove("q") {
+        args.entry("query").or_insert(q);
+    }
+    rest(&ctx, "inventory_list_purchases", args, false).await
+}
+
+async fn inventory_add_purchase(
+    State(ctx): State<HttpContext>,
+    Path(space): Path<String>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let args = match body_args(&headers, &body) {
+        Ok(args) => args,
+        Err(response) => return response,
+    };
+    rest(
+        &ctx,
+        "inventory_add_purchase",
+        with_space(args, space),
+        true,
+    )
+    .await
+}
+
+async fn inventory_update_purchase(
+    State(ctx): State<HttpContext>,
+    Path((space, id)): Path<(String, String)>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let mut args = match parse_body(&body) {
+        Ok(args) => args,
+        Err(response) => return response,
+    };
+    if let Some(expected) = header_str(&headers, "if-match") {
+        args.insert("expectedUpdatedAt".into(), Value::String(expected));
+    }
+    rest(
+        &ctx,
+        "inventory_update_purchase",
+        with_id(with_space(args, space), id),
+        false,
+    )
+    .await
+}
+
+/// `POST …/purchases/receive` 与 `POST …/purchases/delete`（与 `…/purchases/{id}` 共用一条路由）。
+async fn inventory_purchase_action(
+    State(ctx): State<HttpContext>,
+    Path((space, action)): Path<(String, String)>,
+    body: Bytes,
+) -> Response {
+    let tool = match action.as_str() {
+        "receive" => "inventory_receive_purchases",
+        "delete" => "inventory_delete_purchases",
         _ => return not_found().await,
     };
     let args = match parse_body(&body) {

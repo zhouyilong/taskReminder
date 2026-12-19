@@ -280,7 +280,7 @@ test("新消息卡片：图片显示缩略图，多个会话时用小图", async
   await expect(page.locator(".chat-alert-thumb")).toHaveCount(0);
 });
 
-// ---------- 物品收纳 ----------
+// ---------- 物品管理 ----------
 
 test("收纳：点击物品图片打开查看器，可缩放、切换、复制与另存", async ({ page }) => {
   const photos = ["1", "2"].map(n => ({ sha256: n.repeat(64), thumb: `${n}a`.repeat(32), width: 800, height: 600 }));
@@ -300,7 +300,7 @@ test("收纳：点击物品图片打开查看器，可缩放、切换、复制�
     canvas.getContext("2d")!.fillRect(0, 0, 800, 600);
     (window as any).__TAURI_MOCK__.inventoryPhoto = canvas.toDataURL("image/png").split(",")[1];
   }, photos);
-  await page.locator(".workbench .wb-fav-tile", { hasText: "物品收纳" }).click();
+  await page.locator(".workbench .wb-fav-tile", { hasText: "物品管理" }).click();
   const card = page.locator(".inv-card", { has: page.locator(".inv-cover-badge") });
   await card.hover();
   await card.locator(".inv-card-zoom").click();

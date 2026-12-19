@@ -66,7 +66,7 @@ const errorMessage = (body: unknown, status: number) => {
   return typeof message === "string" && message ? message : `服务端返回错误（HTTP ${status}）`;
 };
 
-/** 物品收纳（v3.2.9）：只给 `apps/inventory` 使用的云端能力。 */
+/** 物品管理（v3.2.9）：只给 `apps/inventory` 使用的云端能力。 */
 export const inventory = {
   status: () => api.inventoryStatus(),
   async request<T>(method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE", path: string, body?: unknown): Promise<T> {
@@ -85,6 +85,8 @@ export const inventory = {
   createTodo: (payload: { itemId: string; kind: TodoKind; date: string | null; title: string; content?: string | null }) =>
     api.inventoryCreateTodo(payload),
   saveText: (defaultName: string, content: string) => api.inventorySaveText(defaultName, content),
+  /** 用系统浏览器打开采购项的商品链接（只接受 http / https，v3.2.24）。 */
+  openLink: (url: string) => api.chatOpenLink(url),
   /** 家人改了数据（`payload` 为空表示重新连上，全部补拉）。 */
   onChanged: (handler: (payload: InventoryEventPayload | null) => void): Promise<UnlistenFn> =>
     listen<InventoryEventPayload | null>("inventory-changed", event => handler(event.payload ?? null)),
@@ -116,7 +118,7 @@ export const reading = {
   },
   uploadCover: (bytes: Uint8Array) => api.readingUploadCover(bytes),
   coverBytes: (readerId: string, sha256: string) => api.readingCover(readerId, sha256),
-  /** 读取拖入窗口的图片文件（与物品收纳共用后端命令）。 */
+  /** 读取拖入窗口的图片文件（与物品管理共用后端命令）。 */
   readImage: (path: string) => api.inventoryReadImage(path),
   /** 拖入窗口的文件（Windows WebView 拦截 HTML 拖放，只能拿到路径）。 */
   onFileDrop: (handler: (paths: string[]) => void) => inventory.onFileDrop(handler),

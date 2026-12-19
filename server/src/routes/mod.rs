@@ -244,7 +244,7 @@ pub fn build_router(state: AppState) -> Router {
             "/admin/workbench/categories/{key}",
             patch(workbench::admin_update_category).delete(workbench::admin_delete_category),
         )
-        // 物品收纳（v3.2.9）
+        // 物品管理（v3.2.9）
         .route(
             "/inventory/spaces",
             get(inventory::list_spaces).post(inventory::create_family),
@@ -321,6 +321,23 @@ pub fn build_router(state: AppState) -> Router {
         .route(
             "/inventory/spaces/{id}/items/{item}",
             patch(inventory::update_item),
+        )
+        // 采购（v3.2.24）
+        .route(
+            "/inventory/spaces/{id}/purchases",
+            post(inventory::create_purchase),
+        )
+        .route(
+            "/inventory/spaces/{id}/purchases/delete",
+            post(inventory::delete_purchases),
+        )
+        .route(
+            "/inventory/spaces/{id}/purchases/receive",
+            post(inventory::receive_purchases),
+        )
+        .route(
+            "/inventory/spaces/{id}/purchases/{purchase}",
+            patch(inventory::update_purchase),
         )
         .route("/inventory/spaces/{id}/trash", get(inventory::trash))
         .route(

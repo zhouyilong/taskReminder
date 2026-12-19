@@ -1,10 +1,11 @@
-// 物品收纳的界面状态（v3.2.9）：当前视图、选中、筛选、弹窗与提示，以及由数据派生的查找表。
+// 物品管理的界面状态（v3.2.9）：当前视图、选中、筛选、弹窗与提示，以及由数据派生的查找表。
 import { computed, reactive } from "vue";
 import { appStorage, inventory, openStickyNote } from "../../sdk";
 import {
   childrenMap,
   locationCounts,
   memberName,
+  newId,
   pathText,
   reminderCount,
   reminderGroups,
@@ -14,10 +15,11 @@ import {
   type ReminderEntry,
   type SortKey
 } from "./logic";
+import { pendingItemIds, pendingOf, restockDraft, type PurchaseGroupBy } from "./purchase";
 import { errorText, useInventoryStore } from "./store";
-import type { InventoryItem, InventoryLocation, InventoryPhoto } from "./types";
+import type { InventoryItem, InventoryLocation, InventoryPhoto, InventoryPurchase, PurchaseDraft } from "./types";
 
-export type View = "overview" | "browse" | "reminders" | "activity" | "trash" | "family";
+export type View = "overview" | "browse" | "purchases" | "reminders" | "activity" | "trash" | "family";
 
 const storage = appStorage("inventory");
 const store = useInventoryStore();
@@ -46,13 +48,20 @@ export const ui = reactive({
   /** 正在查看的照片（v3.2.16）。 */
   photoViewer: null as null | { spaceId: string; name: string; photos: InventoryPhoto[]; initial: string; openedAt: number },
   /** 本次运行里已加入待办的提醒（键：物品 + 类型 + 日期）。 */
-  todoDone: [] as string[]
+  todoDone: [] as string[],
+  // ---- 采购（v3.2.24） ----
+  purchaseTab: "pending" as "pending" | "received",
+  purchaseGroup: storage.get<PurchaseGroupBy>("purchaseGroup", "category"),
+  purchaseSelection: [] as string[],
+  purchaseEditor: { open: false, purchase: null as InventoryPurchase | null, draft: null as PurchaseDraft | null },
+  receiver: { open: false, ids: [] as string[] }
 });
 
 export const persistUi = () => {
   storage.set("expanded", ui.expanded.slice(-300));
   storage.set("viewMode", ui.viewMode);
   storage.set("sort", ui.sort);
+  storage.set("purchaseGroup", ui.purchaseGroup);
 };
 
 /** 用图片查看器打开一组照片，从第 `index` 张开始。 */
@@ -77,7 +86,13 @@ export const derived = {
   reminderCount: computed(() => reminderCount(reminders.value)),
   userId: computed(() => store.state.status?.userId ?? ""),
   isFamily: computed(() => store.space.value?.kind === "family"),
-  isOwner: computed(() => store.space.value?.myRole === "owner")
+  isOwner: computed(() => store.space.value?.myRole === "owner"),
+  itemsById: computed(() => new Map(store.items.value.map(i => [i.id, i]))),
+  pendingPurchases: computed(() => pendingOf(store.purchases.value)),
+  /** 有待购买采购项的物品。 */
+  pendingItems: computed(() => pendingItemIds(store.purchases.value)),
+  /** 显示采购入口：服务端支持，或本机缓存里已经有采购数据。 */
+  purchaseEnabled: computed(() => store.state.purchase || store.purchases.value.length > 0)
 };
 
 export const ownerName = (id: string | null | undefined) => {
@@ -152,6 +167,7 @@ export const goto = (view: View) => {
   ui.view = view;
   ui.query = "";
   ui.selection = [];
+  ui.purchaseSelection = [];
   // 概览、提醒等页面需要整块宽度：关闭详情（从这些页面点物品时再打开）。
   ui.detailId = "";
 };
@@ -180,6 +196,36 @@ export const openEditor = (item: InventoryItem | null, locationId: string | null
 
 export const openMover = (ids: string[]) => {
   if (ids.length) ui.mover = { open: true, ids: [...ids] };
+};
+
+export const openPurchaseEditor = (purchase: InventoryPurchase | null, draft: PurchaseDraft | null = null) => {
+  ui.purchaseEditor = { open: true, purchase, draft };
+};
+
+export const openReceiver = (ids: string[]) => {
+  if (ids.length) ui.receiver = { open: true, ids: [...ids] };
+};
+
+/** 把物品加入采购清单（补货）；已有待购买的跳过。返回加入的件数。 */
+export const addRestock = async (items: InventoryItem[]) => {
+  const todo = items.filter(item => !derived.pendingItems.value.has(item.id));
+  if (!todo.length) {
+    toast("已经在采购清单里了");
+    return 0;
+  }
+  const ok = await run(async () => {
+    for (const item of todo) {
+      const draft = restockDraft(item);
+      await store.createPurchase({ ...draft, id: newId(), name: draft.name ?? item.name });
+    }
+  });
+  if (ok) {
+    toast(todo.length === 1 ? `已把“${todo[0].name}”加入采购清单` : `已把 ${todo.length} 件物品加入采购清单`, "ok", {
+      label: "查看",
+      run: () => goto("purchases")
+    });
+  }
+  return ok ? todo.length : 0;
 };
 
 export const openLocationEditor = (location: InventoryLocation | null, parentId: string | null = null) => {

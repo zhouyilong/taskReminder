@@ -1,4 +1,4 @@
-//! 本地接口的物品收纳工具（v3.2.10）：找东西、空间与位置、需关注、物品详情，以及（允许修改时）
+//! 本地接口的物品管理工具（v3.2.10）：找东西、空间与位置、需关注、物品详情，以及（允许修改时）
 //! 新增 / 修改 / 移动物品、新建位置，（允许删除时）删除物品到回收站。
 //!
 //! - 只在云端模式且服务端支持收纳时可用；能访问的空间由本机设置 `inventory_scope` 决定。
@@ -6,6 +6,11 @@
 //!   游标过期（410）时重新拉快照；连不上服务端时用镜像里已有的数据回答并标 `stale`。
 //! - 写入走与界面相同的服务端接口，带 `X-Client-Source: local-api`（服务端在动态里标“经本地 AI”）。
 //! - 照片（v3.2.12）：读取本机图片文件或 base64，按界面同样的规格重新编码后秒传 / 上传，再写进物品。
+//! - 采购（v3.2.24）：采购清单的查看、添加、修改、入库与删除，见子模块 `purchase`。
+
+mod purchase;
+
+pub use purchase::purchase_field_schema;
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -15,8 +20,9 @@ use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use task_reminder_core::inventory::{
     format_quantity, status_label, InventoryActivityPage, InventoryCategory, InventoryItem,
-    InventoryLocation, InventoryMember, InventoryMutation, InventoryPhoto, InventorySnapshot,
-    InventorySpace, InventorySpaceList, LOCATION_KINDS, MAX_PHOTOS_PER_ITEM, SPACE_PERSONAL,
+    InventoryLocation, InventoryMember, InventoryMutation, InventoryPhoto, InventoryPurchase,
+    InventorySnapshot, InventorySpace, InventorySpaceList, LOCATION_KINDS, MAX_PHOTOS_PER_ITEM,
+    PURCHASE_PENDING, SPACE_PERSONAL,
 };
 
 use super::inventory_photo as photo;
@@ -42,6 +48,8 @@ pub struct Reply {
 pub struct RemoteStatus {
     pub cloud: bool,
     pub supported: bool,
+    /// 服务端支持采购（v3.2.24）。
+    pub purchase: bool,
     pub user_id: String,
 }
 
@@ -63,6 +71,7 @@ struct CachedSpace {
     locations: HashMap<String, InventoryLocation>,
     categories: HashMap<String, InventoryCategory>,
     items: HashMap<String, InventoryItem>,
+    purchases: HashMap<String, InventoryPurchase>,
     synced_at: String,
 }
 
@@ -75,9 +84,15 @@ impl CachedSpace {
             locations: HashMap::new(),
             categories: HashMap::new(),
             items: HashMap::new(),
+            purchases: HashMap::new(),
             synced_at: crate::time::now_string(),
         };
-        cached.merge(snapshot.locations, snapshot.categories, snapshot.items);
+        cached.merge(
+            snapshot.locations,
+            snapshot.categories,
+            snapshot.items,
+            snapshot.purchases,
+        );
         cached
     }
 
@@ -86,7 +101,18 @@ impl CachedSpace {
         locations: Vec<InventoryLocation>,
         categories: Vec<InventoryCategory>,
         items: Vec<InventoryItem>,
+        purchases: Vec<InventoryPurchase>,
     ) {
+        for row in purchases {
+            if self.purchases.get(&row.id).is_some_and(|c| c.seq > row.seq) {
+                continue;
+            }
+            if row.deleted_at.is_some() {
+                self.purchases.remove(&row.id);
+            } else {
+                self.purchases.insert(row.id.clone(), row);
+            }
+        }
         for row in locations {
             if self.locations.get(&row.id).is_some_and(|c| c.seq > row.seq) {
                 continue;
@@ -131,6 +157,7 @@ pub struct SpaceView {
     pub locations: Vec<InventoryLocation>,
     pub categories: Vec<InventoryCategory>,
     pub items: Vec<InventoryItem>,
+    pub purchases: Vec<InventoryPurchase>,
     pub stale: bool,
     pub synced_at: String,
 }
@@ -187,7 +214,7 @@ pub(super) fn http_error(reply: &Reply) -> ToolError {
 }
 
 fn offline(detail: &str) -> ToolError {
-    ToolError::Unavailable(format!("连不上云端，暂时无法访问物品收纳（{}）", detail))
+    ToolError::Unavailable(format!("连不上云端，暂时无法访问物品管理（{}）", detail))
 }
 
 pub(super) fn parse<T: serde::de::DeserializeOwned>(value: Value) -> ToolResult<T> {
@@ -207,17 +234,17 @@ impl InventoryTools {
         self.cache.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// 检查运行条件；账号变了就清空镜像。返回本人 ID。
-    fn ready(&self, scope: InventoryScope) -> ToolResult<String> {
+    /// 检查运行条件；账号变了就清空镜像。返回账号与服务端能力。
+    fn ready(&self, scope: InventoryScope) -> ToolResult<RemoteStatus> {
         if scope == InventoryScope::None {
             return Err(ToolError::Forbidden(
-                "已在“设置 → AI 与本地接口”中关闭了物品收纳的访问".to_string(),
+                "已在“设置 → AI 与本地接口”中关闭了物品管理的访问".to_string(),
             ));
         }
         let status = self.remote.status();
         if !status.cloud {
             return Err(ToolError::Unavailable(
-                "物品收纳需要云端模式并登录".to_string(),
+                "物品管理需要云端模式并登录".to_string(),
             ));
         }
         let mut cache = self.cache();
@@ -230,10 +257,10 @@ impl InventoryTools {
         drop(cache);
         if !status.supported {
             return Err(ToolError::Unavailable(
-                "当前服务端版本不支持物品收纳".to_string(),
+                "当前服务端版本不支持物品管理".to_string(),
             ));
         }
-        Ok(status.user_id)
+        Ok(status)
     }
 
     /// 可访问的空间（按范围过滤）；连不上时用上次的列表。
@@ -285,7 +312,12 @@ impl InventoryTools {
                         let changes: InventorySnapshot = parse(reply.body)?;
                         let mut cache = self.cache();
                         if let Some(entry) = cache.data.get_mut(space_id) {
-                            entry.merge(changes.locations, changes.categories, changes.items);
+                            entry.merge(
+                                changes.locations,
+                                changes.categories,
+                                changes.items,
+                                changes.purchases,
+                            );
                             entry.members = changes.members;
                             entry.space = changes.space;
                             entry.seq = entry.seq.max(changes.seq);
@@ -317,6 +349,7 @@ impl InventoryTools {
             locations: entry.locations.values().cloned().collect(),
             categories: entry.categories.values().cloned().collect(),
             items: entry.items.values().cloned().collect(),
+            purchases: entry.purchases.values().cloned().collect(),
             stale: refreshed.is_err(),
             synced_at: entry.synced_at.clone(),
         })
@@ -365,6 +398,7 @@ impl InventoryTools {
                     mutation.locations.clone(),
                     mutation.categories.clone(),
                     mutation.items.clone(),
+                    mutation.purchases.clone(),
                 );
                 // 只有紧接着本机序号时才前移，否则下次查询补拉（不漏家人的改动）。
                 if mutation.seq == entry.seq + 1 {
@@ -382,7 +416,13 @@ impl InventoryTools {
         name: &str,
         args: &Map<String, Value>,
     ) -> ToolResult<Value> {
-        let user_id = self.ready(scope)?;
+        let status = self.ready(scope)?;
+        let user_id = status.user_id;
+        if name.contains("_purchase") && !status.purchase {
+            return Err(ToolError::Unavailable(
+                "当前服务端版本不支持采购（需要 3.2.24 或更高）".to_string(),
+            ));
+        }
         match name {
             "inventory_list_spaces" => self.list_spaces(scope),
             "inventory_find" => self.find(scope, &user_id, args),
@@ -396,6 +436,11 @@ impl InventoryTools {
             "inventory_delete_items" => self.delete_items(scope, args),
             "inventory_add_photos" => self.add_photos(scope, user_id.as_str(), args),
             "inventory_remove_photos" => self.remove_photos(scope, user_id.as_str(), args),
+            "inventory_list_purchases" => self.list_purchases(scope, &user_id, args),
+            "inventory_add_purchase" => self.add_purchase(scope, &user_id, args),
+            "inventory_update_purchase" => self.update_purchase(scope, &user_id, args),
+            "inventory_receive_purchases" => self.receive_purchases(scope, args),
+            "inventory_delete_purchases" => self.delete_purchases(scope, args),
             _ => Err(ToolError::NotFound(format!("没有这个工具：{}", name))),
         }
     }
@@ -620,6 +665,12 @@ impl InventoryTools {
                 });
                 entry["state"] = json!(q::reminder_state(&reminder));
                 entry["date"] = json!(reminder.date);
+                if reminder.kind == "lowstock" {
+                    entry["inPurchaseList"] = json!(view.purchases.iter().any(|p| {
+                        p.status == PURCHASE_PENDING
+                            && p.item_id.as_deref() == Some(&reminder.item.id)
+                    }));
+                }
                 entries.push(entry);
             }
         }
@@ -1034,7 +1085,7 @@ impl InventoryTools {
         Ok(json!({
             "deleted": mutation.items.len(),
             "items": mutation.items.iter().map(|i| json!({ "id": i.id, "name": i.name })).collect::<Vec<_>>(),
-            "note": "已移到回收站，30 天内可在物品收纳的回收站恢复",
+            "note": "已移到回收站，30 天内可在物品管理的回收站恢复",
         }))
     }
 
@@ -1233,6 +1284,7 @@ impl InventoryTools {
                 .map(|e| e.categories.values().cloned().collect())
                 .unwrap_or_default(),
             items: Vec::new(),
+            purchases: Vec::new(),
             stale: false,
             synced_at: String::new(),
         };
@@ -1471,6 +1523,7 @@ mod tests {
     struct FakeRemote {
         offline: Mutex<bool>,
         supported: bool,
+        purchase: bool,
         replies: Mutex<HashMap<String, Reply>>,
         calls: Calls,
         uploads: Mutex<Vec<Vec<u8>>>,
@@ -1481,6 +1534,7 @@ mod tests {
             RemoteStatus {
                 cloud: true,
                 supported: self.supported,
+                purchase: self.purchase,
                 user_id: "u-me".into(),
             }
         }
@@ -1539,6 +1593,7 @@ mod tests {
     fn fixture() -> (InventoryTools, Calls, Arc<FakeRemote>) {
         let remote = Arc::new(FakeRemote {
             supported: true,
+            purchase: true,
             ..FakeRemote::default()
         });
         let mut replies = remote.replies.lock().unwrap();
@@ -1895,5 +1950,153 @@ mod tests {
         assert_eq!(a, stable_uuid("f:x"));
         assert_ne!(a, stable_uuid("p:x"));
         assert_eq!(a.len(), 36);
+    }
+
+    fn row_purchase(id: &str, name: &str, item: Option<&str>, extra: Value) -> Value {
+        let mut base = json!({ "id": id, "itemId": item, "name": name, "categoryId": null, "quantity": 2.0, "unit": "盒",
+            "estPrice": 6.5, "channel": "", "link": "", "locationId": null, "assigneeUserId": null, "needBy": null, "note": "",
+            "source": "manual", "status": "pending", "receivedQuantity": null, "paidAmount": null, "purchaseDate": null,
+            "receivedAt": null, "receivedBy": null, "receivedItemId": null, "seq": 4, "createdBy": "u-me", "updatedBy": "u-me",
+            "createdAt": "2026-12-18T00:00:00Z", "updatedAt": "2026-12-18T00:00:00Z", "deletedAt": null });
+        if let (Value::Object(base), Value::Object(extra)) = (&mut base, extra) {
+            base.extend(extra);
+        }
+        base
+    }
+
+    #[test]
+    fn purchases_link_items_and_receive_into_places() {
+        let (tools, calls, remote) = fixture();
+        let pid = stable_uuid("f:purchase:buy-1");
+        remote.replies.lock().unwrap().insert(
+            "POST inventory/spaces/f/purchases".into(),
+            Reply { status: 201, body: json!({ "seq": 4, "purchases": [row_purchase(&pid, "牛奶", Some("milk"), json!({ "assigneeUserId": "u-mom" }))] }) },
+        );
+        // 只给名称：与已有物品同名时自动关联补货。
+        let added = tools
+            .run(InventoryScope::All, "inventory_add_purchase", &args(json!({
+                "spaceId": "f", "name": " 牛奶 ", "quantity": 2, "channel": "盒马", "assignee": "妈妈", "requestId": "buy-1" })))
+            .unwrap();
+        assert_eq!(added["linkedByName"], true);
+        assert_eq!(added["restockFor"]["name"], "牛奶");
+        let body = last_body(&calls, "POST");
+        assert_eq!(body["id"], pid);
+        assert_eq!(body["itemId"], "milk");
+        assert_eq!(body["name"], "牛奶");
+        assert_eq!(body["channel"], "盒马");
+        assert_eq!(body["assigneeUserId"], "u-mom");
+        assert!(body.get("locationId").is_none());
+
+        // 镜像里已有待购买：不重复添加。
+        let posts = calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|c| c.0 == "POST")
+            .count();
+        let again = tools
+            .run(
+                InventoryScope::All,
+                "inventory_add_purchase",
+                &args(json!({ "spaceId": "f", "itemId": "milk" })),
+            )
+            .unwrap();
+        assert_eq!(again["alreadyInList"], true);
+        assert_eq!(
+            calls
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|c| c.0 == "POST")
+                .count(),
+            posts
+        );
+
+        let listed = tools
+            .run(InventoryScope::All, "inventory_list_purchases", &Map::new())
+            .unwrap();
+        assert_eq!(listed["total"], 1);
+        assert_eq!(listed["summary"]["pending"], 1);
+        assert_eq!(listed["summary"]["estimatedTotal"], "¥13");
+        assert_eq!(listed["purchases"][0]["assignee"], "妈妈");
+        let reminders = tools
+            .run(
+                InventoryScope::All,
+                "inventory_reminders",
+                &args(json!({ "spaceId": "f" })),
+            )
+            .unwrap();
+        assert!(reminders["reminders"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r.get("inPurchaseList").is_none()));
+
+        // 入库：放到“未放置”的列进 unplaced。
+        remote.replies.lock().unwrap().insert(
+            "POST inventory/spaces/f/purchases/receive".into(),
+            Reply { status: 200, body: json!({ "seq": 5,
+                "items": [row_item("milk", "牛奶", None, json!({ "quantity": 3.0, "seq": 5 }))],
+                "purchases": [row_purchase(&pid, "牛奶", Some("milk"), json!({ "status": "received", "seq": 5, "paidAmount": 12.0,
+                    "purchaseDate": "2026-12-18", "receivedItemId": "milk" }))] }) },
+        );
+        let received = tools
+            .run(InventoryScope::All, "inventory_receive_purchases", &args(json!({
+                "spaceId": "f", "purchaseDate": "2026-12-18",
+                "entries": [{ "id": pid, "paidAmount": 12, "expireDate": "2026-12-30", "unplaced": true }] })))
+            .unwrap();
+        let body = last_body(&calls, "POST");
+        assert_eq!(body["purchaseDate"], "2026-12-18");
+        assert_eq!(body["entries"][0]["paidAmount"], 12.0);
+        assert_eq!(body["entries"][0]["expireDate"], "2026-12-30");
+        assert!(body["entries"][0]["locationId"].is_null());
+        assert_eq!(received["received"], 1);
+        assert_eq!(received["items"][0]["result"], "补货（数量已加到原物品）");
+        assert_eq!(received["unplaced"][0]["id"], "milk");
+        assert!(received["hint"]
+            .as_str()
+            .unwrap()
+            .contains("inventory_move_items"));
+
+        let history = tools
+            .run(
+                InventoryScope::All,
+                "inventory_list_purchases",
+                &args(json!({ "status": "received" })),
+            )
+            .unwrap();
+        assert_eq!(history["purchases"][0]["paidAmount"], 12.0);
+        assert_eq!(history["summary"]["pending"], 0);
+
+        let err = tools
+            .run(
+                InventoryScope::All,
+                "inventory_add_purchase",
+                &args(json!({ "spaceId": "f" })),
+            )
+            .unwrap_err();
+        assert_eq!(err.code(), "invalid");
+        let err = tools
+            .run(
+                InventoryScope::All,
+                "inventory_add_purchase",
+                &args(json!({ "spaceId": "f", "name": "x", "needBy": "明天" })),
+            )
+            .unwrap_err();
+        assert!(err.message().contains("YYYY-MM-DD"));
+    }
+
+    #[test]
+    fn purchase_tools_need_a_new_server() {
+        let remote = FakeRemote {
+            supported: true,
+            purchase: false,
+            ..FakeRemote::default()
+        };
+        let tools = InventoryTools::new(Box::new(remote));
+        let err = tools
+            .run(InventoryScope::All, "inventory_list_purchases", &Map::new())
+            .unwrap_err();
+        assert!(err.message().contains("不支持采购"));
     }
 }

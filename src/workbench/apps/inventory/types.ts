@@ -1,4 +1,4 @@
-// 物品收纳（v3.2.9）的数据类型，与 `task_reminder_core::inventory` 的 DTO 一一对应（camelCase）。
+// 物品管理（v3.2.9）的数据类型，与 `task_reminder_core::inventory` 的 DTO 一一对应（camelCase）。
 
 export type SpaceKind = "personal" | "family";
 export type MemberRole = "owner" | "member";
@@ -111,12 +111,83 @@ export interface InventoryItem {
   deletedAt: string | null;
 }
 
+export type PurchaseStatus = "pending" | "received";
+export type PurchaseSource = "manual" | "lowstock";
+
+/** 采购项（v3.2.24）：待购买 → 已入库。 */
+export interface InventoryPurchase {
+  id: string;
+  /** 补货：入库时数量加到这件物品上。 */
+  itemId: string | null;
+  name: string;
+  categoryId: string | null;
+  quantity: number;
+  unit: string;
+  /** 预计单价。 */
+  estPrice: number | null;
+  channel: string;
+  link: string;
+  /** 计划放到的位置。 */
+  locationId: string | null;
+  assigneeUserId: string | null;
+  needBy: string | null;
+  note: string;
+  source: PurchaseSource;
+  status: PurchaseStatus;
+  receivedQuantity: number | null;
+  /** 实付合计。 */
+  paidAmount: number | null;
+  purchaseDate: string | null;
+  receivedAt: string | null;
+  receivedBy: string | null;
+  receivedItemId: string | null;
+  seq: number;
+  createdBy: string | null;
+  updatedBy: string | null;
+  createdAt: string;
+  updatedAt: string;
+  deletedAt: string | null;
+}
+
+/** 新建 / 修改采购项时提交的字段。 */
+export type PurchaseDraft = Partial<
+  Pick<
+    InventoryPurchase,
+    | "id"
+    | "itemId"
+    | "name"
+    | "categoryId"
+    | "quantity"
+    | "unit"
+    | "estPrice"
+    | "channel"
+    | "link"
+    | "locationId"
+    | "assigneeUserId"
+    | "needBy"
+    | "note"
+    | "paidAmount"
+    | "purchaseDate"
+  >
+>;
+
+/** 入库的一项：`locationId` 省略为默认位置，`null` 为未放置。 */
+export interface ReceiveEntry {
+  id: string;
+  quantity?: number;
+  paidAmount?: number;
+  expireDate?: string;
+  locationId?: string | null;
+}
+
 export interface InventorySnapshot {
   space: InventorySpace;
   members: InventoryMember[];
   locations: InventoryLocation[];
   categories: InventoryCategory[];
   items: InventoryItem[];
+  /** v3.2.24 起；旧服务端没有。 */
+  purchases?: InventoryPurchase[];
   seq: number;
 }
 
@@ -127,6 +198,7 @@ export interface InventoryMutation {
   locations?: InventoryLocation[];
   categories?: InventoryCategory[];
   items?: InventoryItem[];
+  purchases?: InventoryPurchase[];
 }
 
 export interface InventoryTrash {
@@ -165,6 +237,8 @@ export interface InventoryStatus {
   online: boolean;
   supported: boolean;
   photoMaxBytes: number | null;
+  /** 服务端能力（v3.2.24）；离线时为空，旧客户端后端没有。 */
+  features?: string[];
 }
 
 export interface InventoryApiResponse {

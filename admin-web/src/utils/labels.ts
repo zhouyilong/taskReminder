@@ -224,7 +224,7 @@ export const AUDIT_ACTION_FILTERS = [
   { value: "release.", label: "更新包" },
   { value: "chat_file.", label: "聊天文件" },
   { value: "workbench.", label: "工作台应用" },
-  { value: "inventory.", label: "物品收纳" }
+  { value: "inventory.", label: "物品管理" }
 ];
 
 export const BATCH_ACTION_LABELS: Record<string, string> = {

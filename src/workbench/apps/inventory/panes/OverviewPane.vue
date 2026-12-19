@@ -10,7 +10,12 @@
         <b>{{ store.items.value.length }}</b>
         <span class="inv-stat-sub is-ok">近 30 天新增 {{ recentCount }}</span>
       </div>
-      <div class="inv-stat">
+      <button v-if="derived.purchaseEnabled.value" type="button" class="inv-stat" @click="goto('purchases')">
+        <span class="inv-faint">待采购</span>
+        <b>{{ derived.pendingPurchases.value.length }}</b>
+        <span class="inv-stat-sub">本月已花 {{ moneyText(purchase.monthSpent) }}</span>
+      </button>
+      <div v-else class="inv-stat">
         <span class="inv-faint">位置</span>
         <b>{{ store.locations.value.length }}</b>
         <span class="inv-stat-sub">{{ rooms }} 个房间</span>
@@ -66,6 +71,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { daysBetween, sortItems, todayString } from "../logic";
+import { moneyText, purchaseStats } from "../purchase";
 import { errorText, useInventoryStore } from "../store";
 import type { InventoryActivity } from "../types";
 import { browse, derived, goto, openDetail } from "../view";
@@ -79,6 +85,7 @@ const feedError = ref("");
 const today = todayString();
 
 const recentCount = computed(() => store.items.value.filter(item => daysBetween(item.createdAt.slice(0, 10), today) <= 30).length);
+const purchase = computed(() => purchaseStats(store.purchases.value, today));
 const rooms = computed(() => store.locations.value.filter(l => !l.parentId).length);
 const overdue = computed(() => derived.reminders.value.lent.filter(entry => (entry.days ?? 0) < 0).length);
 const topAlerts = computed(() => {

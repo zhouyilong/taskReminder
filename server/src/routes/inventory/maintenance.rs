@@ -23,6 +23,7 @@ async fn purge_tombstones(pool: &MySqlPool, trash_days: i64) -> Result<u64, sqlx
         "inventory_items",
         "inventory_locations",
         "inventory_categories",
+        "inventory_purchases",
     ] {
         let mut tx = pool.begin().await?;
         sqlx::query(&format!(
@@ -122,7 +123,7 @@ pub async fn run_cleanup(pool: &MySqlPool, config: &ServerConfig) -> Result<(), 
             spaces,
             activities,
             files,
-            "已清理物品收纳的过期数据"
+            "已清理物品管理的过期数据"
         );
     }
     Ok(())
@@ -138,7 +139,7 @@ pub fn spawn_cleanup_task(pool: MySqlPool, config: ServerConfig) {
         loop {
             interval.tick().await;
             if let Err(err) = run_cleanup(&pool, &config).await {
-                tracing::error!(error = %err, "清理物品收纳数据失败");
+                tracing::error!(error = %err, "清理物品管理数据失败");
             }
         }
     });

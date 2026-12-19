@@ -32,7 +32,7 @@ test("主设置里不再有打开方式，改到工作台设置", async ({ page 
   await page.getByRole("button", { name: "设置", exact: true }).click();
   const modal = page.locator(".modal", { has: page.locator(".modal-header", { hasText: "应用设置" }) });
   await modal.getByRole("tab", { name: "通用" }).click();
-  await expect(modal.getByText("物品收纳打开方式")).toHaveCount(0);
+  await expect(modal.getByText("物品管理打开方式")).toHaveCount(0);
   await page.keyboard.press("Escape");
 
   const view = page.locator(".workbench");

@@ -1,4 +1,5 @@
-//! 物品收纳（v3.2.9）：收纳空间（个人 / 家庭）、成员与邀请、位置树、分类、物品、照片与动态的协议 DTO 与校验。
+//! 物品管理（v3.2.9 起，v3.2.24 前叫“物品管理”）：空间（个人 / 家庭）、成员与邀请、位置树、分类、物品、
+//! 照片、动态与采购（v3.2.24）的协议 DTO 与校验。
 //!
 //! 收纳数据只存云端（与聊天相同），不进入客户端 SQLite 业务库与同步协议，与 `SCHEMA_VERSION` 无关。
 //! 每个空间有一个变更序号 `seq`：每次写入在同一事务里加一并写到改动的每一行，客户端按
@@ -8,9 +9,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::presence::Presence;
 
-/// 服务端支持物品收纳（健康接口 `inventoryFeatures`）。
+/// 服务端支持物品管理（健康接口 `inventoryFeatures`）。
 pub const INVENTORY_FEATURE_CORE: &str = "inventory.core";
-pub const INVENTORY_FEATURES: &[&str] = &[INVENTORY_FEATURE_CORE];
+/// 服务端支持采购（v3.2.24）。
+pub const INVENTORY_FEATURE_PURCHASE: &str = "inventory.purchase";
+pub const INVENTORY_FEATURES: &[&str] = &[INVENTORY_FEATURE_CORE, INVENTORY_FEATURE_PURCHASE];
 
 /// 一人最多加入的家庭空间数。
 pub const MAX_FAMILY_SPACES: usize = 5;
@@ -46,6 +49,19 @@ pub const DEFAULT_TRASH_DAYS: i64 = 30;
 pub const DEFAULT_ACTIVITY_RETENTION_DAYS: i64 = 365;
 /// 动态每页条数。
 pub const ACTIVITY_PAGE_SIZE: i64 = 50;
+/// 每个空间最多几项待购买（v3.2.24）。
+pub const MAX_PENDING_PURCHASES: i64 = 500;
+/// 快照只带近多少天入库的采购记录。
+pub const PURCHASE_HISTORY_DAYS: i64 = 400;
+pub const MAX_CHANNEL_CHARS: usize = 20;
+pub const MAX_LINK_CHARS: usize = 500;
+pub const MAX_PURCHASE_NOTE_CHARS: usize = 500;
+
+pub const PURCHASE_PENDING: &str = "pending";
+pub const PURCHASE_RECEIVED: &str = "received";
+/// 采购项来源：手动添加 / 库存不足时自动加入。
+pub const PURCHASE_SOURCE_MANUAL: &str = "manual";
+pub const PURCHASE_SOURCE_LOWSTOCK: &str = "lowstock";
 
 pub const SPACE_PERSONAL: &str = "personal";
 pub const SPACE_FAMILY: &str = "family";
@@ -56,6 +72,8 @@ pub const LOCATION_KINDS: &[&str] = &["room", "furniture", "container", "area"];
 pub const ITEM_STATUSES: &[&str] = &["stored", "in_use", "lent", "used_up", "disposed"];
 pub const STATUS_STORED: &str = "stored";
 pub const STATUS_LENT: &str = "lent";
+pub const STATUS_USED_UP: &str = "used_up";
+pub const STATUS_DISPOSED: &str = "disposed";
 
 pub const INVITE_PENDING: &str = "pending";
 pub const INVITE_ACCEPTED: &str = "accepted";
@@ -285,6 +303,9 @@ pub struct InventorySnapshot {
     pub locations: Vec<InventoryLocation>,
     pub categories: Vec<InventoryCategory>,
     pub items: Vec<InventoryItem>,
+    /// 采购（v3.2.24）：待购买的与近 [`PURCHASE_HISTORY_DAYS`] 天入库的；旧服务端没有。
+    #[serde(default)]
+    pub purchases: Vec<InventoryPurchase>,
     pub seq: i64,
 }
 
@@ -297,6 +318,8 @@ pub struct InventoryChanges {
     pub locations: Vec<InventoryLocation>,
     pub categories: Vec<InventoryCategory>,
     pub items: Vec<InventoryItem>,
+    #[serde(default)]
+    pub purchases: Vec<InventoryPurchase>,
     pub seq: i64,
 }
 
@@ -311,6 +334,54 @@ pub struct InventoryMutation {
     pub categories: Vec<InventoryCategory>,
     #[serde(default)]
     pub items: Vec<InventoryItem>,
+    /// 改动的采购项（含物品写入时自动加入的，v3.2.24）。
+    #[serde(default)]
+    pub purchases: Vec<InventoryPurchase>,
+}
+
+/// 采购项（v3.2.24）：待购买 → 已入库。入库时加到关联的物品上，或新建一件物品。
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InventoryPurchase {
+    pub id: String,
+    /// 补货：入库时数量加到这件物品上。
+    pub item_id: Option<String>,
+    pub name: String,
+    pub category_id: Option<String>,
+    pub quantity: f64,
+    pub unit: String,
+    /// 预计单价。
+    pub est_price: Option<f64>,
+    /// 购买渠道（京东、超市…）。
+    pub channel: String,
+    /// 商品链接（http / https）。
+    pub link: String,
+    /// 计划放到的位置。
+    pub location_id: Option<String>,
+    /// 谁去买（家庭成员）。
+    pub assignee_user_id: Option<String>,
+    /// 希望在这天前买到（`YYYY-MM-DD`）。
+    pub need_by: Option<String>,
+    pub note: String,
+    /// `manual` / `lowstock`
+    pub source: String,
+    /// `pending` / `received`
+    pub status: String,
+    pub received_quantity: Option<f64>,
+    /// 实付合计。
+    pub paid_amount: Option<f64>,
+    /// 购买日期（入库时填写）。
+    pub purchase_date: Option<String>,
+    pub received_at: Option<String>,
+    pub received_by: Option<String>,
+    /// 入库到的物品。
+    pub received_item_id: Option<String>,
+    pub seq: i64,
+    pub created_by: Option<String>,
+    pub updated_by: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+    pub deleted_at: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -576,6 +647,98 @@ pub struct TransferItemsRequest {
     pub target_location_id: Option<String>,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PurchaseInput {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub item_id: Option<String>,
+    #[serde(default)]
+    pub category_id: Option<String>,
+    #[serde(default = "default_quantity")]
+    pub quantity: f64,
+    #[serde(default)]
+    pub unit: String,
+    #[serde(default)]
+    pub est_price: Option<f64>,
+    #[serde(default)]
+    pub channel: String,
+    #[serde(default)]
+    pub link: String,
+    #[serde(default)]
+    pub location_id: Option<String>,
+    #[serde(default)]
+    pub assignee_user_id: Option<String>,
+    #[serde(default)]
+    pub need_by: Option<String>,
+    #[serde(default)]
+    pub note: String,
+}
+
+/// 只带改动的字段：省略 = 不改，可空字段显式 `null` = 清除。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PurchasePatch {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Presence::is_absent")]
+    pub item_id: Presence<String>,
+    #[serde(default, skip_serializing_if = "Presence::is_absent")]
+    pub category_id: Presence<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quantity: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unit: Option<String>,
+    #[serde(default, skip_serializing_if = "Presence::is_absent")]
+    pub est_price: Presence<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<String>,
+    #[serde(default, skip_serializing_if = "Presence::is_absent")]
+    pub location_id: Presence<String>,
+    #[serde(default, skip_serializing_if = "Presence::is_absent")]
+    pub assignee_user_id: Presence<String>,
+    #[serde(default, skip_serializing_if = "Presence::is_absent")]
+    pub need_by: Presence<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    /// 以下只对已入库的记录有意义（更正实付与日期）。
+    #[serde(default, skip_serializing_if = "Presence::is_absent")]
+    pub paid_amount: Presence<f64>,
+    #[serde(default, skip_serializing_if = "Presence::is_absent")]
+    pub purchase_date: Presence<String>,
+}
+
+/// 入库的一项。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReceiveEntry {
+    pub id: String,
+    /// 实际数量；省略为计划数量。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quantity: Option<f64>,
+    /// 实付合计。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paid_amount: Option<f64>,
+    /// 到期日（保质期）；填了时写到物品上。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expire_date: Option<String>,
+    /// 放到哪里：省略为默认（补货为物品现在的位置，新物品为计划位置），`null` 为未放置。
+    #[serde(default, skip_serializing_if = "Presence::is_absent")]
+    pub location_id: Presence<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReceivePurchasesRequest {
+    /// 购买日期，省略为服务端业务时区的今天。
+    #[serde(default)]
+    pub purchase_date: Option<String>,
+    pub entries: Vec<ReceiveEntry>,
+}
+
 /// 删除位置时里面的东西怎么办。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -660,6 +823,59 @@ pub fn normalize_note(value: &str) -> Result<String, String> {
 
 pub fn normalize_location_note(value: &str) -> Result<String, String> {
     optional_text(value, MAX_LOCATION_NOTE_CHARS, "位置备注")
+}
+
+pub fn normalize_channel(value: &str) -> Result<String, String> {
+    optional_text(value, MAX_CHANNEL_CHARS, "购买渠道").map(|v| v.replace(['\n', '\t'], " "))
+}
+
+pub fn normalize_purchase_note(value: &str) -> Result<String, String> {
+    optional_text(value, MAX_PURCHASE_NOTE_CHARS, "备注")
+}
+
+/// 商品链接：空，或 `http://` / `https://` 开头、不含空白。
+pub fn normalize_link(value: &str) -> Result<String, String> {
+    let value = value.trim();
+    if value.is_empty() {
+        return Ok(String::new());
+    }
+    let lower = value.to_ascii_lowercase();
+    if !(lower.starts_with("http://") || lower.starts_with("https://"))
+        || value.chars().any(|c| c.is_whitespace() || c.is_control())
+        || value.len() <= "https://".len()
+    {
+        return Err("商品链接须以 http:// 或 https:// 开头".to_string());
+    }
+    if value.chars().count() > MAX_LINK_CHARS {
+        return Err(format!("商品链接不能超过 {MAX_LINK_CHARS} 个字符"));
+    }
+    Ok(value.to_string())
+}
+
+/// 物品是否需要补货：设置了库存提醒，且数量 ≤ 阈值或已用完（已处理的不算）。
+pub fn needs_restock(item: &InventoryItem) -> bool {
+    match item.min_quantity {
+        Some(min) => {
+            item.deleted_at.is_none()
+                && item.status != STATUS_DISPOSED
+                && (item.status == STATUS_USED_UP || item.quantity <= min)
+        }
+        None => false,
+    }
+}
+
+/// 自动加入采购时的数量：阈值向上取整，至少 1。
+pub fn restock_quantity(min_quantity: Option<f64>) -> f64 {
+    min_quantity
+        .filter(|v| v.is_finite())
+        .map(|v| v.ceil().max(1.0))
+        .unwrap_or(1.0)
+        .min(MAX_QUANTITY)
+}
+
+/// 金额的简短写法：`¥12`、`¥12.5`。
+pub fn format_money(value: f64) -> String {
+    format!("¥{}", format_quantity(value))
 }
 
 /// 借出对象：空白视为没有。
@@ -953,6 +1169,79 @@ mod tests {
         assert_eq!(format_quantity(2.0), "2");
         assert_eq!(format_quantity(0.5), "0.5");
         assert_eq!(format_quantity(1.25), "1.25");
+    }
+
+    fn sample_item(quantity: f64, min: Option<f64>, status: &str) -> InventoryItem {
+        InventoryItem {
+            id: "item-0001".into(),
+            location_id: None,
+            category_id: None,
+            name: "纸巾".into(),
+            quantity,
+            unit: "包".into(),
+            min_quantity: min,
+            owner_user_id: None,
+            status: status.into(),
+            tags: Vec::new(),
+            purchase_date: None,
+            price: None,
+            expire_date: None,
+            warranty_until: None,
+            lent_to: None,
+            lent_due: None,
+            note: String::new(),
+            photos: Vec::new(),
+            seq: 1,
+            created_by: None,
+            updated_by: None,
+            created_at: String::new(),
+            updated_at: String::new(),
+            deleted_at: None,
+        }
+    }
+
+    #[test]
+    fn restock_rules() {
+        assert!(!needs_restock(&sample_item(1.0, None, "stored")));
+        assert!(needs_restock(&sample_item(2.0, Some(2.0), "stored")));
+        assert!(!needs_restock(&sample_item(3.0, Some(2.0), "in_use")));
+        assert!(needs_restock(&sample_item(5.0, Some(2.0), "used_up")));
+        assert!(!needs_restock(&sample_item(0.0, Some(2.0), "disposed")));
+        assert_eq!(restock_quantity(Some(2.0)), 2.0);
+        assert_eq!(restock_quantity(Some(0.5)), 1.0);
+        assert_eq!(restock_quantity(Some(0.0)), 1.0);
+        assert_eq!(restock_quantity(Some(2.5)), 3.0);
+        assert_eq!(restock_quantity(None), 1.0);
+    }
+
+    #[test]
+    fn purchase_fields() {
+        assert_eq!(normalize_link("").unwrap(), "");
+        assert_eq!(
+            normalize_link(" https://item.jd.com/1.html ").unwrap(),
+            "https://item.jd.com/1.html"
+        );
+        assert!(normalize_link("javascript:alert(1)").is_err());
+        assert!(normalize_link("https://a b").is_err());
+        assert!(normalize_link("https://").is_err());
+        assert_eq!(normalize_channel(" 京东 ").unwrap(), "京东");
+        assert!(normalize_channel(&"店".repeat(21)).is_err());
+        assert_eq!(format_money(12.5), "¥12.5");
+        let patch: PurchasePatch =
+            serde_json::from_str(r#"{"estPrice":null,"needBy":"2026-12-20"}"#).unwrap();
+        assert_eq!(patch.est_price, Presence::Null);
+        assert!(patch.item_id.is_absent());
+        let entry: ReceiveEntry = serde_json::from_str(r#"{"id":"p1","locationId":null}"#).unwrap();
+        assert_eq!(entry.location_id, Presence::Null);
+        let entry: ReceiveEntry = serde_json::from_str(r#"{"id":"p1"}"#).unwrap();
+        assert!(entry.location_id.is_absent());
+    }
+
+    #[test]
+    fn old_snapshots_without_purchases_still_parse() {
+        let json = r#"{"space":{"id":"s","kind":"personal","name":"我的物品","ownerId":"u","myRole":"owner","memberCount":1,"itemCount":0,"seq":1,"createdAt":""},"members":[],"locations":[],"categories":[],"items":[],"seq":1}"#;
+        let snapshot: InventorySnapshot = serde_json::from_str(json).unwrap();
+        assert!(snapshot.purchases.is_empty());
     }
 
     #[test]

@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import type { Page } from "@playwright/test";
 import { expect, invokeCalls, test } from "./fixtures";
 
-// v3.2.9：工作台子应用“物品收纳”与家庭组。
+// v3.2.9：工作台子应用“物品管理”与家庭组。
 
 const MOCK_SOURCE = readFileSync(fileURLToPath(new URL("./tauri-mock.js", import.meta.url)), "utf8");
 
@@ -19,7 +19,7 @@ const openInventory = async (page: Page, seed: Record<string, unknown> | null = 
   await page.addInitScript(() => {
     try {
       localStorage.setItem("activeTab", "workbench");
-      // v3.2.12 起物品收纳默认在独立窗口打开；这里的用例在主窗口内测试。
+      // v3.2.12 起物品管理默认在独立窗口打开；这里的用例在主窗口内测试。
       localStorage.setItem("workbench.openModes", JSON.stringify({ inventory: "tab" }));
     } catch {
       // 忽略
@@ -27,7 +27,7 @@ const openInventory = async (page: Page, seed: Record<string, unknown> | null = 
   });
   await page.goto("/");
   const view = page.locator(".workbench");
-  await view.locator(".wb-fav-tile", { hasText: "物品收纳" }).click();
+  await view.locator(".wb-fav-tile", { hasText: "物品管理" }).click();
   return view;
 };
 
@@ -39,12 +39,12 @@ const apiCalls = async (page: Page, method: string, pathPart: string) =>
 
 test("本地模式：说明需要云端模式", async ({ page }) => {
   const view = await openInventory(page, null);
-  await expect(view.locator(".inv-gate")).toContainText("物品收纳需要云端模式");
+  await expect(view.locator(".inv-gate")).toContainText("物品管理需要云端模式");
 });
 
 test("服务端不支持时提示升级", async ({ page }) => {
   const view = await openInventory(page, { ...CLOUD_SEED, inventory: { supported: false } });
-  await expect(view.locator(".inv-gate")).toContainText("当前服务端版本不支持物品收纳");
+  await expect(view.locator(".inv-gate")).toContainText("当前服务端版本不支持物品管理");
 });
 
 test("按位置浏览、找东西显示完整位置、查看详情", async ({ page }) => {
@@ -94,14 +94,15 @@ test("添加物品：名称 ×数量 与连续添加", async ({ page }) => {
 });
 
 test("提醒中心：加入待办与生成购物清单", async ({ page }) => {
-  const view = await openInventory(page);
+  // 不支持采购的服务端（v3.2.24 之前）仍是“生成购物清单”。
+  const view = await openInventory(page, { ...CLOUD_SEED, inventory: { features: ["inventory.core"] } });
   await view.locator(".inv-nav-item", { hasText: "提醒" }).click();
   const expired = view.locator(".inv-section", { hasText: "已过期" });
   await expect(expired.locator(".inv-reminder")).toContainText("布洛芬缓释胶囊");
   await expect(expired.locator(".inv-reminder .chip.is-danger")).toHaveText("过期 3 天");
   await expired.getByRole("button", { name: "加入待办" }).click();
   const todos = await invokeCalls(page, "inventory_create_todo");
-  expect(todos.at(-1)!.args).toMatchObject({ kind: "expire", title: "[收纳] 布洛芬缓释胶囊 已过期" });
+  expect(todos.at(-1)!.args).toMatchObject({ kind: "expire", title: "[物品] 布洛芬缓释胶囊 已过期" });
   await expect(expired.getByRole("button", { name: "已在待办" })).toBeVisible();
   await expect(view.locator(".inv-toast")).toContainText("已加入待办");
 
@@ -165,7 +166,7 @@ test("工作台图标显示需关注数量角标", async ({ page }) => {
   await expect(view.locator(".inv-card").first()).toBeVisible();
   await view.getByRole("button", { name: "工作台", exact: true }).click();
   // 4 件需关注 + 1 个待处理邀请。
-  await expect(view.locator(".wb-fav-tile", { hasText: "物品收纳" }).locator(".wb-badge")).toHaveText("5");
+  await expect(view.locator(".wb-fav-tile", { hasText: "物品管理" }).locator(".wb-badge")).toHaveText("5");
 });
 
 for (const standalone of [false, true]) {

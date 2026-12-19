@@ -1,4 +1,4 @@
-// 物品收纳（v3.2.9）纯函数：位置树与路径、计数、搜索、筛选排序、提醒分类、名称 ×数量、CSV、照片尺寸。
+// 物品管理（v3.2.9）纯函数：位置树与路径、计数、搜索、筛选排序、提醒分类、名称 ×数量、CSV、照片尺寸。
 import type {
   InventoryCategory,
   InventoryItem,
@@ -383,21 +383,21 @@ export const todoTitle = (entry: ReminderEntry) => {
   const name = entry.item.name;
   switch (entry.kind) {
     case "expire":
-      return (entry.days ?? 0) < 0 ? `[收纳] ${name} 已过期` : `[收纳] ${name} 到期（${entry.date}）`;
+      return (entry.days ?? 0) < 0 ? `[物品] ${name} 已过期` : `[物品] ${name} 到期（${entry.date}）`;
     case "warranty":
-      return `[收纳] ${name} 保修到期（${entry.date}）`;
+      return `[物品] ${name} 保修到期（${entry.date}）`;
     case "lent":
-      return `[收纳] 找 ${entry.item.lentTo ?? "对方"} 要回 ${name}`;
+      return `[物品] 找 ${entry.item.lentTo ?? "对方"} 要回 ${name}`;
     case "lowstock":
-      return `[收纳] 补货：${name}`;
+      return `[物品] 补货：${name}`;
     default:
-      return `[收纳] ${name}`;
+      return `[物品] ${name}`;
   }
 };
 
 /** 购物清单便签：标题 + 带复选框的 Markdown 正文。 */
 export const shoppingList = (items: InventoryItem[], today: string) => ({
-  title: `[收纳] 购物清单（${today.slice(5).replace("-", "/")}）`,
+  title: `[物品] 购物清单（${today.slice(5).replace("-", "/")}）`,
   content: items.map(item => `- [ ] ${item.name}${item.unit ? `（${item.unit}）` : ""}`).join("\n")
 });
 

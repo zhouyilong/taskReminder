@@ -7,11 +7,11 @@
         <h1 class="inv-title">正在加载…</h1>
       </template>
       <template v-else-if="state.phase === 'local'">
-        <h1 class="inv-title">物品收纳需要云端模式</h1>
+        <h1 class="inv-title">物品管理需要云端模式</h1>
         <p class="inv-faint">物品与家庭共享的数据保存在云端服务器上，登录云端账号后即可使用。本地模式下的待办数据不受影响。</p>
       </template>
       <template v-else-if="state.phase === 'unsupported'">
-        <h1 class="inv-title">当前服务端版本不支持物品收纳</h1>
+        <h1 class="inv-title">当前服务端版本不支持物品管理</h1>
         <p class="inv-faint">请联系管理员把云端服务升级到 3.2.9 或更新的版本。</p>
       </template>
       <template v-else>
@@ -25,7 +25,7 @@
       <!-- 左栏 -->
       <aside class="inv-rail">
         <SpaceSwitcher />
-        <nav class="inv-nav" aria-label="物品收纳">
+        <nav class="inv-nav" aria-label="物品管理">
           <button type="button" class="inv-nav-item" :class="{ 'is-active': ui.view === 'overview' }" @click="goto('overview')">
             <Ico :d="UI_ICONS.home" />概览
           </button>
@@ -36,6 +36,15 @@
             @click="browse(null)"
           >
             <Ico :d="UI_ICONS.grid" />全部物品<span class="inv-count">{{ store.items.value.length }}</span>
+          </button>
+          <button
+            v-if="derived.purchaseEnabled.value"
+            type="button"
+            class="inv-nav-item"
+            :class="{ 'is-active': ui.view === 'purchases' && !ui.query }"
+            @click="goto('purchases')"
+          >
+            <Ico :d="UI_ICONS.cart" />采购<span v-if="derived.pendingPurchases.value.length" class="inv-count">{{ derived.pendingPurchases.value.length }}</span>
           </button>
           <button type="button" class="inv-nav-item" :class="{ 'is-active': ui.view === 'reminders' }" @click="goto('reminders')">
             <Ico :d="UI_ICONS.bell" />提醒<span v-if="derived.reminderCount.value" class="inv-badge">{{ derived.reminderCount.value }}</span>
@@ -91,6 +100,7 @@
         <p v-else-if="state.error" class="wba-status is-error">{{ state.error }}</p>
         <div class="inv-main-scroll">
           <OverviewPane v-if="ui.view === 'overview' && !ui.query" />
+          <PurchasePane v-else-if="ui.view === 'purchases' && !ui.query" />
           <RemindersPane v-else-if="ui.view === 'reminders' && !ui.query" />
           <ActivityPane v-else-if="ui.view === 'activity' && !ui.query" />
           <TrashPane v-else-if="ui.view === 'trash' && !ui.query" />
@@ -104,6 +114,8 @@
 
     <ItemEditModal />
     <LocationEditModal />
+    <PurchaseEditModal />
+    <ReceiveModal />
     <CreateFamilyModal />
     <CategoryManager />
     <PhotoViewer />
@@ -127,7 +139,8 @@
 </template>
 
 <script setup lang="ts">
-// 物品收纳（v3.2.9）：记录东西放在哪，家人一起查找。只在云端模式可用，数据只存服务端。
+// 物品管理（v3.2.9，v3.2.24 由“物品收纳”改名并加入采购）：东西放在哪、采购与库存，家人一起管理。
+// 只在云端模式可用，数据只存服务端。
 import { computed, onBeforeUnmount, onMounted, watch } from "vue";
 import { setAppBadge } from "../../sdk";
 import "./inventory.css";
@@ -140,6 +153,7 @@ import ActivityPane from "./panes/ActivityPane.vue";
 import BrowsePane from "./panes/BrowsePane.vue";
 import FamilyPane from "./panes/FamilyPane.vue";
 import OverviewPane from "./panes/OverviewPane.vue";
+import PurchasePane from "./panes/PurchasePane.vue";
 import RemindersPane from "./panes/RemindersPane.vue";
 import TrashPane from "./panes/TrashPane.vue";
 import CategoryManager from "./components/CategoryManager.vue";
@@ -151,6 +165,8 @@ import PhotoViewer from "./components/PhotoViewer.vue";
 import LocationEditModal from "./components/LocationEditModal.vue";
 import LocationPicker from "./components/LocationPicker.vue";
 import LocationTree from "./components/LocationTree.vue";
+import PurchaseEditModal from "./components/PurchaseEditModal.vue";
+import ReceiveModal from "./components/ReceiveModal.vue";
 import SpaceSwitcher from "./components/SpaceSwitcher.vue";
 
 const store = useInventoryStore();

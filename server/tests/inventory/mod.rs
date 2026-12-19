@@ -1,4 +1,4 @@
-//! v3.2.9 物品收纳：个人空间自动创建、创建家庭并移入个人数据、邀请与加入、成员隔离、
+//! v3.2.9 物品管理：个人空间自动创建、创建家庭并移入个人数据、邀请与加入、成员隔离、
 //! 位置 / 物品增改删与动态、增量与 410、照片上传与鉴权、跨空间移动、退出带走、解散、清理与删账号。
 
 use axum::body::Body;
@@ -14,6 +14,8 @@ use task_reminder_core::kinds::UserRole;
 use task_reminder_core::protocol::{AdminCreateUserRequest, HealthResponse};
 
 use super::*;
+
+mod purchase;
 
 const BOUNDARY: &str = "inventory-test-boundary";
 

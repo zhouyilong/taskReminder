@@ -215,7 +215,7 @@ const openStandalone = async (key: string) => {
 };
 
 // 工作台设置（v3.2.12 起的打开方式；v3.2.15 移到工作台设置，所有应用都能设置，另加标签上限）：
-// 本机设置，不分账号；物品收纳默认独立窗口。
+// 本机设置，不分账号；物品管理默认独立窗口。
 const OPEN_MODES_KEY = "workbench.openModes";
 const MAX_TABS_KEY = "workbench.maxTabs";
 const openModes = ref<Record<string, AppOpenMode>>(normalizeOpenModes(readJson(OPEN_MODES_KEY)));
@@ -288,7 +288,7 @@ watch(scope, () => {
   if (loadedScope) void load(true);
 });
 
-/** 子应用自己报告的角标数字（v3.2.9，如物品收纳的“需关注”数量），只在本次运行中有效。 */
+/** 子应用自己报告的角标数字（v3.2.9，如物品管理的“需关注”数量），只在本次运行中有效。 */
 const badges = reactive<Record<string, number>>({});
 const setBadge = (appKey: string, count: number) => {
   if (count > 0) badges[appKey] = count;

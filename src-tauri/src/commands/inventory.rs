@@ -1,4 +1,4 @@
-//! 物品收纳（v3.2.9）：只给工作台子应用经 `src/workbench/sdk.ts` 使用。
+//! 物品管理（v3.2.9）：只给工作台子应用经 `src/workbench/sdk.ts` 使用。
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
@@ -14,7 +14,7 @@ const MAX_DROPPED_IMAGE_BYTES: u64 = 40 * 1024 * 1024;
 const IMAGE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "webp", "bmp", "gif", "heic"];
 const TODO_KINDS: &[&str] = &["expire", "warranty", "lent", "lowstock", "shopping"];
 /// 生成待办统一打上的标签。
-const TODO_TAG: &str = "收纳";
+const TODO_TAG: &str = "物品";
 
 #[tauri::command]
 pub async fn inventory_status(state: State<'_, AppState>) -> ApiResult<InventoryStatus> {

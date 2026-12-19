@@ -211,13 +211,13 @@ describe("提醒", () => {
     expect(reminderState(groups.soon[0])).toBe("3 天后到期");
     expect(reminderState(groups.lowStock[0])).toBe("剩 2包");
     expect(reminderState(groups.lent[0])).toBe("超期 5 天");
-    expect(todoTitle(groups.expired[0])).toBe("[收纳] 布洛芬 已过期");
-    expect(todoTitle(groups.lent[0])).toBe("[收纳] 找 小王 要回 投影仪");
+    expect(todoTitle(groups.expired[0])).toBe("[物品] 布洛芬 已过期");
+    expect(todoTitle(groups.lent[0])).toBe("[物品] 找 小王 要回 投影仪");
   });
 
   it("购物清单是带复选框的 Markdown", () => {
     const list = shoppingList([items[4]], today);
-    expect(list.title).toBe("[收纳] 购物清单（12/10）");
+    expect(list.title).toBe("[物品] 购物清单（12/10）");
     expect(list.content).toBe("- [ ] 抽纸（包）");
   });
 });

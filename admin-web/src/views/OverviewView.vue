@@ -34,7 +34,7 @@
         <span class="stat-meta">提醒记录 {{ overview.recordCount }}</span>
       </div>
       <div v-if="overview.inventory" class="card stat">
-        <span class="stat-label">物品收纳</span>
+        <span class="stat-label">物品管理</span>
         <span class="stat-value">{{ overview.inventory.items }}</span>
         <span class="stat-meta">
           家庭 {{ overview.inventory.familySpaces }} · 个人空间 {{ overview.inventory.personalSpaces }} · 照片 {{ overview.inventory.photoFiles }} 张（{{ formatBytes(overview.inventory.photoBytes) }}）

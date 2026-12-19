@@ -1286,7 +1286,7 @@ impl CloudSyncService {
                     self.emit_chat_resync();
                     // 断线期间后台可能改过工作台目录（v3.2.8）。
                     self.dispatch_workbench_event("");
-                    // 物品收纳（v3.2.9）：断线期间可能有家人改动，补拉已加载的空间。
+                    // 物品管理（v3.2.9）：断线期间可能有家人改动，补拉已加载的空间。
                     self.dispatch_inventory_event("");
                     // 阅读成长（v3.2.14）：同理重新拉取已加载的读者。
                     self.dispatch_reading_event("");

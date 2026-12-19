@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import type { Page } from "@playwright/test";
 import { expect, invokeCalls, test } from "./fixtures";
 
-// v3.2.12：紧凑提醒弹窗、物品收纳打开方式、主窗口心跳。
+// v3.2.12：紧凑提醒弹窗、物品管理打开方式、主窗口心跳。
 
 const MOCK_SOURCE = readFileSync(fileURLToPath(new URL("./tauri-mock.js", import.meta.url)), "utf8");
 const cloud = { mode: "cloud", state: "connected", loggedIn: true, userId: "u-me", username: "zhou", nickname: "周", role: "user" };
@@ -98,9 +98,9 @@ const openWorkbench = async (page: Page, modes?: Record<string, string>) => {
   return page.locator(".workbench");
 };
 
-test("物品收纳默认在独立窗口打开，可从卡片在主窗口内打开", async ({ page }) => {
+test("物品管理默认在独立窗口打开，可从卡片在主窗口内打开", async ({ page }) => {
   const view = await openWorkbench(page);
-  await view.locator(".wb-fav-tile", { hasText: "物品收纳" }).click();
+  await view.locator(".wb-fav-tile", { hasText: "物品管理" }).click();
   expect((await invokeCalls(page, "open_standalone")).map(call => call.args)).toEqual([
     { appKey: "inventory", conversationId: null }
   ]);
@@ -109,8 +109,8 @@ test("物品收纳默认在独立窗口打开，可从卡片在主窗口内打�
   await view.locator(".wb-card", { hasText: "JSON 格式化" }).locator(".wb-card-main").click();
   await expect(view.locator(".wb-tab.is-active")).toContainText("JSON 格式化");
   await view.locator(".wb-home-btn").click();
-  await view.getByLabel("在主窗口内打开 物品收纳").click();
-  await expect(view.locator(".wb-tab.is-active")).toContainText("物品收纳");
+  await view.getByLabel("在主窗口内打开 物品管理").click();
+  await expect(view.locator(".wb-tab.is-active")).toContainText("物品管理");
   expect(await invokeCalls(page, "open_standalone")).toHaveLength(1);
 });
 
@@ -118,14 +118,14 @@ test("工作台设置里改为主窗口内打开后立即生效并记在本机�
   const view = await openWorkbench(page);
   await view.getByRole("button", { name: "工作台设置" }).click();
   const modal = page.locator(".modal", { has: page.locator(".modal-header", { hasText: "工作台设置" }) });
-  const select = modal.getByLabel("物品收纳的打开方式");
+  const select = modal.getByLabel("物品管理的打开方式");
   await expect(select).toHaveValue("window");
   await select.selectOption("tab");
   expect(await page.evaluate(() => localStorage.getItem("workbench.openModes"))).toBe(JSON.stringify({ inventory: "tab" }));
   await page.keyboard.press("Escape");
   await expect(modal).toHaveCount(0);
-  await view.locator(".wb-fav-tile", { hasText: "物品收纳" }).click();
-  await expect(view.locator(".wb-tab.is-active")).toContainText("物品收纳");
+  await view.locator(".wb-fav-tile", { hasText: "物品管理" }).click();
+  await expect(view.locator(".wb-tab.is-active")).toContainText("物品管理");
   expect(await invokeCalls(page, "open_standalone")).toHaveLength(0);
 });
 

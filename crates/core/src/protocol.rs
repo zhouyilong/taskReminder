@@ -100,7 +100,7 @@ pub struct HealthResponse {
     /// v3.2.8：服务端支持的工作台能力（[`crate::workbench::WORKBENCH_FEATURES`]）；旧服务端不返回该字段，视为空。
     #[serde(default)]
     pub workbench_features: Vec<String>,
-    /// v3.2.9：服务端支持的物品收纳能力（[`crate::inventory::INVENTORY_FEATURES`]，关闭时为空）；旧服务端不返回该字段，视为空。
+    /// v3.2.9：服务端支持的物品管理能力（[`crate::inventory::INVENTORY_FEATURES`]，关闭时为空）；旧服务端不返回该字段，视为空。
     #[serde(default)]
     pub inventory_features: Vec<String>,
     /// v3.2.9：收纳照片单张上限（字节）；旧服务端不返回该字段。

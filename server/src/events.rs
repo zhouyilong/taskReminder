@@ -24,7 +24,7 @@ pub enum ServerEvent {
     Chat(ChatEventPayload),
     /// 工作台目录有改动（SSE event 名 `workbench`，v3.2.8），发给全部在线账号。
     Workbench(WorkbenchEventPayload),
-    /// 物品收纳空间有改动（SSE event 名 `inventory`，v3.2.9），只发给该空间成员。
+    /// 物品管理空间有改动（SSE event 名 `inventory`，v3.2.9），只发给该空间成员。
     Inventory(InventoryEventPayload),
     /// 阅读成长读者有改动（SSE event 名 `reading`，v3.2.14），只发给该读者的管理人。
     Reading(ReadingEventPayload),

@@ -49,12 +49,12 @@
         <span class="field-hint">{{ permissionHint }}</span>
       </div>
       <div class="form-row compact">
-        <label>物品收纳</label>
+        <label>物品管理</label>
         <label v-for="option in INVENTORY_SCOPE_OPTIONS" :key="option.value">
           <input
             type="radio"
             name="local-api-inventory-scope"
-            :aria-label="`物品收纳：${option.label}`"
+            :aria-label="`物品管理：${option.label}`"
             :value="option.value"
             :checked="status.inventoryScope === option.value"
             :disabled="busy"
@@ -222,7 +222,7 @@ const revertRadio = (event: Event | undefined, name: string, previous: string) =
   if (back) back.checked = true;
 };
 
-/** 物品收纳范围：打开家庭访问前先确认（家人的物品也会被 AI 读取）。 */
+/** 物品管理范围：打开家庭访问前先确认（家人的物品也会被 AI 读取）。 */
 const setInventoryScope = (scope: LocalApiInventoryScope, event?: Event) => {
   if (!status.value || status.value.inventoryScope === scope) return;
   if (scope !== "all") {
