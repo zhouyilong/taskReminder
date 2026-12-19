@@ -1361,6 +1361,7 @@ mod tests {
             RemoteStatus {
                 cloud: true,
                 supported: self.supported,
+                purchase: false,
                 user_id: "u-me".into(),
             }
         }

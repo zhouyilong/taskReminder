@@ -1,4 +1,5 @@
-// 物品收纳的状态（v3.2.9）：空间列表、当前空间的快照与按序号增量合并、离线只读缓存、写操作。
+// 物品管理的状态（v3.2.9）：空间列表、当前空间的快照与按序号增量合并、离线只读缓存、写操作；
+// v3.2.24 起快照与增量里多了采购项。
 // 数据只在云端；本机只缓存最近一次加载的结果（经后端存到数据目录，按账号分开）。
 import { computed, reactive, ref, shallowRef } from "vue";
 import { appStorage, inventory, InventoryApiError } from "../../sdk";
@@ -12,14 +13,20 @@ import type {
   InventoryLocation,
   InventoryMember,
   InventoryMutation,
+  InventoryPurchase,
   InventorySnapshot,
   InventorySpace,
   InventorySpaceList,
   InventoryStatus,
   InventoryTrash,
   InventoryUserHit,
-  ItemDraft
+  ItemDraft,
+  PurchaseDraft,
+  ReceiveEntry
 } from "./types";
+
+/** 服务端支持采购（v3.2.24）。 */
+export const PURCHASE_FEATURE = "inventory.purchase";
 
 export type Phase = "loading" | "local" | "unsupported" | "ready" | "error";
 
@@ -32,6 +39,7 @@ interface SpaceData {
   locations: Map<string, InventoryLocation>;
   categories: Map<string, InventoryCategory>;
   items: Map<string, InventoryItem>;
+  purchases: Map<string, InventoryPurchase>;
 }
 
 /** 把一批行合并进表：有墓碑的删除，其余按序号新者为准。 */
@@ -54,11 +62,13 @@ const toData = (snapshot: InventorySnapshot): SpaceData => {
     seq: snapshot.seq,
     locations: new Map(),
     categories: new Map(),
-    items: new Map()
+    items: new Map(),
+    purchases: new Map()
   };
   mergeRows(data.locations, snapshot.locations);
   mergeRows(data.categories, snapshot.categories);
   mergeRows(data.items, snapshot.items);
+  mergeRows(data.purchases, snapshot.purchases);
   return data;
 };
 
@@ -68,7 +78,8 @@ const toSnapshot = (data: SpaceData): InventorySnapshot => ({
   seq: data.seq,
   locations: [...data.locations.values()],
   categories: [...data.categories.values()],
-  items: [...data.items.values()]
+  items: [...data.items.values()],
+  purchases: [...data.purchases.values()]
 });
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error ?? "操作失败"));
@@ -84,7 +95,9 @@ const state = reactive({
   /** 正在从服务端加载当前空间。 */
   syncing: false,
   /** 最后一次成功同步的时间（离线时显示）。 */
-  syncedAt: ""
+  syncedAt: "",
+  /** 服务端支持采购（v3.2.24）；离线时用上次的结果。 */
+  purchase: false
 });
 
 /** 当前空间的数据；`version` 每次合并都加一，驱动计算属性重新计算。 */
@@ -227,6 +240,7 @@ const applyChanges = (changes: InventorySnapshot) => {
   mergeRows(data.locations, changes.locations);
   mergeRows(data.categories, changes.categories);
   mergeRows(data.items, changes.items);
+  mergeRows(data.purchases, changes.purchases);
   data.members = changes.members;
   data.space = changes.space;
   data.seq = Math.max(data.seq, changes.seq);
@@ -241,6 +255,7 @@ const applyMutation = (mutation: InventoryMutation) => {
   mergeRows(data.locations, mutation.locations);
   mergeRows(data.categories, mutation.categories);
   mergeRows(data.items, mutation.items);
+  mergeRows(data.purchases, mutation.purchases);
   // 只有本次写入紧接着本机序号时才前移游标，否则留给 SSE 通知后的补拉（不漏别人的改动）。
   if (mutation.seq === data.seq + 1) data.seq = mutation.seq;
   touch();
@@ -269,6 +284,13 @@ const init = async () => {
       return;
     }
     state.online = status.online;
+    const purchaseKey = `purchase:${status.userId}`;
+    if (status.online) {
+      state.purchase = (status.features ?? []).includes(PURCHASE_FEATURE);
+      storage.set(purchaseKey, state.purchase);
+    } else {
+      state.purchase = storage.get(purchaseKey, false);
+    }
     if (status.online) await loadSpaces();
     else {
       const cached = await inventory.cacheLoad("spaces").catch(() => null);
@@ -330,6 +352,12 @@ const actions = {
   batchItems: (body: Record<string, unknown>) => mutate("POST", "items/batch", body),
   deleteItems: (ids: string[]) => mutate("POST", "items/delete", { ids }),
   restoreItems: (ids: string[]) => mutate("POST", "items/restore", { ids }),
+  // ---- 采购（v3.2.24） ----
+  createPurchase: (draft: PurchaseDraft & { id: string; name: string }) => mutate("POST", "purchases", draft),
+  updatePurchase: (id: string, patch: PurchaseDraft) => mutate("PATCH", `purchases/${id}`, patch),
+  deletePurchases: (ids: string[]) => mutate("POST", "purchases/delete", { ids }),
+  receivePurchases: (entries: ReceiveEntry[], purchaseDate: string) =>
+    mutate("POST", "purchases/receive", { purchaseDate, entries }),
   transferItems: async (ids: string[], targetSpaceId: string, targetLocationId: string | null) => {
     const result = await mutate("POST", "items/transfer", { ids, targetSpaceId, targetLocationId });
     void loadSpaces();
@@ -413,6 +441,7 @@ const categories = computed(() =>
   (version.value, current.value ? [...current.value.categories.values()].sort((a, b) => a.sortOrder - b.sortOrder) : [])
 );
 const items = computed(() => (version.value, current.value ? [...current.value.items.values()] : []));
+const purchases = computed(() => (version.value, current.value ? [...current.value.purchases.values()] : []));
 const readonly = computed(() => !state.online);
 
 export const useInventoryStore = () => ({
@@ -422,6 +451,7 @@ export const useInventoryStore = () => ({
   locations,
   categories,
   items,
+  purchases,
   readonly,
   init,
   dispose,

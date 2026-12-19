@@ -1,4 +1,4 @@
-// 物品收纳的线性图标（24 网格、描边绘制）。分类图标键名与 `task_reminder_core::inventory::CATEGORY_ICONS` 一致（单测校验）。
+// 物品管理的线性图标（24 网格、描边绘制）。分类图标键名与 `task_reminder_core::inventory::CATEGORY_ICONS` 一致（单测校验）。
 
 export const CATEGORY_ICON_PATHS: Record<string, string> = {
   shirt: "M8 3 3 6l2 5 3-1v11h8V10l3 1 2-5-5-3c0 2-2 3-4 3S8 5 8 3z",
@@ -68,7 +68,10 @@ export const UI_ICONS = {
   offline: "M2 8a15 15 0 0 1 20 0M5 12a10 10 0 0 1 14 0M8.5 15.5a5 5 0 0 1 7 0M12 19h.01M3 3l18 18",
   restore: "M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5",
   copy: "M9 9h11v11H9zM5 15H4V4h11v1",
-  tag: "M3 12V3h9l9 9-9 9zM7.5 7.5h.01"
+  tag: "M3 12V3h9l9 9-9 9zM7.5 7.5h.01",
+  cart: "M3 4h2l2.4 11h10.2L20 8H7M9.5 20a1 1 0 1 0 0-2 1 1 0 0 0 0 2zM17 20a1 1 0 1 0 0-2 1 1 0 0 0 0 2z",
+  link: "M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1",
+  inbox: "M3 13h5l1.5 3h5L16 13h5M5 5h14l2 8v6H3v-6z"
 } as const;
 
 export const categoryIcon = (icon: string | undefined) => CATEGORY_ICON_PATHS[icon ?? ""] ?? CATEGORY_ICON_PATHS.box;

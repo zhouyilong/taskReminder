@@ -1,4 +1,4 @@
-/* 物品收纳（v3.2.9）样式：类名统一以 inv- 开头，颜色只用设计令牌（深浅主题自动适配）。 */
+/* 物品管理（v3.2.9）样式：类名统一以 inv- 开头，颜色只用设计令牌（深浅主题自动适配）。 */
 
 .inv-root {
   position: relative;
@@ -1283,10 +1283,17 @@
 
 .inv-detail-actions .button:not(.inv-icon-btn) {
   display: inline-flex;
+  min-width: 0;
   flex: 1;
   align-items: center;
   justify-content: center;
   gap: 6px;
+  padding-inline: 8px;
+  white-space: nowrap;
+}
+
+.inv-detail-actions .inv-icon-btn {
+  flex: none;
 }
 
 /* ---------- 概览与提醒 ---------- */
@@ -1905,6 +1912,205 @@ button.inv-stat {
 
 /* ---------- 窄窗口 ---------- */
 
+/* ---------- 采购（v3.2.24） ---------- */
+
+.inv-stats.is-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.inv-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--primary-border);
+  border-radius: var(--radius-sm);
+  background: var(--primary-soft);
+  color: var(--primary-text);
+  font-size: var(--font-body);
+}
+
+.inv-quick-add {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-surface);
+}
+
+.inv-quick-add > .inv-ico {
+  flex: none;
+  color: var(--text-faint);
+}
+
+.inv-quick-add .input {
+  min-width: 0;
+  flex: 1;
+}
+
+.inv-quick-add .chip {
+  flex: none;
+}
+
+.inv-buy-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  border-top: 1px solid var(--border);
+}
+
+.inv-buy-row.is-selected {
+  background: var(--primary-soft);
+}
+
+.inv-buy-main {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 3px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.inv-buy-name {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.inv-buy-name strong {
+  overflow: hidden;
+  color: var(--text-title);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.inv-buy-tags {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  font-size: 12px;
+}
+
+.inv-buy-tags .inv-ellipsis {
+  max-width: 220px;
+}
+
+.inv-buy-money {
+  flex: none;
+  color: var(--text-base);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.inv-buy-place {
+  max-width: 180px;
+  overflow: hidden;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.inv-check-placeholder {
+  width: 16px;
+  flex: none;
+}
+
+.inv-buy-grid {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.inv-buy-mini {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-base);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+}
+
+button.inv-buy-mini {
+  cursor: pointer;
+}
+
+.inv-buy-mini.is-pending {
+  color: var(--primary-text);
+}
+
+.inv-buy-mini > .inv-ico {
+  flex: none;
+  color: var(--text-faint);
+}
+
+.inv-buy-mini.is-pending > .inv-ico {
+  color: var(--primary-text);
+}
+
+.inv-receive-head {
+  display: grid;
+  align-items: end;
+  gap: 12px;
+  grid-template-columns: 180px minmax(0, 1fr);
+}
+
+.inv-receive-head p {
+  margin: 0;
+}
+
+.inv-receive-list {
+  display: flex;
+  max-height: 52vh;
+  flex-direction: column;
+  gap: 10px;
+  overflow-y: auto;
+}
+
+.inv-receive-row {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-subtle);
+}
+
+.inv-receive-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.inv-receive-title strong {
+  color: var(--text-title);
+}
+
+.inv-receive-fields {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: 110px 130px 150px minmax(0, 1fr);
+}
+
 @media (max-width: 1180px) {
   .inv-layout.has-detail {
     grid-template-columns: 228px minmax(0, 1fr);
@@ -1961,8 +2167,19 @@ button.inv-stat {
     width: auto;
   }
 
-  .inv-stats {
+  .inv-stats,
+  .inv-stats.is-3 {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .inv-buy-grid,
+  .inv-receive-head,
+  .inv-receive-fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .inv-buy-row {
+    flex-wrap: wrap;
   }
 
   .inv-overview-grid,

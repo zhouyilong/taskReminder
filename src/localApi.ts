@@ -42,18 +42,23 @@ const TOOL_LABELS: Record<string, string> = {
   pause_recurring: "暂停循环提醒",
   resume_recurring: "继续循环提醒",
   delete_recurring: "删除循环提醒",
-  inventory_list_spaces: "收纳：查看空间",
-  inventory_find: "收纳：找东西",
-  inventory_get_item: "收纳：查看物品",
-  inventory_list_locations: "收纳：查看位置",
-  inventory_reminders: "收纳：需关注",
-  inventory_create_item: "收纳：新增物品",
-  inventory_update_item: "收纳：修改物品",
-  inventory_move_items: "收纳：移动物品",
-  inventory_create_location: "收纳：新建位置",
-  inventory_delete_items: "收纳：删除物品",
-  inventory_add_photos: "收纳：添加照片",
-  inventory_remove_photos: "收纳：删除照片",
+  inventory_list_spaces: "物品：查看空间",
+  inventory_find: "物品：找东西",
+  inventory_get_item: "物品：查看物品",
+  inventory_list_locations: "物品：查看位置",
+  inventory_reminders: "物品：需关注",
+  inventory_create_item: "物品：新增物品",
+  inventory_update_item: "物品：修改物品",
+  inventory_move_items: "物品：移动物品",
+  inventory_create_location: "物品：新建位置",
+  inventory_delete_items: "物品：删除物品",
+  inventory_add_photos: "物品：添加照片",
+  inventory_remove_photos: "物品：删除照片",
+  inventory_list_purchases: "物品：采购清单",
+  inventory_add_purchase: "物品：加入采购",
+  inventory_update_purchase: "物品：修改采购",
+  inventory_receive_purchases: "物品：采购入库",
+  inventory_delete_purchases: "物品：删除采购",
   reading_list_readers: "阅读：查看读者",
   reading_overview: "阅读：查看概况",
   reading_list_books: "阅读：查看书架",
@@ -69,24 +74,24 @@ const TOOL_LABELS: Record<string, string> = {
   reading_update_plan: "阅读：修改计划"
 };
 
-/** 物品收纳访问范围的选项（v3.2.10）。 */
+/** 物品管理访问范围的选项（v3.2.10）。 */
 export const INVENTORY_SCOPE_OPTIONS = [
   { value: "none", label: "不允许" },
   { value: "personal", label: "仅个人空间" },
   { value: "all", label: "个人空间和家庭" }
 ] as const;
 
-/** 物品收纳一行的说明：权限范围与当前是否可用。 */
+/** 物品管理一行的说明：权限范围与当前是否可用。 */
 export const inventoryScopeHint = (
   scope: string,
   allowWrite: boolean,
   availability: { cloud: boolean; online: boolean; supported: boolean } | null
 ) => {
-  if (scope === "none") return "AI 不能访问物品收纳";
+  if (scope === "none") return "AI 不能访问物品管理";
   const what = allowWrite ? "可以查找物品、查看需关注的物品，并新增、修改、移动物品和添加照片" : "只能查找物品、查看需关注的物品（未允许修改）";
   if (!availability) return what;
-  if (!availability.cloud) return `${what}。当前为本地模式，收纳工具暂不可用`;
-  if (availability.online && !availability.supported) return `${what}。当前服务端不支持物品收纳`;
+  if (!availability.cloud) return `${what}。当前为本地模式，物品管理工具暂不可用`;
+  if (availability.online && !availability.supported) return `${what}。当前服务端不支持物品管理`;
   return what;
 };
 

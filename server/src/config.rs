@@ -96,7 +96,7 @@ pub struct ServerConfig {
     pub drive_share_enabled: bool,
     /// 分享链接的对外地址（`DRIVE_SHARE_BASE_URL`，可选，不带末尾 `/`）；为空时客户端用自己连接的服务器地址。
     pub drive_share_base_url: Option<String>,
-    /// 物品收纳总开关（`INVENTORY_ENABLED`，默认开启，v3.2.9）。
+    /// 物品管理总开关（`INVENTORY_ENABLED`，默认开启，v3.2.9）。
     pub inventory_enabled: bool,
     /// 收纳照片存放目录（`INVENTORY_FILES_STORAGE_DIR`），同一内容按 SHA-256 只存一份。
     pub inventory_files_storage_dir: PathBuf,

@@ -876,7 +876,7 @@ export interface LocalApiConfig {
   allowWrite: boolean;
   /** 允许删除（删除只进回收站）。 */
   allowDelete: boolean;
-  /** 物品收纳的访问范围（v3.2.10）：none 不允许、personal 仅个人空间、all 个人空间和家庭。 */
+  /** 物品管理的访问范围（v3.2.10）：none 不允许、personal 仅个人空间、all 个人空间和家庭。 */
   inventoryScope: LocalApiInventoryScope;
   /** 阅读成长的访问范围（v3.2.15）：none 不允许、self 仅我自己、all 我管理的全部读者。 */
   readingScope: LocalApiReadingScope;

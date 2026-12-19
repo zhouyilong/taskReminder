@@ -1,4 +1,4 @@
-//! 物品收纳（v3.2.9）：转发 `/api/v1/inventory/*` 请求、照片秒传上传与本机缓存、离线快照缓存，
+//! 物品管理（v3.2.9）：转发 `/api/v1/inventory/*` 请求、照片秒传上传与本机缓存、离线快照缓存，
 //! 以及把 SSE `event: inventory` 转给前端（`inventory-changed`）。
 //!
 //! 收纳数据只存云端，本机只缓存：照片按哈希存 `<数据目录>/cache/inventory-photos`（300 MB 修剪），
@@ -49,6 +49,8 @@ pub struct InventoryStatus {
     /// 服务端声明支持收纳（离线时为上次的结果未知，按 `false`）。
     pub supported: bool,
     pub photo_max_bytes: Option<u64>,
+    /// 服务端声明的全部能力（如 `inventory.purchase`，v3.2.24）；离线时为空。
+    pub features: Vec<String>,
 }
 
 /// 转发请求的结果：非 2xx 时 `ok = false`，`body` 为服务端的错误体。
@@ -113,7 +115,7 @@ impl CloudSyncService {
             };
             Ok((settings.cloud_user_id, name))
         } else {
-            Err(AppError::Invalid("物品收纳需要云端模式并登录".to_string()))
+            Err(AppError::Invalid("物品管理需要云端模式并登录".to_string()))
         }
     }
 
@@ -126,6 +128,7 @@ impl CloudSyncService {
                 online: false,
                 supported: false,
                 photo_max_bytes: None,
+                features: Vec::new(),
             });
         };
         let base = self.server_base_url()?;
@@ -140,6 +143,7 @@ impl CloudSyncService {
                     .iter()
                     .any(|f| f == INVENTORY_FEATURE_CORE),
                 photo_max_bytes: health.inventory_photo_max_bytes,
+                features: health.inventory_features.clone(),
             }),
             Err(_) => Ok(InventoryStatus {
                 cloud: true,
@@ -148,6 +152,7 @@ impl CloudSyncService {
                 online: false,
                 supported: false,
                 photo_max_bytes: None,
+                features: Vec::new(),
             }),
         }
     }

@@ -404,7 +404,7 @@ pub struct LocalApiConfig {
     pub allow_write: bool,
     /// 允许删除（删除只进回收站）。
     pub allow_delete: bool,
-    /// 能访问的物品收纳范围（v3.2.10，默认不允许）。
+    /// 能访问的物品管理范围（v3.2.10，默认不允许）。
     #[serde(default)]
     pub inventory_scope: InventoryScope,
     /// 能访问的阅读成长范围（v3.2.15，默认不允许）。
@@ -445,7 +445,7 @@ impl ReadingScope {
     }
 }
 
-/// 本地接口能访问的物品收纳范围（v3.2.10）。
+/// 本地接口能访问的物品管理范围（v3.2.10）。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum InventoryScope {

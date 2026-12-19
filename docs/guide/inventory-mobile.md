@@ -1,15 +1,15 @@
-# 物品收纳接口说明（手机端对接，v3.2.9）
+# 物品管理接口说明（手机端对接，v3.2.9；v3.2.24 起改名“物品管理”并新增采购）
 
-桌面端的物品收纳全部经下面这些接口完成，手机 App 可以直接调用。数据只存云端；字段与校验以 `crates/core/src/inventory.rs` 为准，接口实现在 `server/src/routes/inventory/`。改接口时同步更新本文。
+桌面端的物品管理全部经下面这些接口完成，手机 App 可以直接调用。数据只存云端；字段与校验以 `crates/core/src/inventory.rs` 为准，接口实现在 `server/src/routes/inventory/`。改接口时同步更新本文。
 
 ## 基本约定
 
 - 前缀 `/api/v1/inventory`，都要 `Authorization: Bearer <访问令牌>`（与其他接口相同的登录与续期方式）。
-- 先看健康接口 `GET /api/v1/health`：`inventoryFeatures` 含 `inventory.core` 才可用；`inventoryPhotoMaxBytes` 为照片单张上限（字节）。
+- 先看健康接口 `GET /api/v1/health`：`inventoryFeatures` 含 `inventory.core` 才可用，含 `inventory.purchase` 才有采购（v3.2.24）；`inventoryPhotoMaxBytes` 为照片单张上限（字节）。
 - JSON 字段一律 camelCase；时间为 UTC 的 RFC 3339（`2026-12-10T08:30:00.000Z`），日期为 `YYYY-MM-DD`。
 - 不是空间成员时一律返回 404（不暴露空间是否存在）；管理员才能做的操作返回 403；关闭收纳功能时所有接口返回 403。
 - 错误体 `{ "code": "...", "message": "中文原因" }`，可直接展示 `message`。
-- 新建位置、分类、物品与家庭时由客户端生成 ID（UUID），重复提交同一个 ID 视为同一次（返回已有的数据）。
+- 新建位置、分类、物品、采购项与家庭时由客户端生成 ID（UUID），重复提交同一个 ID 视为同一次（返回已有的数据）。
 
 ## 空间、成员与邀请
 
@@ -29,10 +29,10 @@
 
 ## 数据：快照与增量
 
-- `GET /spaces/{id}/snapshot`：`{ space, members, locations, categories, items, seq }`，只含未删除的行。
-- `GET /spaces/{id}/changes?after=<seq>`：序号大于 `after` 的位置、分类、物品（**含墓碑**：`deletedAt` 不为空的要从本地删除），以及当前空间信息与成员、新的 `seq`。
+- `GET /spaces/{id}/snapshot`：`{ space, members, locations, categories, items, purchases, seq }`，只含未删除的行；`purchases` 只含待购买与近 400 天入库的（v3.2.24 起有，旧服务端没有这个字段）。
+- `GET /spaces/{id}/changes?after=<seq>`：序号大于 `after` 的位置、分类、物品、采购项（**含墓碑**：`deletedAt` 不为空的要从本地删除），以及当前空间信息与成员、新的 `seq`。
 - 返回 **410** 表示本地游标已过期（服务端清理过墓碑），重新拉快照即可。
-- 写接口返回 `{ seq, locations, categories, items }`（本次改动的行）；只有 `seq` 正好比本地大 1 时才把本地游标前移，否则等事件通知后再补拉，避免漏掉家人的改动。
+- 写接口返回 `{ seq, locations, categories, items, purchases }`（本次改动的行）；只有 `seq` 正好比本地大 1 时才把本地游标前移，否则等事件通知后再补拉，避免漏掉家人的改动。
 
 ## 写操作
 
@@ -53,6 +53,23 @@
 
 物品状态 `status`：`stored`（收纳中）/ `in_use` / `lent`（须同时有 `lentTo`）/ `used_up` / `disposed`。改为非借出时服务端会清掉借出信息。
 
+## 采购（v3.2.24）
+
+采购项只有两种状态：`pending`（待购买）→ `received`（已入库）。
+
+| 接口 | 说明 |
+|---|---|
+| `POST /spaces/{id}/purchases` | 新建 `{ id, name, itemId?, categoryId?, quantity=1, unit, estPrice?, channel, link, locationId?, assigneeUserId?, needBy?, note }`；同一 ID 重复提交返回已有的 |
+| `PATCH /spaces/{id}/purchases/{pid}` | 只带改动的字段，可空字段传 `null` 清除；**已入库的只能改** `paidAmount`、`purchaseDate`、`channel`、`note` |
+| `POST /spaces/{id}/purchases/delete` | `{ ids }` 删除（不进回收站，已入库的物品不受影响） |
+| `POST /spaces/{id}/purchases/receive` | 入库 `{ purchaseDate?, entries: [{ id, quantity?, paidAmount?, expireDate?, locationId? }] }`，最多 200 项 |
+
+- 字段：`name` ≤ 40 字；`quantity` 须大于 0；`estPrice` 为预计**单价**、`paidAmount` 为实付**合计**（元）；`channel` ≤ 20 字；`link` 为空或 `http(s)://` 地址；`note` ≤ 500 字；`needBy` 为希望在这天前买到。`itemId` 表示给这件物品补货（须是空间里未删除的物品）；`assigneeUserId` 须是家庭成员（个人空间忽略）；`locationId` 为计划放到的位置。每个空间最多 500 个待购买。
+- 其他只读字段：`source`（`manual` 手动 / `lowstock` 库存不足自动加入）、`receivedQuantity`、`purchaseDate`、`receivedAt`、`receivedBy`、`receivedItemId`（入库到的物品）。
+- **自动加入**：物品设了 `minQuantity`，新建或修改后从“不缺”变成“缺”（数量 ≤ 提醒值，或状态改为 `used_up`）时，服务端自动加一条 `source = lowstock` 的待购买（数量为提醒值向上取整、至少 1）；这件物品已有待购买时不再加。返回结果的 `purchases` 里会带上它。
+- **入库**：`purchaseDate` 省略为服务端业务时区的今天；`quantity` 省略为计划数量。`itemId` 指向的物品还在时，数量加到它上面，更新购买日期、单价（`paidAmount ÷ 数量`）与到期日（给了 `expireDate` 时），已用完的改回收纳中；否则新建一件物品（名称、单位、分类取自采购项）。`locationId` 省略为默认位置（补货为物品现在的位置，新物品为计划位置），显式 `null` 为未放置。已入库的项再次提交会被跳过（重试安全）。返回本次改动的物品与采购项，没有位置的物品可以提示用户去放置（`items/batch` 带 `locationId`）。
+- 动态里的 `action`：`purchase.create` / `purchase.update` / `purchase.delete` / `purchase.auto`（自动加入）/ `item.purchase`（采购入库，`targetId` 为物品）。
+
 ## 照片
 
 1. 上传前在手机上重新编码（与桌面端一致）：**大图**长边不超过 1280 px，WebP（或 JPEG）质量 0.72 起，超过约 200 KB 再降到 0.62、0.52，仍超过则长边缩到 1024 px；**缩略图**长边 240 px、质量 0.6。重新编码会去掉 EXIF（含拍摄位置）。
@@ -65,7 +82,7 @@
 
 SSE `GET /api/v1/sync/events` 上的 `event: inventory`，数据 `{ spaceId, seq, kind }`：
 
-- `data`：该空间的物品 / 位置 / 分类有改动，`seq` 大于本地时补拉 `changes`；
+- `data`：该空间的物品 / 位置 / 分类 / 采购有改动，`seq` 大于本地时补拉 `changes`；
 - `members`：成员、空间名或邀请有变化，刷新 `GET /spaces` 并补拉；
 - `invite`：收到或被撤回邀请（`spaceId` 为空），刷新 `GET /spaces`；
 - `removed`：被移出或家庭已解散，从本地移除该空间。

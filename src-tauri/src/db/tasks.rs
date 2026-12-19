@@ -139,7 +139,7 @@ impl DbManager {
         self.create_generated_todo(id, description, "", tags, due_at)
     }
 
-    /// 按确定的 ID 生成一条待办（循环提醒到点、物品收纳“加入待办”共用）：
+    /// 按确定的 ID 生成一条待办（循环提醒到点、物品管理“加入待办”共用）：
     /// 已有这一行（含已完成、已删除的墓碑）时不再生成，返回 `None`。
     pub fn create_generated_todo(
         &self,

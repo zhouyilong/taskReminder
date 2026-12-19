@@ -1,4 +1,4 @@
-//! 物品收纳（v3.2.9）：个人 / 家庭空间、成员与邀请、位置、分类、物品、照片与动态。
+//! 物品管理（v3.2.9）：个人 / 家庭空间、成员与邀请、位置、分类、物品、照片与动态。
 //!
 //! - 每个接口都先校验空间成员身份（非成员一律 404）；`INVENTORY_ENABLED=false` 时整体返回 403。
 //! - 写操作在事务里锁住空间行并把 `seq` 加一，改动的每一行写上新序号，同时写一条或多条动态；
@@ -28,8 +28,9 @@ use crate::state::AppState;
 
 pub use data::{
     activities, batch_items, changes, create_category, create_item, create_location,
-    delete_category, delete_items, delete_location, purge_trash, restore_items, restore_locations,
-    snapshot, transfer_items, trash, update_category, update_item, update_location,
+    create_purchase, delete_category, delete_items, delete_location, delete_purchases, purge_trash,
+    receive_purchases, restore_items, restore_locations, snapshot, transfer_items, trash,
+    update_category, update_item, update_location, update_purchase,
 };
 pub use files::{download_file, lookup_file, upload_file};
 pub use maintenance::{
@@ -82,7 +83,7 @@ impl FromRequestParts<AppState> for InventoryUser {
         let user = AuthUser::from_request_parts(parts, state).await?;
         if !state.config.inventory_enabled {
             return Err(ServerError::Forbidden(
-                "服务端已关闭物品收纳功能".to_string(),
+                "服务端已关闭物品管理功能".to_string(),
             ));
         }
         Ok(Self(user))

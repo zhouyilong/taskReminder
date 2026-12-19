@@ -15,7 +15,7 @@
       </span>
       <span v-else class="inv-space-icon tone-slate"><Ico :d="UI_ICONS.user" :size="15" /></span>
       <span class="inv-switcher-text">
-        <strong>{{ space?.name ?? "物品收纳" }}</strong>
+        <strong>{{ space?.name ?? "物品管理" }}</strong>
         <span>{{ space ? (space.kind === "family" ? `家庭 · ${space.memberCount} 位成员` : "个人 · 仅自己可见") : "" }}</span>
       </span>
       <Ico :d="open ? 'M18 15l-6-6-6 6' : UI_ICONS.chevronDown" :size="14" />

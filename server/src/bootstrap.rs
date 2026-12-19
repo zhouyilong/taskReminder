@@ -52,12 +52,67 @@ pub async fn ensure_workbench_catalog(pool: &MySqlPool) -> ServerResult<()> {
         insert_app(pool, app).await?;
         changed = true;
     }
+    for rename in BUILTIN_RENAMES {
+        if claim_seed(pool, rename.seed).await? && apply_rename(pool, rename).await? {
+            changed = true;
+        }
+    }
     if changed {
         sqlx::query("UPDATE workbench_meta SET catalog_version = catalog_version + 1 WHERE id = 1")
             .execute(pool)
             .await?;
     }
     Ok(())
+}
+
+/// 内置应用改名：只改仍是旧默认名称与说明的（后台改过的不动），每项只执行一次。
+struct BuiltinRename {
+    seed: &'static str,
+    key: &'static str,
+    old_name: &'static str,
+    old_description: &'static str,
+}
+
+const BUILTIN_RENAMES: &[BuiltinRename] = &[
+    // v3.2.24：物品收纳 → 物品管理（增加采购）。
+    BuiltinRename {
+        seed: "rename:inventory:3.2.24",
+        key: "inventory",
+        old_name: "物品收纳",
+        old_description: "记录东西放在哪，家人一起查找",
+    },
+];
+
+async fn apply_rename(pool: &MySqlPool, rename: &BuiltinRename) -> ServerResult<bool> {
+    let Some(app) = BUILTIN_APPS.iter().find(|app| app.key == rename.key) else {
+        return Ok(false);
+    };
+    let keywords = serde_json::to_string(app.keywords).unwrap_or_else(|_| "[]".to_string());
+    let mut changed = sqlx::query(
+        "UPDATE workbench_apps SET name = ?, updated_at = ? WHERE app_key = ? AND name = ?",
+    )
+    .bind(app.name)
+    .bind(Utc::now().naive_utc())
+    .bind(rename.key)
+    .bind(rename.old_name)
+    .execute(pool)
+    .await?
+    .rows_affected()
+        > 0;
+    changed |= sqlx::query(
+        "UPDATE workbench_apps SET description = ?, keywords = ?, updated_at = ?
+         WHERE app_key = ? AND description = ?",
+    )
+    .bind(app.description)
+    .bind(keywords)
+    .bind(Utc::now().naive_utc())
+    .bind(rename.key)
+    .bind(rename.old_description)
+    .execute(pool)
+    .await?
+    .rows_affected()
+        > 0;
+    Ok(changed)
 }
 
 /// 记下登记过的项；之前没有登记过时返回 true。

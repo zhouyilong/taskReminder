@@ -304,6 +304,60 @@ async fn workbench_catalog_prefs_and_admin() {
     assert_eq!(json_info.name, "JSON 工具");
     assert!(!after_restart.apps.iter().any(|a| a.key == "random-pick"));
 
+    // ---------- 内置应用改名（v3.2.24）：只改仍是旧默认值的，且只执行一次 ----------
+    sqlx::query(
+        "UPDATE workbench_apps SET name = '物品收纳', description = '记录东西放在哪，家人一起查找'
+         WHERE app_key = 'inventory'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("DELETE FROM workbench_seeds WHERE seed_key = 'rename:inventory:3.2.24'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    ensure_workbench_catalog(&pool).await.unwrap();
+    let renamed = catalog(&app, &user.access_token).await;
+    let inventory = renamed.apps.iter().find(|a| a.key == "inventory").unwrap();
+    assert_eq!(inventory.name, "物品管理");
+    assert!(inventory.description.contains("采购"));
+    assert!(renamed.catalog_version > after_restart.catalog_version);
+    // 已执行过：后台改回旧名也不再改。
+    sqlx::query("UPDATE workbench_apps SET name = '物品收纳' WHERE app_key = 'inventory'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    ensure_workbench_catalog(&pool).await.unwrap();
+    let kept = catalog(&app, &user.access_token).await;
+    assert_eq!(
+        kept.apps
+            .iter()
+            .find(|a| a.key == "inventory")
+            .unwrap()
+            .name,
+        "物品收纳"
+    );
+    // 后台改过名称的不动（新部署时直接是新名称，改名不会命中）。
+    sqlx::query("UPDATE workbench_apps SET name = '我家仓库' WHERE app_key = 'inventory'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM workbench_seeds WHERE seed_key = 'rename:inventory:3.2.24'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    ensure_workbench_catalog(&pool).await.unwrap();
+    let custom = catalog(&app, &user.access_token).await;
+    assert_eq!(
+        custom
+            .apps
+            .iter()
+            .find(|a| a.key == "inventory")
+            .unwrap()
+            .name,
+        "我家仓库"
+    );
+
     // ---------- 分类 ----------
     let (st, bytes) = send_json(
         &app,

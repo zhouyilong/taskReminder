@@ -1,4 +1,9 @@
-//! 收纳数据：快照与增量、位置、分类、物品（增改删、批量、回收站、跨空间移动）与动态。
+//! 物品数据：快照与增量、位置、分类、物品（增改删、批量、回收站、跨空间移动）、采购（v3.2.24）与动态。
+
+mod purchases;
+
+use purchases::{auto_restock, changed_purchases, fetch_purchases_by_ids, snapshot_purchases};
+pub use purchases::{create_purchase, delete_purchases, receive_purchases, update_purchase};
 
 use std::collections::HashMap;
 
@@ -78,6 +83,7 @@ pub async fn snapshot(
     .iter()
     .map(item_from_row)
     .collect::<ServerResult<Vec<_>>>()?;
+    let purchases = snapshot_purchases(&mut tx, &space_id).await?;
     tx.commit().await?;
     Ok(Json(InventorySnapshot {
         seq: space.seq,
@@ -86,6 +92,7 @@ pub async fn snapshot(
         locations,
         categories,
         items,
+        purchases,
     }))
 }
 
@@ -142,6 +149,7 @@ pub async fn changes(
     .iter()
     .map(item_from_row)
     .collect::<ServerResult<Vec<_>>>()?;
+    let purchases = changed_purchases(&mut tx, &space_id, query.after).await?;
     tx.commit().await?;
     Ok(Json(InventoryChanges {
         seq: space.seq,
@@ -150,6 +158,7 @@ pub async fn changes(
         locations,
         categories,
         items,
+        purchases,
     }))
 }
 
@@ -1434,7 +1443,12 @@ pub async fn create_item(
         ),
     )
     .await?;
+    let auto: Vec<String> = auto_restock(&mut tx, &ctx, None, &item)
+        .await?
+        .into_iter()
+        .collect();
     let items = fetch_items_by_ids(&mut tx, &space_id, &[item.id]).await?;
+    let purchases = fetch_purchases_by_ids(&mut tx, &space_id, &auto).await?;
     tx.commit().await?;
     notify_data(&state, &space_id, ctx.seq).await;
     Ok((
@@ -1442,6 +1456,7 @@ pub async fn create_item(
         Json(InventoryMutation {
             seq: ctx.seq,
             items,
+            purchases,
             ..Default::default()
         }),
     ))
@@ -1478,12 +1493,18 @@ pub async fn update_item(
     }
     ctx.activity(&mut tx, action, "item", &item_id, &next.name, summary)
         .await?;
+    let auto: Vec<String> = auto_restock(&mut tx, &ctx, Some(&current), &next)
+        .await?
+        .into_iter()
+        .collect();
     let items = fetch_items_by_ids(&mut tx, &space_id, &[item_id]).await?;
+    let purchases = fetch_purchases_by_ids(&mut tx, &space_id, &auto).await?;
     tx.commit().await?;
     notify_data(&state, &space_id, ctx.seq).await;
     Ok(Json(InventoryMutation {
         seq: ctx.seq,
         items,
+        purchases,
         ..Default::default()
     }))
 }
@@ -1512,6 +1533,7 @@ pub async fn batch_items(
         .map(|t| t.to_lowercase())
         .collect();
     let mut changed_ids = Vec::new();
+    let mut auto: Vec<String> = Vec::new();
     for current in items {
         let mut next = current.clone();
         let patch = ItemPatch {
@@ -1539,6 +1561,9 @@ pub async fn batch_items(
         update_item_row(&mut tx, &space_id, &next, ctx.seq, &auth.user_id).await?;
         ctx.activity(&mut tx, action, "item", &next.id, &next.name, summary)
             .await?;
+        if let Some(id) = auto_restock(&mut tx, &ctx, Some(&current), &next).await? {
+            auto.push(id);
+        }
         changed_ids.push(next.id);
     }
     if changed_ids.is_empty() {
@@ -1549,11 +1574,13 @@ pub async fn batch_items(
         }));
     }
     let items = fetch_items_by_ids(&mut tx, &space_id, &changed_ids).await?;
+    let purchases = fetch_purchases_by_ids(&mut tx, &space_id, &auto).await?;
     tx.commit().await?;
     notify_data(&state, &space_id, ctx.seq).await;
     Ok(Json(InventoryMutation {
         seq: ctx.seq,
         items,
+        purchases,
         ..Default::default()
     }))
 }

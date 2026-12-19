@@ -23,7 +23,7 @@ pub enum ToolError {
     Forbidden(String),
     Busy,
     StickyOpen,
-    /// 暂时用不了（如物品收纳需要云端模式、连不上服务端），v3.2.10。
+    /// 暂时用不了（如物品管理需要云端模式、连不上服务端），v3.2.10。
     Unavailable(String),
     Internal(String),
 }
@@ -113,7 +113,7 @@ pub trait Backend: Send + Sync {
     fn sticky_open(&self, id: &str) -> bool;
     /// 写入成功后通知界面刷新。
     fn changed(&self);
-    /// 物品收纳工具（v3.2.10）；测试用的后端没有时为 None。
+    /// 物品管理工具（v3.2.10）；测试用的后端没有时为 None。
     fn inventory(&self) -> Option<&InventoryTools> {
         None
     }
@@ -130,7 +130,7 @@ pub enum Access {
     Delete,
 }
 
-/// 物品收纳的工具都以 `inventory_` 开头，另受访问范围控制（v3.2.10）。
+/// 物品管理的工具都以 `inventory_` 开头，另受访问范围控制（v3.2.10）。
 pub fn is_inventory_tool(name: &str) -> bool {
     name.starts_with("inventory_")
 }
@@ -140,7 +140,7 @@ pub fn is_reading_tool(name: &str) -> bool {
     name.starts_with("reading_")
 }
 
-/// 工具在当前设置下是否可用（读写权限 + 物品收纳 / 阅读成长范围）。
+/// 工具在当前设置下是否可用（读写权限 + 物品管理 / 阅读成长范围）。
 fn tool_allowed(name: &str, access: Access, config: &LocalApiConfig) -> bool {
     access.allowed(config)
         && (!is_inventory_tool(name)
@@ -459,17 +459,17 @@ fn tool_defs() -> Vec<ToolDef> {
             access: Access::Delete,
             schema: || id_schema("循环提醒 ID"),
         },
-        // ---- 物品收纳（v3.2.10，受“物品收纳”访问范围控制） ----
+        // ---- 物品管理（v3.2.10，受“物品管理”访问范围控制） ----
         ToolDef {
             name: "inventory_list_spaces",
-            title: "物品收纳：空间",
+            title: "物品管理：空间",
             description: "列出可访问的收纳空间（个人空间与家庭）：ID、名称、成员数、物品数。其他收纳工具的 spaceId 从这里取。",
             access: Access::Read,
             schema: || object_schema(Map::new(), &[]),
         },
         ToolDef {
             name: "inventory_find",
-            title: "物品收纳：找东西",
+            title: "物品管理：找东西",
             description: "按名称、分类、标签、备注、借给谁以及位置名查找物品，返回每件物品的完整位置（如“主卧 › 衣柜 › 第二层”）。多个词为“且”；#词 只匹配标签。默认查全部可访问的空间，不含已用完 / 已处理的物品。",
             access: Access::Read,
             schema: || {
@@ -489,14 +489,14 @@ fn tool_defs() -> Vec<ToolDef> {
         },
         ToolDef {
             name: "inventory_get_item",
-            title: "物品收纳：物品详情",
+            title: "物品管理：物品详情",
             description: "查看一件物品的全部信息与最近的位置 / 修改记录（谁在什么时候移动或修改过）。photos 列出照片序号与尺寸（不含图片内容）。",
             access: Access::Read,
             schema: || inventory_item_ref_schema(),
         },
         ToolDef {
             name: "inventory_list_locations",
-            title: "物品收纳：位置",
+            title: "物品管理：位置",
             description: "列出某个空间的位置（房间、家具、收纳容器、区域）及完整路径和物品数，用于选择存放位置。",
             access: Access::Read,
             schema: || {
@@ -514,8 +514,8 @@ fn tool_defs() -> Vec<ToolDef> {
         },
         ToolDef {
             name: "inventory_reminders",
-            title: "物品收纳：需关注",
-            description: "列出需关注的物品：已过期或 N 天内到期、保修将到期、库存不足、借出未还（与物品收纳的“提醒”页一致）。",
+            title: "物品管理：需关注",
+            description: "列出需关注的物品：已过期或 N 天内到期、保修将到期、库存不足、借出未还（与物品管理的“提醒”页一致）。",
             access: Access::Read,
             schema: || {
                 object_schema(
@@ -531,8 +531,28 @@ fn tool_defs() -> Vec<ToolDef> {
             },
         },
         ToolDef {
+            name: "inventory_list_purchases",
+            title: "物品管理：采购清单",
+            description: "查看采购清单：待购买（默认）或已入库的采购项，含数量、渠道、希望日期、谁去买、预计 / 实付金额，补货项会给出对应物品与现有数量；summary 给出待购买数、预计合计与本月已花。库存不足的物品（设置了库存提醒）会被自动加入。",
+            access: Access::Read,
+            schema: || {
+                object_schema(
+                    json!({
+                        "spaceId": { "type": "string", "description": "只看这个空间（省略为全部可访问的空间）" },
+                        "status": { "type": "string", "enum": ["pending", "received", "all"], "description": "pending 待购买（默认）、received 已入库（近 400 天）、all 全部" },
+                        "query": { "type": "string", "description": "按名称、渠道、备注筛选" },
+                        "limit": { "type": "integer", "minimum": 1, "maximum": 200, "description": "最多返回几条，默认 50" }
+                    })
+                    .as_object()
+                    .cloned()
+                    .unwrap_or_default(),
+                    &[],
+                )
+            },
+        },
+        ToolDef {
             name: "inventory_create_item",
-            title: "物品收纳：新增物品",
+            title: "物品管理：新增物品",
             description: "在某个空间新增一件物品。位置用 locationPath（如“储藏室/工具箱”）或 locationId；位置不存在时不会自动新建，请先用 inventory_create_location。可用 photos 同时附上照片（本机图片路径或 base64）。家庭空间里的改动家人都能看到，动态里会标注“经本地 AI”。",
             access: Access::Write,
             schema: || {
@@ -551,7 +571,7 @@ fn tool_defs() -> Vec<ToolDef> {
         },
         ToolDef {
             name: "inventory_update_item",
-            title: "物品收纳：修改物品",
+            title: "物品管理：修改物品",
             description: "修改一件物品：只改传了的字段（数量、状态、借出、到期、备注、分类、归属、位置等）；可清除的字段传 null。",
             access: Access::Write,
             schema: || {
@@ -570,7 +590,7 @@ fn tool_defs() -> Vec<ToolDef> {
         },
         ToolDef {
             name: "inventory_move_items",
-            title: "物品收纳：移动物品",
+            title: "物品管理：移动物品",
             description: "把同一空间里的一件或多件物品（最多 50 件）移到另一个位置，或放到“未放置”。",
             access: Access::Write,
             schema: || {
@@ -591,7 +611,7 @@ fn tool_defs() -> Vec<ToolDef> {
         },
         ToolDef {
             name: "inventory_create_location",
-            title: "物品收纳：新建位置",
+            title: "物品管理：新建位置",
             description: "在某个空间新建位置（房间、家具、收纳容器或区域），最多 6 层。省略 kind 时按上级推断：顶层为房间。",
             access: Access::Write,
             schema: || {
@@ -614,7 +634,7 @@ fn tool_defs() -> Vec<ToolDef> {
         },
         ToolDef {
             name: "inventory_add_photos",
-            title: "物品收纳：添加照片",
+            title: "物品管理：添加照片",
             description: "给一件物品添加照片（每件最多 6 张）。图片用本机文件路径（推荐，如 C:\\Users\\me\\Pictures\\a.jpg）或 base64；支持 JPEG、PNG、WebP、GIF、BMP，会自动摆正方向、压缩到长边 1280 像素并生成缩略图。",
             access: Access::Write,
             schema: || {
@@ -635,7 +655,7 @@ fn tool_defs() -> Vec<ToolDef> {
         },
         ToolDef {
             name: "inventory_remove_photos",
-            title: "物品收纳：删除照片",
+            title: "物品管理：删除照片",
             description: "删除物品的部分或全部照片。序号见 inventory_get_item 返回的 photos（从 1 开始）。",
             access: Access::Write,
             schema: || {
@@ -655,15 +675,111 @@ fn tool_defs() -> Vec<ToolDef> {
             },
         },
         ToolDef {
+            name: "inventory_add_purchase",
+            title: "物品管理：加入采购",
+            description: "把要买的东西加入某个空间的采购清单。给已有物品补货时传 itemId（单位、分类、预计单价按物品填好）；只给 name 且与已有物品同名时自动关联为补货（linkExisting: false 可关闭）。这件物品已在清单里时不重复添加。",
+            access: Access::Write,
+            schema: || {
+                object_schema(
+                    with(
+                        inventory_tools::purchase_field_schema(),
+                        json!({
+                            "spaceId": { "type": "string", "description": "空间 ID" },
+                            "itemId": { "type": "string", "description": "补货：要补的物品 ID（来自 inventory_find / inventory_reminders）" },
+                            "linkExisting": { "type": "boolean", "description": "名称与已有物品相同时自动关联补货，默认 true" },
+                            "requestId": { "type": "string", "description": REQUEST_ID }
+                        }),
+                    ),
+                    &["spaceId"],
+                )
+            },
+        },
+        ToolDef {
+            name: "inventory_update_purchase",
+            title: "物品管理：修改采购",
+            description: "修改一个采购项，只改传了的字段；可清除的字段传 null。已入库的只能改 paidAmount（实付合计）、purchaseDate、channel、note。",
+            access: Access::Write,
+            schema: || {
+                object_schema(
+                    with(
+                        inventory_tools::purchase_field_schema(),
+                        json!({
+                            "spaceId": { "type": "string", "description": "空间 ID" },
+                            "id": { "type": "string", "description": "采购项 ID" },
+                            "itemId": { "type": ["string", "null"], "description": "改为给这件物品补货；null 取消关联" },
+                            "paidAmount": { "type": ["number", "null"], "description": "实付合计（元，只对已入库的有效）" },
+                            "purchaseDate": { "type": "string", "description": "购买日期 YYYY-MM-DD（只对已入库的有效）" },
+                            "expectedUpdatedAt": { "type": "string", "description": EXPECTED }
+                        }),
+                    ),
+                    &["spaceId", "id"],
+                )
+            },
+        },
+        ToolDef {
+            name: "inventory_receive_purchases",
+            title: "物品管理：采购入库",
+            description: "把买到的采购项入库（一次最多 200 项）：补货的数量加到原物品上并更新购买日期与单价，其余新建物品。每项可给实际数量、实付合计、保质期与放到哪里（省略为默认：补货放原处，新物品放计划位置）。返回的 unplaced 是还没有位置的物品，可问用户后用 inventory_move_items 放好。",
+            access: Access::Write,
+            schema: || {
+                object_schema(
+                    json!({
+                        "spaceId": { "type": "string", "description": "空间 ID" },
+                        "purchaseDate": { "type": "string", "description": "购买日期 YYYY-MM-DD，省略为今天" },
+                        "ids": { "type": "array", "items": { "type": "string" }, "description": "按计划数量入库的采购项 ID（与 entries 二选一）" },
+                        "entries": {
+                            "type": "array",
+                            "description": "逐项入库",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "id": { "type": "string", "description": "采购项 ID" },
+                                    "quantity": { "type": "number", "exclusiveMinimum": 0, "description": "实际买到的数量，省略为计划数量" },
+                                    "paidAmount": { "type": "number", "minimum": 0, "description": "这一项的实付合计（元）" },
+                                    "expireDate": { "type": "string", "description": "保质期 / 有效期 YYYY-MM-DD" },
+                                    "locationId": { "type": "string", "description": "放到的位置 ID" },
+                                    "locationPath": { "type": "string", "description": "放到的位置路径，如“厨房 › 冰箱”" },
+                                    "unplaced": { "type": "boolean", "description": "true 表示先放“未放置”" }
+                                },
+                                "required": ["id"]
+                            }
+                        }
+                    })
+                    .as_object()
+                    .cloned()
+                    .unwrap_or_default(),
+                    &["spaceId"],
+                )
+            },
+        },
+        ToolDef {
             name: "inventory_delete_items",
-            title: "物品收纳：删除物品",
-            description: "删除物品（移到回收站，30 天内可在物品收纳里恢复）。删除前请先向用户确认。",
+            title: "物品管理：删除物品",
+            description: "删除物品（移到回收站，30 天内可在物品管理里恢复）。删除前请先向用户确认。",
             access: Access::Delete,
             schema: || {
                 object_schema(
                     json!({
                         "spaceId": { "type": "string", "description": "空间 ID" },
                         "ids": { "type": "array", "items": { "type": "string" }, "description": "物品 ID 列表（最多 50 件）" }
+                    })
+                    .as_object()
+                    .cloned()
+                    .unwrap_or_default(),
+                    &["spaceId", "ids"],
+                )
+            },
+        },
+        ToolDef {
+            name: "inventory_delete_purchases",
+            title: "物品管理：删除采购",
+            description: "从采购清单删除采购项（不进回收站；已入库的物品不受影响）。删除前请先向用户确认。",
+            access: Access::Delete,
+            schema: || {
+                object_schema(
+                    json!({
+                        "spaceId": { "type": "string", "description": "空间 ID" },
+                        "ids": { "type": "array", "items": { "type": "string" }, "description": "采购项 ID 列表（最多 50 个）" }
                     })
                     .as_object()
                     .cloned()
@@ -1013,7 +1129,7 @@ impl Dispatcher {
         if is_inventory_tool(name) && config.inventory_scope == crate::models::InventoryScope::None
         {
             return Err(ToolError::Forbidden(
-                "已在“设置 → AI 与本地接口”中关闭了物品收纳的访问".to_string(),
+                "已在“设置 → AI 与本地接口”中关闭了物品管理的访问".to_string(),
             ));
         }
         if is_reading_tool(name) && config.reading_scope == crate::models::ReadingScope::None {
@@ -1044,7 +1160,7 @@ impl Dispatcher {
         let result = if is_inventory_tool(name) {
             self.backend
                 .inventory()
-                .ok_or_else(|| ToolError::Unavailable("物品收纳暂不可用".to_string()))?
+                .ok_or_else(|| ToolError::Unavailable("物品管理暂不可用".to_string()))?
                 .run(config.inventory_scope, name, &args)?
         } else if is_reading_tool(name) {
             self.backend
@@ -1850,7 +1966,7 @@ pub(crate) mod tests {
 
     #[test]
     fn definitions_follow_permissions() {
-        // 默认不开放物品收纳：不列出 inventory_ 工具。
+        // 默认不开放物品管理：不列出 inventory_ 工具。
         let default = definitions(&config());
         assert!(default.iter().all(|t| {
             let name = t["name"].as_str().unwrap();
@@ -1895,7 +2011,7 @@ pub(crate) mod tests {
                 .iter()
                 .filter(|t| t["name"].as_str().unwrap().starts_with("inventory_"))
                 .count(),
-            5
+            6
         );
         let read_only = definitions(&LocalApiConfig {
             allow_write: false,

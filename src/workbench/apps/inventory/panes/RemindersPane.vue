@@ -41,13 +41,26 @@
             <h2>库存不足</h2>
             <span class="chip is-warning">{{ groups.lowStock.length }}</span>
             <span class="inv-spacer"></span>
-            <button type="button" class="button inv-sm" :disabled="!shopping.length" @click="makeShoppingList">生成购物清单（{{ shopping.length }}）</button>
+            <button v-if="purchase" type="button" class="button inv-sm" :disabled="readonly || !restock.length" @click="addToPurchase">
+              加入采购清单（{{ restock.length }}）
+            </button>
+            <button v-else type="button" class="button inv-sm" :disabled="!shopping.length" @click="makeShoppingList">生成购物清单（{{ shopping.length }}）</button>
           </div>
           <ReminderRow v-for="entry in groups.lowStock" :key="entry.item.id" :entry="entry" hide-todo>
             <template #lead>
-              <input type="checkbox" :checked="!unchecked.includes(entry.item.id)" :aria-label="`${entry.item.name} 加入购物清单`" @change="toggle(entry.item.id)" />
+              <input
+                v-if="!(purchase && inPurchase(entry.item.id))"
+                type="checkbox"
+                :checked="!unchecked.includes(entry.item.id)"
+                :aria-label="`${entry.item.name} 加入${purchase ? '采购清单' : '购物清单'}`"
+                @change="toggle(entry.item.id)"
+              />
+              <span v-else class="inv-check-placeholder" aria-hidden="true"></span>
             </template>
             <template #actions>
+              <button v-if="purchase && inPurchase(entry.item.id)" type="button" class="chip is-success inv-chip-btn" title="查看采购清单" @click="goto('purchases')">
+                已在采购清单
+              </button>
               <div class="inv-stepper is-small">
                 <button type="button" aria-label="减一" :disabled="readonly || entry.item.quantity < 1" @click="step(entry.item.id, entry.item.quantity, -1)"><Ico :d="UI_ICONS.minus" :size="12" /></button>
                 <span>{{ formatQuantity(entry.item.quantity) }}</span>
@@ -65,7 +78,7 @@
           </ReminderRow>
         </section>
         <p class="inv-faint inv-reminder-note">
-          “加入待办”写入你自己的待办（标签 <span class="chip">收纳</span>，截止 = 那一天 17:30）；同一物品同一日期只会生成一条，多台设备也不会重复。
+          “加入待办”写入你自己的待办（标签 <span class="chip">物品</span>，截止 = 那一天 17:30）；同一物品同一日期只会生成一条，多台设备也不会重复。
         </p>
       </div>
     </div>
@@ -82,7 +95,8 @@ import { openStickyNote, inventory } from "../../../sdk";
 import { UI_ICONS } from "../icons";
 import { formatQuantity, shoppingList, SOON_DAYS, todayString } from "../logic";
 import { errorText, useInventoryStore } from "../store";
-import { derived, run, toast } from "../view";
+import { restockCandidates } from "../purchase";
+import { addRestock, derived, goto, run, toast } from "../view";
 import Ico from "../components/Ico.vue";
 import ReminderRow from "../components/ReminderRow.vue";
 
@@ -105,6 +119,17 @@ const tabs = computed(() => [
 const show = (kind: Filter) => filter.value === "all" || filter.value === kind;
 
 const shopping = computed(() => groups.value.lowStock.map(e => e.item).filter(item => !unchecked.value.includes(item.id)));
+
+/** 服务端支持采购时，库存不足的物品改为加入采购清单（v3.2.24）。 */
+const purchase = derived.purchaseEnabled;
+const inPurchase = (id: string) => derived.pendingItems.value.has(id);
+const restock = computed(() =>
+  restockCandidates(
+    groups.value.lowStock.map(e => e.item),
+    store.purchases.value
+  ).filter(item => !unchecked.value.includes(item.id))
+);
+const addToPurchase = () => void addRestock(restock.value);
 
 const toggle = (id: string) => {
   unchecked.value = unchecked.value.includes(id) ? unchecked.value.filter(v => v !== id) : [...unchecked.value, id];

@@ -77,6 +77,21 @@
       </div>
       <p v-if="item.note" class="inv-note">{{ item.note }}</p>
 
+      <div v-if="pendingPurchase || purchases.length" class="inv-history">
+        <span class="inv-faint">采购记录</span>
+        <button v-if="pendingPurchase" type="button" class="inv-buy-mini is-pending" @click="openPurchaseEditor(pendingPurchase)">
+          <Ico :d="UI_ICONS.cart" :size="14" />
+          <span>待购买 ×{{ formatQuantity(pendingPurchase.quantity) }}{{ pendingPurchase.unit }}{{ pendingPurchase.channel ? ` · ${pendingPurchase.channel}` : "" }}</span>
+        </button>
+        <div v-for="p in purchases.slice(0, 6)" :key="p.id" class="inv-buy-mini">
+          <Ico :d="UI_ICONS.check" :size="14" />
+          <span>{{ p.purchaseDate }} ×{{ formatQuantity(p.receivedQuantity ?? p.quantity) }}{{ p.unit }}{{ p.channel ? ` · ${p.channel}` : "" }}</span>
+          <span class="inv-spacer"></span>
+          <span class="inv-faint">{{ p.paidAmount === null ? "" : moneyText(p.paidAmount) }}</span>
+        </div>
+        <span v-if="avgPrice !== null" class="inv-faint">平均单价 {{ moneyText(avgPrice) }}（共 {{ purchases.length }} 次）</span>
+      </div>
+
       <div class="inv-history">
         <span class="inv-faint">位置与修改记录</span>
         <div v-for="entry in history" :key="entry.id" class="inv-history-row">
@@ -93,6 +108,17 @@
       <button type="button" class="button secondary" :disabled="readonly" @click="openEditor(item)"><Ico :d="UI_ICONS.edit" />编辑</button>
       <button type="button" class="button secondary" :disabled="!todoEntry" :title="todoEntry ? '' : '设置了到期日、保修、借出或库存提醒后可加入待办'" @click="todoEntry && addTodo(todoEntry)">
         <Ico :d="UI_ICONS.todo" />加入待办
+      </button>
+      <button
+        v-if="derived.purchaseEnabled.value && item.status !== 'disposed'"
+        type="button"
+        class="button secondary"
+        :disabled="readonly"
+        :aria-label="pendingPurchase ? '采购中' : '加入采购'"
+        :title="pendingPurchase ? '已在采购清单，点击查看' : '加入采购清单（补货）'"
+        @click="pendingPurchase ? goto('purchases') : addRestock([item])"
+      >
+        <Ico :d="UI_ICONS.cart" />{{ pendingPurchase ? "采购中" : "采购" }}
       </button>
       <button type="button" class="button ghost is-danger inv-icon-btn" aria-label="删除" :disabled="readonly" @click="remove"><Ico :d="UI_ICONS.trash" /></button>
     </div>
@@ -113,9 +139,11 @@ import {
   todayString,
   UNPLACED
 } from "../logic";
+import { itemHistory, moneyText } from "../purchase";
 import { errorText, useInventoryStore } from "../store";
 import type { InventoryActivity, ItemDraft } from "../types";
 import {
+  addRestock,
   addTodo,
   browse,
   categoryName,
@@ -124,6 +152,8 @@ import {
   openEditor,
   openMover,
   openPhotos,
+  openPurchaseEditor,
+  goto,
   ownerName,
   run,
   toast,
@@ -139,7 +169,8 @@ const ACTION_LABELS: Record<string, string> = {
   "item.delete": "删除",
   "item.restore": "恢复",
   "item.transfer_in": "移入",
-  "item.transfer_out": "移出"
+  "item.transfer_out": "移出",
+  "item.purchase": "采购入库"
 };
 
 const store = useInventoryStore();
@@ -162,6 +193,19 @@ const statusTone = computed(() => {
     default:
       return "";
   }
+});
+
+/** 采购（v3.2.24）：待购买的那一项与已入库的记录。 */
+const pendingPurchase = computed(() =>
+  item.value ? (derived.pendingPurchases.value.find(p => p.itemId === item.value!.id) ?? null) : null
+);
+const purchases = computed(() => (item.value ? itemHistory(store.purchases.value, item.value.id) : []));
+const avgPrice = computed(() => {
+  const priced = purchases.value.filter(p => p.paidAmount !== null && (p.receivedQuantity ?? p.quantity) > 0);
+  if (priced.length < 2) return null;
+  const paid = priced.reduce((sum, p) => sum + (p.paidAmount ?? 0), 0);
+  const quantity = priced.reduce((sum, p) => sum + (p.receivedQuantity ?? p.quantity), 0);
+  return quantity > 0 ? paid / quantity : null;
 });
 
 /** 这件物品当前最该提醒的一条（加入待办用）。 */

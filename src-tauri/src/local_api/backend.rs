@@ -190,12 +190,12 @@ const PHOTO_TIMEOUT: Duration = Duration::from_secs(90);
 /// 服务端是否支持收纳的检查结果缓存多久。
 const HEALTH_TTL: Duration = Duration::from_secs(5 * 60);
 
-/// 物品收纳工具访问云端的方式：与界面同一条通道（`CloudSyncService::inventory_api`），
+/// 物品管理工具访问云端的方式：与界面同一条通道（`CloudSyncService::inventory_api`），
 /// 带 `X-Client-Source: local-api`（v3.2.10）。
 struct TauriRemote {
     app: AppHandle,
-    /// (账号, 服务端是否支持, 检查时间)
-    health: Mutex<Option<(String, bool, Instant)>>,
+    /// (账号, 服务端是否支持, 是否支持采购, 检查时间)
+    health: Mutex<Option<(String, bool, bool, Instant)>>,
 }
 
 impl Remote for TauriRemote {
@@ -215,9 +215,9 @@ impl Remote for TauriRemote {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone()
-            .filter(|(user, _, at)| *user == user_id && at.elapsed() < HEALTH_TTL);
-        let supported = match cached {
-            Some((_, supported, _)) => supported,
+            .filter(|(user, _, _, at)| *user == user_id && at.elapsed() < HEALTH_TTL);
+        let (supported, purchase) = match cached {
+            Some((_, supported, purchase, _)) => (supported, purchase),
             None => {
                 let sync = state.sync.clone();
                 let result = wait(async move {
@@ -225,18 +225,22 @@ impl Remote for TauriRemote {
                 });
                 match result {
                     Ok(Ok(status)) if status.online => {
+                        let purchase = status.features.iter().any(|f| {
+                            f == task_reminder_core::inventory::INVENTORY_FEATURE_PURCHASE
+                        });
                         *self.health.lock().unwrap_or_else(|e| e.into_inner()) =
-                            Some((user_id.clone(), status.supported, Instant::now()));
-                        status.supported
+                            Some((user_id.clone(), status.supported, purchase, Instant::now()));
+                        (status.supported, purchase)
                     }
                     // 连不上时先按支持处理，由后续请求报“离线”并用镜像回答。
-                    _ => true,
+                    _ => (true, true),
                 }
             }
         };
         RemoteStatus {
             cloud,
             supported,
+            purchase,
             user_id,
         }
     }
@@ -328,6 +332,8 @@ impl ReadingRemote for TauriReadingRemote {
         RemoteStatus {
             cloud: true,
             supported,
+            // 阅读不用这一项。
+            purchase: false,
             user_id,
         }
     }

@@ -29,7 +29,7 @@
 </template>
 
 <script setup lang="ts">
-// 图片查看器：缩放、拖动、前后切换、复制与另存（v3.2.11 起用于聊天，v3.2.16 起与物品收纳共用）。
+// 图片查看器：缩放、拖动、前后切换、复制与另存（v3.2.11 起用于聊天，v3.2.16 起与物品管理共用）。
 // 不关心图片从哪里来，地址、复制与另存都由调用方给出。
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { errorMessage } from "../format";

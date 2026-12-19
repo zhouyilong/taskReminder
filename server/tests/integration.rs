@@ -69,7 +69,7 @@ async fn setup_test_app() -> Option<TestApp> {
         .execute(&pool)
         .await
         .unwrap();
-    // 物品收纳（v3.2.9）：空间与成员、物品等级联删除；照片记录单独清空。
+    // 物品管理（v3.2.9）：空间与成员、物品等级联删除；照片记录单独清空。
     for sql in [
         "DELETE FROM inventory_spaces",
         "DELETE FROM inventory_files",
