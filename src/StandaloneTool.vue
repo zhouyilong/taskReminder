@@ -51,8 +51,11 @@ onMounted(() => {
   white-space: nowrap;
 }
 
+/* 与工作台标签内的 .wb-app-host 一致用纵向 flex，子应用根节点的 flex: 1 才能撑满窗口高度。 */
 .standalone-tool-body {
+  display: flex;
   flex: 1;
+  flex-direction: column;
   min-height: 0;
   box-sizing: border-box;
   overflow: auto;
