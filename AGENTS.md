@@ -18,7 +18,7 @@
   - `MarkdownNoteEditor.vue` 有 200ms 防抖，提交前必须先调 `flush()`。
   - 循环提醒新建与编辑共用 `RecurringEditModal`；`RecurringMoreFields.vue` 的可用项须与 `recurring.ts::recurringMoreOptions` 一致。
   - 聊天界面的按钮用图标按钮 `.chat-icon-btn`（`is-active` / `is-small`），图标放 `src/chatIcons.ts`，名称写在 `title` 与 `aria-label`（v3.2.22）。
-  - 选日期 / 时间一律用 `DateTimeInput.vue`；图片预览一律用 `ImageViewer.vue`（地址与操作由调用方给）；新的聊天开关都加在 `ChatSettingsModal.vue`。
+  - 选日期时间（`datetime-local`）或只选时间（`time`）用 `DateTimeInput.vue`，只选日期用 `<input class="input" type="date">`；图片预览一律用 `ImageViewer.vue`（地址与操作由调用方给）；新的聊天开关都加在 `ChatSettingsModal.vue`。
   - 只读 Markdown（如版本说明）用 `MarkdownView.vue`，不用 `v-html`；“更新日志”由 `src/changelog.ts` 在构建时打包 `docs/release-notes/v*.md`。
 - 与后台共用的 `src/emoji.ts`、`src/qrLogin.ts`，以及工作台图标库 `src/workbench/icons.ts`（后台经 `admin-web/src/utils/workbenchIcons.ts` 复用），都不得引用 Tauri 或桌面端其他模块。
 - 工作台子应用在 `src/workbench/apps/<key>/`（`XxxApp.vue` + `logic.ts` + 单测），各有类名前缀（共用样式 `wba-*`，微盘 `drv-*`，阅读 `rd-*`，收纳 `inv-*`）；微盘的 `DriveBrowser` 由工作台、聊天侧栏与选择弹窗共用。阅读成长的计划进度、连续天数、默认周期与 Rust `local_api/reading_query.rs` 共用 `src/workbench/apps/reading/testdata/progress-cases.json`。
@@ -85,7 +85,7 @@
 - **旧客户端兼容**：`UserInfo.role` / `AdminUserSummary.role` 只输出 `admin` 或 `user`（`permissions::legacy_role`），真实角色走新增的 `roleKey`/`roleName`/`permissions` 字段；`PATCH /admin/users/{id}` 的旧字段 `role` 仅在与旧映射值不同时生效；`GET /admin/users` 不带 `page` 时保持返回数组。**不要给 `UserRole` 增加新变体**（旧客户端会反序列化失败）。
 - **后台写业务数据**（`routes/data.rs`）必须与同步一致：先 `SELECT sync_seq ... FOR UPDATE` 锁账号，每行分配新 `server_seq`，提交后 SSE 通知（`device_id = "web-admin"`）；`updated_at = max(业务时区当前时间, 现有比较时间 + 1 秒)`（`next_updated_at`，时区来自 `BUSINESS_TIMEZONE`）；编辑带 `expectedUpdatedAt` 乐观并发（不一致 409）；删除只写墓碑，永久删除写 `EXPIRED_TOMBSTONE_TIME`。行读写复用 `routes/sync.rs` 的 `fetch_existing_*` / `upsert_*_batch`。循环提醒只允许改描述、标签、暂停，不改重复规则与 `next_trigger`。
 - **审计**：后台写操作、数据查看（同一操作者对同一账号 30 分钟合并一条）与导出、后台登录（设备 ID 前缀 `web-console-`）与登录失败锁定均写 `audit_logs`（`audit::record`，失败只记日志不影响业务）；保留期 `AUDIT_RETENTION_DAYS`。
-- **新增服务端环境变量**：`REFRESH_TOKEN_REUSE_GRACE_HOURS`（默认 24，v3.2.3）、`ADMIN_DATA_ACCESS_ENABLED`（默认 `true`）、`BUSINESS_TIMEZONE`（默认 `Asia/Shanghai`）、`AUDIT_RETENTION_DAYS`（默认 180）、`TRUST_PROXY_HEADERS`（默认 `false`，仅经可信代理访问时开启）。集成测试构造 `ServerConfig` 时需补齐这些字段，构造状态用 `AppState::new`。
+- **环境变量**：`REFRESH_TOKEN_REUSE_GRACE_HOURS`（默认 24，v3.2.3）、`ADMIN_DATA_ACCESS_ENABLED`（默认 `true`）、`BUSINESS_TIMEZONE`（默认 `Asia/Shanghai`）、`AUDIT_RETENTION_DAYS`（默认 180）、`TRUST_PROXY_HEADERS`（默认 `false`，仅经可信代理访问时开启）。集成测试构造 `ServerConfig` 时需补齐这些字段，构造状态用 `AppState::new`。
 
 ### 0.1 扫码登录（v3.2.7）
 - **谁来扫**：已登录的手机 App（独立项目）扫桌面端登录框或后台登录页上的二维码并在手机上确认；对接说明以 `docs/guide/qr-login-mobile.md` 为准，改接口时同步更新。
@@ -136,7 +136,7 @@
 - **左上角全局状态区**：`buildModeBadge` 统一生成徽标（合并进度 > 同步中 > 连接状态）；同步动效由 `useCloud` 的 `syncIndicator` 驱动（后端 `syncing` 状态或前端手动同步，最短展示 800ms），不要在各入口单独做同步动效。点击徽标的动作由 `ModeBadgeView.action` 决定（云端已连接时立即同步，本地模式与需要登录时打开设置，离线时立即重连）。新版本提示只在标题栏版本号处（`src/update.ts` 的 `buildVersionBadge`），不使用全局横幅。
 - **离线自动恢复（v3.2.4）**：`sync_now_async` 失败（非认证错误）后经 `schedule_sync_retry` 退避重试（5、10、20、40、60 秒），成功即复位；SSE 读流 45 秒（`SSE_IDLE_TIMEOUT`，v3.2.5 起，服务端心跳 20 秒）无数据判定断线；重连退避 2–15 秒，等待可被 `reconnect_notify` 唤醒；`spawn_wake_watcher` 发现墙上时间跳变（休眠唤醒）时 `reconnect_now(true)` 重建连接。被新连接取代的旧 SSE 循环不得再改状态（先比对 `sse_generation`）。前端网络恢复 / 窗口激活时调 `cloud_reconnect(force=false)`（只在离线时生效），离线时点徽标是“立即重连”（`ModeBadgeAction = "reconnect"`）；`CloudStatus.retryAt` 为下次自动重连的 Unix 毫秒。
 - **刷新令牌（v3.2.3）**：服务端每次刷新都轮换令牌，客户端一律经 `cloud/token.rs` 的 `TokenManager`：同一时间只刷新一次（排队者拿到锁后先看缓存）、刷新在独立任务里完成（调用方被取消也会保存新令牌）、被拒时只在本地令牌仍是发出去那枚时才清空并写 `settings.cloud_auth_lost_reason`。收到 401 后用 `refresh_token_after_rejected(被拒的访问令牌)`，不要自己发 `/auth/refresh`。退出前推送（`push_before_exit`）只用缓存中的访问令牌，不刷新。服务端 `user_sessions.previous_refresh_token_hash` 在新令牌被使用前、`REFRESH_TOKEN_REUSE_GRACE_HOURS`（默认 24，0 关闭）内仍可换取一次。`load_refresh_token` 读取凭据库失败时返回错误（按离线重试），不要当成未登录。
-- **网络代理与 HTTP 客户端（v3.2.5）**：所有客户端经 `http.rs` 构建；本机设置 `settings.network_proxy_mode`（`none` 直连，默认 / `system` 跟随系统）在启动时先于任何客户端经 `http::set_proxy_mode` 生效。reqwest 只在**构建时**读取系统代理（环境变量、Windows 注册表手动代理，不支持 PAC），云端服务的客户端是 `http::SharedClient`，SSE 断线、`reconnect_now(force)`、改代理设置时 `rebuild_clients()` 重建；不要再把 `reqwest::Client` 长期存起来。SSE 读流循环中触发的同步一律 `spawn_event_sync()`（`Coalescer` 合并），不要在读流里 `await` 同步。
+- **网络代理与 HTTP 客户端（v3.2.5）**：所有客户端经 `http.rs` 构建；本机设置 `settings.network_proxy_mode`（`none` 直连，默认 / `system` 跟随系统）在启动时先于任何客户端经 `http::set_proxy_mode` 生效。reqwest 只在**构建时**读取系统代理（环境变量、Windows 注册表手动代理，不支持 PAC），云端服务的客户端是 `http::SharedClient`，SSE 断线、`reconnect_now(force)`、改代理设置时 `rebuild_clients()` 重建；不要把 `reqwest::Client` 长期存起来。SSE 读流循环中触发的同步一律 `spawn_event_sync()`（`Coalescer` 合并），不要在读流里 `await` 同步。
 - **凭据存放（`secrets.rs`）**：云端 Refresh Token 在 Windows 上存系统凭据管理器（服务名 `TaskReminderApp`，开发构建 `TaskReminderApp-dev`，条目名 `{设备 ID}:cloud_refresh_token`），`settings.secret_storage` 记为 `keyring`；其他平台或写入失败时回退至本地数据库（`db`）。测试中的 `DbManager::new` 不访问系统凭据库，需要时用 `DbManager::with_secret_store` 注入 `secrets::MemoryStore`。
 
 ### 2. 提醒调度、循环规则与节假日
@@ -158,7 +158,7 @@
 - **法定节假日数据**：`src-tauri/data/holidays-cn.json` 同时作为客户端在线拉取源（jsDelivr / GitHub raw），**只允许追加新年份**；已有年份更正须在提交信息或 PR 标题含 `holidays-correction`，否则 CI `holidays` 任务失败。依赖节假日的模式（`WORKDAY`、`MONTHLY_LAST_WORKDAY`）在更新后经 `refreshed_workday_trigger` 重算。
 - **时间唯一入口**：全仓统一使用 `time::now()` / `time::now_string()` 及 `time.rs` 格式化函数，禁止在其他模块直接调用 `Local::now()`；测试中用 `time::fix_now(...)` 固定时间。
 
-### 3. 桌面便签与待办清单便签
+### 3. 桌面便签与便签集合
 - **窗口 URL 与 Linux 兼容**：所有 Tauri 窗口一律使用 `WebviewUrl::App(...)`，不要在开发模式使用 External URL（Linux WebKitGTK 会拒绝远程源 `invoke`）。Linux 下关闭便签透明并通过初始化脚本注入数据（样式挂在 `html.sticky-note-mode.is-linux`）。
 - **贴边吸附（Windows）**：便签 `maximizable(false)`；`windows/sticky.rs` 的 `snap::install` 在 `WM_SYSCOMMAND` / `SC_MOVE` 前临时去掉 `WS_THICKFRAME | WS_MAXIMIZEBOX` 以屏蔽 Aero Snap。**禁止在窗口子类过程里直接调用 Tauri 窗口 API**，必须派发到后台线程；子类只在主线程挂载。
 - **摆放、锚定与尺寸**：
@@ -221,7 +221,7 @@
 - **回顾**：偏好与“已看过”存本机 `settings.review_prefs` / `review_state`；弹出哪一张由前端 `review.ts::pendingReview` 决定（上周 > 下班今日 > 昨日），后端 `review.rs` 只在下班时间到点显示主窗口并发 `review-due`。周回顾看过时同时记下昨天，同一天不再弹昨日回顾；没有内容时直接记为看过。
 
 ### 7. 本地接口与 MCP（v3.2.3）
-- **功能改动要同步（容易漏）**：新增或修改待办、记事便签、循环提醒（含 `repeat_options` 规则键）、物品管理（含采购）、阅读成长的字段或行为时，同一次改动里检查 `local_api/`：工具参数（`tools.rs` 的 `task_fields` / `recurring_fields` 等）、写入（`merge_repeat_options`、`backend.rs`）、输出（`query.rs` 的 `task_json` / `recurring_json`）、日程预估（`recurring_occurrences` 须与 `ReminderScheduler` 的弹出规则一致）、工具说明与 `MCP_INSTRUCTIONS`；有意不提供的在需求文档中写明原因。记事便签（v3.2.5）与日程中的提前 / 临时提醒都曾因此落后，事后才补齐。
+- **功能改动要同步（容易漏）**：新增或修改待办、记事便签、循环提醒（含 `repeat_options` 规则键）、物品管理（含采购）、阅读成长的字段或行为时，同一次改动里检查 `local_api/`：工具参数（`tools.rs` 的 `task_fields` / `recurring_fields` 等）、写入（`merge_repeat_options`、`backend.rs`）、输出（`query.rs` 的 `task_json` / `recurring_json`）、日程预估（`recurring_occurrences` 须与 `ReminderScheduler` 的弹出规则一致）、工具说明与 `MCP_INSTRUCTIONS`；有意不提供的在需求文档中写明原因。
 - **安全边界**：默认关闭，只绑定 `127.0.0.1`；`http::guard` 校验 `Host`（`127.0.0.1:端口` / `localhost:端口`）、拒绝任何带 `Origin` 的请求（防网页与 DNS 重绑定）、Bearer 令牌常量时间比较、每分钟认证失败超过 10 次返回 429；请求体上限 1 MiB（MCP 与照片接口 `MAX_PHOTO_BODY_BYTES` 48 MiB，v3.2.12）。健康接口 `/api/v1/health` 不要令牌。
 - **写入路径**：工具一律经 `backend.rs` 调用界面所用的 Tauri 命令（`app.state::<AppState>()`），不要直接写库；写入成功后 `Backend::changed` 广播 `data-updated` 并刷新托盘。工具在 `spawn_blocking` 中执行。合并中（`is_merging`）写入返回 `busy`；便签窗口打开时不改正文（`sticky_open`）。
 - **工具与权限**：新增工具在 `tools.rs::tool_defs` 登记访问级别（`Read` / `Write` / `Delete`），`tools/list` 只列出当前权限允许的；“允许删除”依赖“允许修改”。修改类工具支持 `expectedUpdatedAt`（REST 用 `If-Match`），新建支持 `requestId`（REST 用 `Idempotency-Key`，内存缓存 10 分钟）。
@@ -247,5 +247,5 @@
 
 - **前端单测**：Vitest（`pnpm test`），纯函数逻辑优先抽到 `src/*.ts` 配同名 `*.spec.ts`；前端改动至少执行 `pnpm build` 与 `pnpm test`。
 - **端到端测试**：Playwright（`pnpm e2e`），使用 `e2e/tauri-mock.js` 模拟 Tauri 运行时（新增前端依赖的后端命令时同步补进 mock）；只断言 DOM 与 `invoke` 参数，切换异步 Tab 后先用 `openTab` 等待 `.section-title` 变更。
-- **Rust 测试与检查**：提交前执行 `cargo fmt`、`cargo clippy --all-targets -- -D warnings` 与 `cargo test`（客户端在 `src-tauri/`，服务端在根目录 `--workspace`）；Linux 构建对 `src-tauri/gen/schemas/` 的无关改动不要提交。
+- **Rust 测试与检查**：提交前执行 `cargo fmt`、`cargo clippy --all-targets -- -D warnings` 与 `cargo test`（客户端在 `src-tauri/`，服务端在根目录 `--workspace`）；在 Linux 或 macOS 上构建会改动 `src-tauri/gen/schemas/`，这些无关改动不要提交。
 - **提交规范**：提交信息使用简短中文祈使句（如 `feat: 新增更新包管理弹窗`、`fix: 修复提醒弹窗缩放定位`）；PR 附简要摘要、测试步骤与 UI 变更截图。
