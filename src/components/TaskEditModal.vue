@@ -320,12 +320,12 @@ const remove = () => {
 .lead-chip {
   height: 30px;
   padding: 0 10px;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   border: 1px solid var(--border-strong);
   background: var(--bg-input);
   color: var(--text-muted);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--font-meta);
   font-weight: 600;
   cursor: pointer;
   transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
@@ -338,7 +338,7 @@ const remove = () => {
 }
 
 .lead-chip.is-active {
-  border-color: var(--primary-border);
+  border-color: transparent;
   background: var(--primary-soft);
   color: var(--primary-text);
 }

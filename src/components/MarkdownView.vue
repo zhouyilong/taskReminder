@@ -139,12 +139,12 @@ export default defineComponent({
   line-height: 1.4;
 }
 
-.markdown-view h1.markdown-heading { font-size: 16px; }
-.markdown-view h2.markdown-heading { font-size: 14.5px; }
-.markdown-view h3.markdown-heading { font-size: 13.5px; }
+.markdown-view h1.markdown-heading { font-size: var(--font-title); }
+.markdown-view h2.markdown-heading { font-size: var(--font-lead); }
+.markdown-view h3.markdown-heading { font-size: var(--font-body); }
 .markdown-view h4.markdown-heading,
 .markdown-view h5.markdown-heading,
-.markdown-view h6.markdown-heading { font-size: 13px; }
+.markdown-view h6.markdown-heading { font-size: var(--font-body); }
 
 .markdown-view ul,
 .markdown-view ol {
@@ -197,10 +197,10 @@ export default defineComponent({
 .markdown-view .markdown-code,
 .markdown-view .markdown-codeblock {
   font-family: ui-monospace, "Cascadia Mono", Consolas, Menlo, monospace;
-  font-size: 12px;
+  font-size: var(--font-meta);
   background: var(--bg-muted);
   border: 1px solid var(--border);
-  border-radius: 5px;
+  border-radius: var(--radius-mini);
 }
 
 .markdown-view .markdown-code {
@@ -238,7 +238,7 @@ export default defineComponent({
 
 .markdown-view table {
   border-collapse: collapse;
-  font-size: 12.5px;
+  font-size: var(--font-meta);
 }
 
 .markdown-view th,

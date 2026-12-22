@@ -67,9 +67,10 @@
 
 - **代码格式**：`.vue` / `.ts` / `.css` 使用 2 空格缩进；Vue 组件用 `PascalCase`；TS 变量/函数用 `camelCase`，类型用 `PascalCase`；CSS 类名用 `kebab-case`；Rust 使用 `snake_case` 与 `cargo fmt`。
 - **设计令牌**：颜色一律使用 `src/styles.css` 中 `:root`（深色）与 `.light-theme`（浅色）定义的令牌（`--bg-*`、`--text-*`、`--primary*`、`--success-*`、`--warning-*`、`--danger-*`、`--violet-*`、`--chart-*`），禁止写死颜色；新增令牌须在深浅两套主题同时补齐。
+- **配色风格（v3.2.25）**：晴空（默认，取值就在 `src/styles.css`）、松石、石墨（`src/skins.css` 只写与晴空不同的令牌），与深浅模式任意组合；由 `src/skin.ts` 写到 `<html data-skin>`，本机 `appSkin` 保存，经 `app-skin-changed` 通知其他窗口，新窗口入口须调 `installSkin()`。圆角、控件高度、选中态等形状也走令牌（`--radius*`、`--control-height`、`--nav-active-*`、`--card-border` 等），不要按风格单独写组件样式；主色底上的文字用 `--text-on-primary`。齐全与对比度由 `src/skin.spec.ts` 校验；便签、便签集合的纸张颜色不随风格变。
 - **字体与层级**：统一使用 `var(--font-sans)`（禁止引用未打包的 Web 字体）；文字层级为 `--text-title` > `--text-base` > `--text-muted` > `--text-faint`。
 - **常用组件类**：`.cell-title` / `.cell-muted` / `.cell-time` / `.cell-empty`；`.chip` / `.status-pill` / `.time-chip`；`.table-card` / `.composer-card` / `.search-field`；弹窗里“左标签右控件”的表单用 `.form-grid` + `.form-grid-label` / `.form-grid-control`（`Modal` 的 `size="form"`）；空表用 `tr.table-empty-row > td[colspan] > .table-empty`；圆形勾选框用 `.check-round`；统计卡片用 `.stat-row > .stat-tile` / `.stats-card` / `.segmented`。
-- **主题与响应式验收**：改动样式后须同时检查深色/浅色主题、侧边栏展开/收起，以及宽度 `< 980px`（侧边栏切换为横向标签栏）三种形态。
+- **主题与响应式验收**：改动样式后须同时检查三种配色风格、深色/浅色主题、侧边栏展开/收起，以及宽度 `< 980px`（侧边栏切换为横向标签栏）三种形态。
 
 ---
 

@@ -660,7 +660,7 @@ html.screenshot-mode #screenshot {
   border-radius: 5px;
   background: var(--bg-elevated);
   color: var(--text-title);
-  font-size: 11px;
+  font-size: var(--font-caption);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -725,7 +725,7 @@ html.screenshot-mode #screenshot {
   border-radius: 8px;
   background: var(--bg-elevated);
   color: var(--text-base);
-  font-size: 11px;
+  font-size: var(--font-caption);
   font-variant-numeric: tabular-nums;
   pointer-events: none;
 }
@@ -778,7 +778,7 @@ html.screenshot-mode #screenshot {
   background: transparent;
   color: var(--text-base);
   font: inherit;
-  font-size: 12.5px;
+  font-size: var(--font-meta);
   cursor: pointer;
 }
 
@@ -812,12 +812,13 @@ html.screenshot-mode #screenshot {
 
 .shot-btn.is-done {
   padding: 0 10px;
-  background: var(--primary-gradient);
-  color: var(--app-icon-fg);
+  background: var(--primary);
+  color: var(--text-on-primary);
 }
 
 .shot-btn.is-done:hover:not(:disabled) {
   background: var(--primary);
+  filter: brightness(1.07);
 }
 
 .shot-sep {
@@ -853,6 +854,6 @@ html.screenshot-mode #screenshot {
   border-radius: 7px;
   background: var(--bg-elevated);
   color: var(--danger-text);
-  font-size: 12px;
+  font-size: var(--font-meta);
 }
 </style>

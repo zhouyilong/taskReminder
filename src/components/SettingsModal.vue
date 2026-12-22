@@ -502,6 +502,14 @@
         </div>
         <div v-show="settingsTab === 'appearance'" class="settings-pane" role="tabpanel">
           <div class="modal-section">
+            <div class="form-row compact skin-row">
+              <label>配色风格</label>
+              <SkinPicker />
+            </div>
+            <div class="form-row compact">
+              <label></label>
+              <span class="field-hint">点选后立即生效，便签、提醒弹窗与聊天窗口一起变；深色与浅色仍用标题栏的按钮切换</span>
+            </div>
             <div class="form-row compact">
               <label>界面缩放</label>
               <input class="settings-range" type="range" min="0.8" max="1.2" step="0.05" v-model.number="uiScale" style="flex: 1" />
@@ -586,6 +594,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import Modal from "./Modal.vue";
+import SkinPicker from "./SkinPicker.vue";
 import SoftwareUpdateSettings from "./SoftwareUpdateSettings.vue";
 import LocalApiSettings from "./LocalApiSettings.vue";
 import { api } from "../api";
@@ -1022,11 +1031,11 @@ const saveSettings = async () => {
   min-height: 32px;
   padding: 0 12px;
   border: 1px solid transparent;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-muted);
   font-family: inherit;
-  font-size: 13px;
+  font-size: var(--font-body);
   font-weight: var(--weight-semibold);
   text-align: left;
   white-space: nowrap;
@@ -1041,7 +1050,7 @@ const saveSettings = async () => {
 
 .settings-nav-item.active {
   background: var(--primary-soft);
-  border-color: var(--primary-border);
+  border-color: transparent;
   color: var(--primary-text);
 }
 
@@ -1147,7 +1156,7 @@ const saveSettings = async () => {
   grid-template-columns: max-content 1fr;
   gap: 7px 14px;
   margin: 0;
-  font-size: 12px;
+  font-size: var(--font-meta);
   color: var(--text-muted);
 }
 
@@ -1159,11 +1168,11 @@ const saveSettings = async () => {
 .shortcut-help kbd {
   display: inline-block;
   font-family: var(--font-sans);
-  font-size: 11px;
+  font-size: var(--font-caption);
   font-weight: 600;
   padding: 1px 7px;
   border: 1px solid var(--border-strong);
-  border-radius: 5px;
+  border-radius: var(--radius-mini);
   box-shadow: 0 1.5px 0 var(--border-strong);
   color: var(--text-title);
   background: var(--bg-surface);

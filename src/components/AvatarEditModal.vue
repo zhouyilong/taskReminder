@@ -220,7 +220,7 @@ onBeforeUnmount(() => {
 .chat-avatar.is-huge {
   width: 112px;
   height: 112px;
-  border-radius: 32px;
+  border-radius: var(--radius);
   font-size: 42px;
 }
 

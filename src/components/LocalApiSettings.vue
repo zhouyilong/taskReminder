@@ -359,10 +359,10 @@ onBeforeUnmount(() => {
 .local-api-token {
   padding: 4px 8px;
   border: 1px solid var(--border-strong);
-  border-radius: 6px;
+  border-radius: var(--radius-xs);
   background: var(--bg-surface);
   color: var(--text-base);
-  font-size: 12px;
+  font-size: var(--font-meta);
   max-width: 320px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -382,7 +382,7 @@ onBeforeUnmount(() => {
   max-height: 180px;
   overflow-y: auto;
   border: 1px solid var(--border-strong);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   background: var(--bg-surface);
 }
 
@@ -392,7 +392,7 @@ onBeforeUnmount(() => {
   gap: 10px;
   align-items: center;
   padding: 5px 10px;
-  font-size: 12px;
+  font-size: var(--font-meta);
   color: var(--text-base);
 }
 

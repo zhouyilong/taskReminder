@@ -6,7 +6,10 @@ import { useCloud } from "./composables/useCloud";
 import { useUiPrefs } from "./composables/useUiPrefs";
 import { renderStartupError } from "./startupError";
 import type { CloudStatus, UiStatePayload } from "./types";
+import { installSkin } from "./skin";
 import "./styles.css";
+
+installSkin();
 
 const bootstrap = async () => {
   const { cloudStatus } = useCloud();

@@ -54,10 +54,10 @@ const openLink = async (url: string) => {
 .chat-code,
 .chat-codeblock {
   font-family: ui-monospace, "Cascadia Mono", Consolas, Menlo, monospace;
-  font-size: 12px;
+  font-size: var(--font-meta);
   background: var(--bg-muted);
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: var(--radius-xs);
 }
 
 .chat-code {

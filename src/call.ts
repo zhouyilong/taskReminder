@@ -1,7 +1,10 @@
 import { createApp } from "vue";
 import { api } from "./api";
 import { safeStorage } from "./safeStorage";
+import { installSkin } from "./skin";
 import "./styles.css";
+
+installSkin();
 
 // 跟随应用主题；没有手动选过时跟随系统。
 const stored = safeStorage.getItem("appTheme");

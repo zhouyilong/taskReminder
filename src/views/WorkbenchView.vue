@@ -308,7 +308,7 @@ onActivated(() => {
   gap: 10px;
   margin: 0;
   padding: 9px 12px;
-  border: 1px solid var(--warning-border);
+  border: 1px solid transparent;
   border-radius: var(--radius-sm);
   background: var(--warning-soft);
   color: var(--warning-text);
@@ -316,7 +316,7 @@ onActivated(() => {
 }
 
 .wb-notice.is-error {
-  border-color: var(--danger-border);
+  border-color: transparent;
   background: var(--danger-soft);
   color: var(--danger-text);
 }
@@ -346,7 +346,7 @@ onActivated(() => {
 
 .wb-section-title {
   color: var(--text-title);
-  font-size: 14px;
+  font-size: var(--font-lead);
   font-weight: var(--weight-bold);
 }
 
@@ -372,10 +372,10 @@ onActivated(() => {
   align-items: center;
   gap: 9px;
   padding: 14px 6px 12px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--card-border);
   border-radius: var(--radius);
   background: var(--bg-surface);
-  box-shadow: var(--surface-highlight);
+  box-shadow: var(--shadow-soft);
   color: var(--text-title);
   font: inherit;
   cursor: pointer;
@@ -432,7 +432,7 @@ onActivated(() => {
   align-items: center;
   gap: 8px;
   padding: 0 14px 0 7px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--card-border);
   border-radius: var(--radius-sm);
   background: var(--bg-surface);
   color: var(--text-base);
@@ -453,10 +453,10 @@ onActivated(() => {
 
 .wb-card {
   position: relative;
-  border: 1px solid var(--border);
+  border: 1px solid var(--card-border);
   border-radius: var(--radius);
   background: var(--bg-surface);
-  box-shadow: var(--surface-highlight);
+  box-shadow: var(--shadow-soft);
   transition: box-shadow 0.15s ease;
 }
 
@@ -488,7 +488,7 @@ onActivated(() => {
 
 .wb-card-name {
   color: var(--text-title);
-  font-size: 14px;
+  font-size: var(--font-lead);
   font-weight: var(--weight-semibold);
 }
 
@@ -500,7 +500,7 @@ onActivated(() => {
 
 .wb-card-cat {
   color: var(--text-faint);
-  font-size: 11px;
+  font-size: var(--font-caption);
 }
 
 .wb-card-star {
@@ -569,7 +569,7 @@ onActivated(() => {
   align-items: center;
   gap: 6px;
   padding: 6px 8px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--card-border);
   border-radius: var(--radius);
   background: var(--bg-surface);
 }
@@ -591,7 +591,7 @@ onActivated(() => {
 }
 
 .wb-home-btn.is-active {
-  border-color: var(--primary-border);
+  border-color: transparent;
   background: var(--primary-soft);
   color: var(--primary-text);
 }
@@ -698,10 +698,10 @@ onActivated(() => {
   height: 18px;
   padding: 0 5px;
   border: 2px solid var(--bg-surface);
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   background: var(--danger);
-  color: #fff;
-  font-size: 11px;
+  color: var(--urgent-on);
+  font-size: var(--font-caption);
   font-weight: var(--weight-bold);
   line-height: 14px;
   text-align: center;

@@ -102,6 +102,6 @@ onBeforeUnmount(() => {
 
 .wba-now-ms {
   color: var(--text-base);
-  font-size: 18px;
+  font-size: var(--font-heading);
 }
 </style>

@@ -33,7 +33,7 @@
   flex: none;
   align-items: center;
   justify-content: center;
-  border-radius: 9px;
+  border-radius: var(--radius-sm);
   background: color-mix(in srgb, var(--tone, var(--app-slate-bg)) 18%, transparent);
   color: color-mix(in srgb, var(--tone, var(--app-slate-bg)) 75%, var(--text-title));
 }
@@ -46,13 +46,13 @@
 .inv-tile.is-large {
   width: 48px;
   height: 48px;
-  border-radius: 12px;
+  border-radius: var(--radius);
 }
 
 .inv-tile.is-hero {
   width: 64px;
   height: 64px;
-  border-radius: 16px;
+  border-radius: var(--radius);
   background: var(--app-amber-bg);
   color: var(--app-icon-fg);
 }
@@ -67,14 +67,14 @@
   border-radius: 50%;
   background: var(--tone, var(--app-slate-bg));
   color: var(--app-icon-fg);
-  font-size: 11px;
+  font-size: var(--font-caption);
   font-weight: var(--weight-bold);
 }
 
 .inv-avatar.is-large {
   width: 34px;
   height: 34px;
-  font-size: 13px;
+  font-size: var(--font-body);
 }
 
 .inv-faint {
@@ -113,7 +113,7 @@
 .inv-root .button.inv-sm {
   min-height: 28px;
   padding: 0 10px;
-  font-size: 12px;
+  font-size: var(--font-meta);
 }
 
 .inv-root .button.is-danger:not(.ghost) {
@@ -145,41 +145,41 @@
   min-width: 0;
   height: 30px;
   padding: 0 8px;
-  font-size: 12px;
+  font-size: var(--font-meta);
 }
 
 .inv-kbd {
   opacity: 0.75;
-  font-size: 11px;
+  font-size: var(--font-caption);
   font-weight: var(--weight-regular);
 }
 
 .inv-root .chip.is-danger {
-  border-color: var(--danger-border);
+  border-color: transparent;
   background: var(--danger-soft);
   color: var(--danger-text);
 }
 
 .inv-root .chip.is-warning {
-  border-color: var(--warning-border);
+  border-color: transparent;
   background: var(--warning-soft);
   color: var(--warning-text);
 }
 
 .inv-root .chip.is-success {
-  border-color: var(--success-border);
+  border-color: transparent;
   background: var(--success-soft);
   color: var(--success-text);
 }
 
 .inv-root .chip.is-violet {
-  border-color: var(--violet-border);
+  border-color: transparent;
   background: var(--violet-soft);
   color: var(--violet-text);
 }
 
 .inv-root .chip.is-primary {
-  border-color: var(--primary-border);
+  border-color: transparent;
   background: var(--primary-soft);
   color: var(--primary-text);
 }
@@ -277,7 +277,7 @@
 .inv-count {
   margin-left: auto;
   color: var(--text-faint);
-  font-size: 12px;
+  font-size: var(--font-meta);
 }
 
 .inv-badge {
@@ -288,10 +288,10 @@
   justify-content: center;
   margin-left: auto;
   padding: 0 5px;
-  border-radius: 9px;
+  border-radius: var(--radius-sm);
   background: var(--warning-soft);
   color: var(--warning-text);
-  font-size: 11px;
+  font-size: var(--font-caption);
   font-weight: var(--weight-bold);
 }
 
@@ -353,7 +353,7 @@
   align-items: center;
   gap: 8px;
   padding: 8px 12px;
-  border: 1px solid var(--warning-border);
+  border: 1px solid transparent;
   border-radius: var(--radius-sm);
   background: var(--warning-soft);
   color: var(--warning-text);
@@ -406,7 +406,7 @@
   height: 28px;
   align-items: center;
   justify-content: center;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   background: var(--tone, var(--app-slate-bg));
   color: var(--app-icon-fg);
 }
@@ -420,7 +420,7 @@
 
 .inv-switcher-text strong {
   overflow: hidden;
-  font-size: 13px;
+  font-size: var(--font-body);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -428,7 +428,7 @@
 .inv-switcher-text span {
   overflow: hidden;
   color: var(--text-faint);
-  font-size: 11px;
+  font-size: var(--font-caption);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -475,7 +475,7 @@
 .inv-menu-label {
   padding: 6px 8px 2px;
   color: var(--text-faint);
-  font-size: 12px;
+  font-size: var(--font-meta);
 }
 
 .inv-menu-sep {
@@ -523,7 +523,7 @@
   gap: 6px;
   margin-bottom: 4px;
   padding: 10px;
-  border: 1px solid var(--primary-border);
+  border: 1px solid transparent;
   border-radius: var(--radius-sm);
   background: var(--primary-soft);
   font-size: var(--font-body);
@@ -531,7 +531,7 @@
 
 .inv-invite-label {
   color: var(--primary-text);
-  font-size: 12px;
+  font-size: var(--font-meta);
 }
 
 .inv-row-actions {
@@ -614,7 +614,7 @@
 
 .inv-tree-count {
   color: var(--text-faint);
-  font-size: 12px;
+  font-size: var(--font-meta);
 }
 
 .inv-tree-empty {
@@ -640,7 +640,7 @@
 .inv-title {
   margin: 0;
   color: var(--text-title);
-  font-size: 18px;
+  font-size: var(--font-heading);
   font-weight: var(--weight-bold);
 }
 
@@ -675,7 +675,7 @@
 .inv-section h2 {
   margin: 0;
   color: var(--text-title);
-  font-size: 14px;
+  font-size: var(--font-lead);
   font-weight: var(--weight-bold);
 }
 
@@ -744,14 +744,14 @@
 .inv-sub-text strong {
   overflow: hidden;
   color: var(--text-title);
-  font-size: 13px;
+  font-size: var(--font-body);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .inv-sub-text span {
   color: var(--text-faint);
-  font-size: 12px;
+  font-size: var(--font-meta);
 }
 
 .inv-toolbar,
@@ -764,7 +764,7 @@
 
 .inv-batch {
   padding: 8px 10px;
-  border: 1px solid var(--primary-border);
+  border: 1px solid transparent;
   border-radius: var(--radius);
   background: var(--primary-soft);
 }
@@ -845,10 +845,10 @@
   right: 6px;
   bottom: 6px;
   padding: 1px 6px;
-  border-radius: 6px;
+  border-radius: var(--radius-xs);
   background: rgba(11, 16, 27, 0.68);
   color: #f5f8ff;
-  font-size: 11px;
+  font-size: var(--font-caption);
 }
 
 .inv-card-name {
@@ -862,14 +862,14 @@
   overflow: hidden;
   flex: 1;
   color: var(--text-title);
-  font-size: 13px;
+  font-size: var(--font-body);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .inv-card-name span {
   color: var(--text-muted);
-  font-size: 12px;
+  font-size: var(--font-meta);
   white-space: nowrap;
 }
 
@@ -893,7 +893,7 @@
   justify-content: center;
   padding: 0;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--radius-xs);
   background: rgba(11, 16, 27, 0.68);
   color: #f5f8ff;
   opacity: 0;
@@ -937,7 +937,7 @@
 .inv-table th {
   padding: 8px 10px;
   color: var(--text-faint);
-  font-size: 12px;
+  font-size: var(--font-meta);
   font-weight: var(--weight-semibold);
   text-align: left;
   white-space: nowrap;
@@ -1015,7 +1015,7 @@
 }
 
 .inv-result-text mark {
-  border-radius: 3px;
+  border-radius: var(--radius-mini);
   background: var(--warning-soft);
   color: var(--warning-text);
 }
@@ -1031,7 +1031,7 @@
   background: var(--bg-muted);
   color: var(--text-title);
   font: inherit;
-  font-size: 14px;
+  font-size: var(--font-lead);
   text-align: left;
   cursor: pointer;
 }
@@ -1058,7 +1058,7 @@
   border: 1px dashed var(--border-strong);
   border-radius: var(--radius-sm);
   color: var(--text-muted);
-  font-size: 12px;
+  font-size: var(--font-meta);
 }
 
 /* ---------- 详情 ---------- */
@@ -1092,7 +1092,7 @@
   width: 100%;
   height: 180px;
   overflow: hidden;
-  border-radius: 12px;
+  border-radius: var(--radius);
 }
 
 .inv-detail-cover img {
@@ -1115,7 +1115,7 @@
   height: 7px;
   padding: 0;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--radius-mini);
   background: rgba(245, 248, 255, 0.5);
   cursor: pointer;
 }
@@ -1134,7 +1134,7 @@
 .inv-detail-title h2 {
   margin: 0;
   color: var(--text-title);
-  font-size: 17px;
+  font-size: var(--font-heading);
   word-break: break-all;
 }
 
@@ -1235,7 +1235,7 @@
 
 .inv-fields dt {
   color: var(--text-faint);
-  font-size: 12px;
+  font-size: var(--font-meta);
 }
 
 .inv-fields dd {
@@ -1266,7 +1266,7 @@
 .inv-history-row {
   display: flex;
   gap: 8px;
-  font-size: 12px;
+  font-size: var(--font-meta);
 }
 
 .inv-history-text {
@@ -1338,7 +1338,7 @@ button.inv-stat {
 
 .inv-stat-sub {
   color: var(--text-faint);
-  font-size: 12px;
+  font-size: var(--font-meta);
 }
 
 .inv-stat-sub.is-ok {
@@ -1378,7 +1378,7 @@ button.inv-stat {
   background: transparent;
   color: var(--text-base);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--font-meta);
   text-align: left;
   cursor: pointer;
 }
@@ -1422,7 +1422,7 @@ button.inv-stat {
   width: 30px;
   height: 30px;
   overflow: hidden;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
 }
 
 .inv-reminder-text {
@@ -1433,13 +1433,13 @@ button.inv-stat {
 
 .inv-reminder-text strong {
   color: var(--text-title);
-  font-size: 13px;
+  font-size: var(--font-body);
 }
 
 .inv-reminder-text span {
   overflow: hidden;
   color: var(--text-faint);
-  font-size: 12px;
+  font-size: var(--font-meta);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -1587,7 +1587,7 @@ button.inv-stat {
   border-radius: var(--radius-sm);
   background: var(--bg-muted);
   color: var(--text-muted);
-  font-size: 12px;
+  font-size: var(--font-meta);
 }
 
 .inv-rules strong {
@@ -1694,7 +1694,7 @@ button.inv-stat {
   align-items: center;
   justify-content: center;
   border: 1px dashed var(--border-strong);
-  border-radius: 9px;
+  border-radius: var(--radius-sm);
   text-align: center;
 }
 
@@ -1703,7 +1703,7 @@ button.inv-stat {
   top: 4px;
   left: 4px;
   padding: 0 5px;
-  border-radius: 4px;
+  border-radius: var(--radius-mini);
   background: rgba(11, 16, 27, 0.72);
   color: #f5f8ff;
   font-size: 10px;
@@ -1725,7 +1725,7 @@ button.inv-stat {
   justify-content: center;
   padding: 0;
   border: 0;
-  border-radius: 5px;
+  border-radius: var(--radius-mini);
   background: rgba(11, 16, 27, 0.72);
   color: #f5f8ff;
   cursor: pointer;
@@ -1741,7 +1741,7 @@ button.inv-stat {
   justify-content: center;
   gap: 4px;
   border: 1px dashed var(--border-strong);
-  border-radius: 9px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-base);
   font: inherit;
@@ -1884,7 +1884,7 @@ button.inv-stat {
   background: var(--bg-elevated);
   box-shadow: var(--shadow-float);
   color: var(--text-title);
-  font-size: 12px;
+  font-size: var(--font-meta);
   pointer-events: none;
 }
 
@@ -1925,7 +1925,7 @@ button.inv-stat {
   align-items: center;
   gap: 8px;
   padding: 8px 12px;
-  border: 1px solid var(--primary-border);
+  border: 1px solid transparent;
   border-radius: var(--radius-sm);
   background: var(--primary-soft);
   color: var(--primary-text);
@@ -1992,7 +1992,7 @@ button.inv-stat {
 .inv-buy-name strong {
   overflow: hidden;
   color: var(--text-title);
-  font-size: 13px;
+  font-size: var(--font-body);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -2003,7 +2003,7 @@ button.inv-stat {
   flex-wrap: wrap;
   align-items: center;
   gap: 4px 8px;
-  font-size: 12px;
+  font-size: var(--font-meta);
 }
 
 .inv-buy-tags .inv-ellipsis {
@@ -2013,14 +2013,14 @@ button.inv-stat {
 .inv-buy-money {
   flex: none;
   color: var(--text-base);
-  font-size: 13px;
+  font-size: var(--font-body);
   font-variant-numeric: tabular-nums;
 }
 
 .inv-buy-place {
   max-width: 180px;
   overflow: hidden;
-  font-size: 12px;
+  font-size: var(--font-meta);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -2045,7 +2045,7 @@ button.inv-stat {
   background: transparent;
   color: var(--text-base);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--font-meta);
   text-align: left;
 }
 

@@ -19,7 +19,9 @@ export default defineConfig({
   },
   // 单元测试只跑 src 与 scripts 下的用例；e2e/ 由 Playwright 运行（pnpm e2e）。
   test: {
-    include: ["src/**/*.spec.ts", "scripts/**/*.spec.mjs"]
+    include: ["src/**/*.spec.ts", "scripts/**/*.spec.mjs"],
+    // 样式默认被替换成空内容；skin.spec.ts 要读这两个文件里的令牌。
+    css: { include: [/src\/(styles|skins)\.css/] }
   },
   build: {
     target: process.env.TAURI_ENV_PLATFORM === "windows" ? "chrome105" : "safari13",

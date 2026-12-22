@@ -43,6 +43,21 @@ test("未读角标随打开会话清除并上报已读", async ({ chat }) => {
   expect(calls.at(-1)!.args).toEqual({ conversationId: "c-alice", payload: { lastReadMsgId: 3 } });
 });
 
+test("输入框工具图标在左下角，表情面板不盖住输入区", async ({ chat }) => {
+  await session(chat, "爱丽丝").click();
+  const box = async (selector: string) => (await chat.locator(selector).boundingBox())!;
+  const input = await box(".chat-input");
+  const tools = await box(".chat-toolbar");
+  const send = await box(".chat-send");
+  expect(tools.y).toBeGreaterThanOrEqual(input.y + input.height);
+  expect(Math.abs(tools.y - send.y)).toBeLessThan(2);
+  expect(tools.x).toBeLessThan(send.x);
+  await chat.getByRole("button", { name: "表情", exact: true }).click();
+  const picker = await box(".chat-emoji-picker");
+  expect(picker.y).toBeGreaterThanOrEqual(0);
+  expect(picker.y + picker.height).toBeLessThanOrEqual(input.y);
+});
+
 test("正文按纯文本渲染，链接交给系统浏览器", async ({ chat }) => {
   await session(chat, "爱丽丝").click();
   const bubble = chat.locator(".chat-bubble").last();

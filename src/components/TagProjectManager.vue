@@ -220,7 +220,7 @@ const confirmRemove = (kind: LabelKind, name: string, count: number) => {
   min-height: 36px;
   padding: 3px 6px 3px 11px;
   border: 1px solid var(--border);
-  border-radius: 9px;
+  border-radius: var(--radius-sm);
   background: var(--bg-surface);
   font-size: var(--font-meta);
   transition: border-color 0.14s ease;

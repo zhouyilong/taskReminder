@@ -198,7 +198,7 @@ onBeforeUnmount(() => close());
   box-shadow: var(--shadow-float);
   color: var(--text-base);
   font-family: var(--font-sans);
-  font-size: 12px;
+  font-size: var(--font-meta);
 }
 
 .date-time-date {

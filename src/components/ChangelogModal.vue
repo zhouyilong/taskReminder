@@ -73,7 +73,7 @@ watch(selected, () => void nextTick(() => article.value?.scrollTo?.({ top: 0 }))
   gap: 6px;
   padding: 7px 10px;
   border: none;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-base);
   font: inherit;
@@ -110,7 +110,7 @@ watch(selected, () => void nextTick(() => article.value?.scrollTo?.({ top: 0 }))
 .changelog-title {
   margin: 0 0 8px;
   color: var(--text-title);
-  font-size: 16px;
+  font-size: var(--font-title);
 }
 
 @media (max-width: 640px) {

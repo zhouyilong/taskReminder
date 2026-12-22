@@ -81,11 +81,11 @@ const copyResult = async () => {
 
 .wba-pick {
   padding: 8px 14px;
-  border: 1px solid var(--primary-border);
+  border: 1px solid transparent;
   border-radius: var(--radius-sm);
   background: var(--primary-soft);
   color: var(--primary-text);
-  font-size: 16px;
+  font-size: var(--font-title);
   font-weight: var(--weight-semibold);
 }
 

@@ -183,7 +183,7 @@ const confirmRestore = (item: BackupInfo) => {
   gap: 12px;
   padding: 6px 10px;
   border: 1px solid var(--border);
-  border-radius: 9px;
+  border-radius: var(--radius-sm);
   background: var(--bg-surface);
   font-size: var(--font-meta);
   transition: border-color 0.14s ease;

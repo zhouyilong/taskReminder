@@ -1,0 +1,234 @@
+/*
+ * 配色风格：默认“晴空”的取值在 styles.css 的 :root / .light-theme；这里是其余风格对同名令牌的覆盖。
+ * 风格由 src/skin.ts 写到 <html data-skin>；深浅仍由 .light-theme 决定，两者可任意组合。
+ * 新增风格：在 skin.ts 的 SKINS 登记，并在这里补齐深、浅两组令牌（单测会比对）。
+ */
+
+/* ---------- 松石 ---------- */
+
+:root[data-skin="teal"] {
+  --radius: 18px;
+  --radius-sm: 12px;
+  --radius-xs: 9px;
+  --radius-chip: 999px;
+  --font-section: 24px;
+  --font-stat: 30px;
+  --control-height: 36px;
+  --nav-height: 34px;
+  --row-height: 48px;
+  --content-radius: 0px;
+  --content-edge: none;
+  --bg-base: #0f1615;
+  --bg-subtle: #151d1b;
+  --bg-content: #0f1615;
+  --bg-surface: #19221f;
+  --bg-elevated: #1f2a27;
+  --bg-muted: #212d2a;
+  --bg-input: #141c1a;
+  --bg-hover: rgba(196, 222, 215, 0.07);
+  --text-title: #ecf5f2;
+  --text-base: #cddad6;
+  --text-muted: #97aaa4;
+  --text-faint: #849790;
+  --text-placeholder: #849790;
+  --text-on-primary: #052620;
+  --primary: #45c4ae;
+  --primary-strong: #45c4ae;
+  --primary-gradient: #45c4ae;
+  --primary-soft: rgba(69, 196, 174, 0.17);
+  --primary-border: rgba(69, 196, 174, 0.3);
+  --primary-text: #7edccb;
+  --focus-ring: rgba(69, 196, 174, 0.28);
+  --violet-soft: rgba(183, 155, 232, 0.16);
+  --violet-border: rgba(183, 155, 232, 0.28);
+  --violet-text: #cdb8f2;
+  --chart-dismissed: #6fa0e6;
+  --border: rgba(196, 222, 215, 0.08);
+  --border-strong: rgba(196, 222, 215, 0.16);
+  --chrome-bg: #0f1615;
+  --nav-active-bg: #45c4ae;
+  --nav-active-text: #052620;
+  --nav-active-shadow: none;
+  --scrim: rgba(4, 9, 8, 0.66);
+  --card-border: rgba(210, 232, 226, 0.07);
+  --field-border: rgba(196, 222, 215, 0.13);
+  --button-bg: #26322f;
+  --button-border: transparent;
+  --segment-bg: #33423e;
+  --segment-shadow: none;
+  --shadow-soft: none;
+  --attention-ring: rgba(69, 196, 174, 0.9);
+  --attention-glow: rgba(69, 196, 174, 0.55);
+  --attention-glow-soft: rgba(69, 196, 174, 0.22);
+  --sticky-paper-top: #1f2a27;
+  --sticky-paper-bottom: #18211f;
+}
+
+:root[data-skin="teal"].light-theme,
+:root[data-skin="teal"] .light-theme {
+  --bg-base: #ffffff;
+  --bg-subtle: #f6faf8;
+  --bg-content: #e9f0ee;
+  --bg-surface: #ffffff;
+  --bg-elevated: #ffffff;
+  --bg-muted: #eff4f2;
+  --bg-input: #ffffff;
+  --bg-hover: rgba(18, 48, 42, 0.05);
+  --text-title: #10231f;
+  --text-base: #29403a;
+  --text-muted: #4b6059;
+  --text-faint: #586c65;
+  --text-placeholder: #586c65;
+  --text-on-primary: #ffffff;
+  --primary: #0c7565;
+  --primary-strong: #0c7565;
+  --primary-gradient: #0c7565;
+  --primary-soft: rgba(12, 117, 101, 0.1);
+  --primary-border: rgba(12, 117, 101, 0.3);
+  --primary-text: #0a6053;
+  --focus-ring: rgba(12, 117, 101, 0.22);
+  --violet-soft: rgba(122, 85, 184, 0.1);
+  --violet-border: rgba(122, 85, 184, 0.28);
+  --violet-text: #5f3d9c;
+  --chart-dismissed: #3f78c9;
+  --border: rgba(18, 48, 42, 0.09);
+  --border-strong: rgba(18, 48, 42, 0.17);
+  --chrome-bg: #e9f0ee;
+  --nav-active-bg: #0c7565;
+  --nav-active-text: #ffffff;
+  --nav-active-shadow: none;
+  --scrim: rgba(18, 40, 35, 0.3);
+  --card-border: transparent;
+  --field-border: rgba(18, 48, 42, 0.12);
+  --button-bg: #dfe9e6;
+  --button-border: transparent;
+  --segment-bg: #ffffff;
+  --segment-shadow: 0 1px 3px rgba(18, 48, 42, 0.12);
+  --shadow-soft: 0 1px 2px rgba(18, 48, 42, 0.04), 0 6px 20px rgba(18, 48, 42, 0.05);
+  --attention-ring: rgba(12, 117, 101, 0.9);
+  --attention-glow: rgba(12, 117, 101, 0.45);
+  --attention-glow-soft: rgba(12, 117, 101, 0.22);
+}
+
+/* ---------- 石墨 ---------- */
+
+:root[data-skin="graphite"] {
+  --radius: 8px;
+  --radius-sm: 6px;
+  --radius-xs: 4px;
+  --radius-chip: 4px;
+  --font-section: 18px;
+  --font-stat: 22px;
+  --control-height: 32px;
+  --nav-height: 30px;
+  --row-height: 38px;
+  --content-radius: 0px;
+  --content-edge: none;
+  --chrome-border: var(--border);
+  --bg-base: #0e0e10;
+  --bg-subtle: #17171a;
+  --bg-content: #121214;
+  --bg-surface: #161619;
+  --bg-elevated: #1c1c20;
+  --bg-muted: #1e1e22;
+  --bg-input: #17171a;
+  --bg-hover: rgba(236, 236, 240, 0.07);
+  --text-title: #f5f5f7;
+  --text-base: #d6d6db;
+  --text-muted: #a2a2ab;
+  --text-faint: #8f8f99;
+  --text-placeholder: #8f8f99;
+  --text-on-primary: #131315;
+  --primary: #ededf0;
+  --primary-strong: #ededf0;
+  --primary-gradient: #ededf0;
+  --primary-soft: rgba(237, 237, 240, 0.17);
+  --primary-border: rgba(237, 237, 240, 0.3);
+  --primary-text: #d6d6db;
+  --focus-ring: rgba(237, 237, 240, 0.28);
+  --violet-soft: rgba(125, 141, 240, 0.16);
+  --violet-border: rgba(125, 141, 240, 0.28);
+  --violet-text: #a9b4f7;
+  --chart-dismissed: #7d8df0;
+  --border: rgba(236, 236, 240, 0.08);
+  --border-strong: rgba(236, 236, 240, 0.16);
+  --chrome-bg: #0e0e10;
+  --nav-active-bg: #242428;
+  --nav-active-text: #f5f5f7;
+  --nav-active-shadow: none;
+  --scrim: rgba(0, 0, 0, 0.66);
+  --card-border: rgba(236, 236, 240, 0.1);
+  --field-border: rgba(236, 236, 240, 0.14);
+  --button-bg: #1e1e22;
+  --button-border: rgba(236, 236, 240, 0.13);
+  --segment-bg: #34343a;
+  --segment-shadow: none;
+  --shadow-soft: none;
+  --sticky-paper-top: #222226;
+  --sticky-paper-bottom: #1a1a1d;
+}
+
+:root[data-skin="graphite"].light-theme,
+:root[data-skin="graphite"] .light-theme {
+  --bg-base: #ffffff;
+  --bg-subtle: #fafafa;
+  --bg-content: #ffffff;
+  --bg-surface: #ffffff;
+  --bg-elevated: #ffffff;
+  --bg-muted: #f2f2f4;
+  --bg-input: #ffffff;
+  --bg-hover: rgba(24, 24, 27, 0.05);
+  --text-title: #111113;
+  --text-base: #2c2c31;
+  --text-muted: #5a5a63;
+  --text-faint: #64646d;
+  --text-placeholder: #64646d;
+  --text-on-primary: #ffffff;
+  --primary: #18181b;
+  --primary-strong: #18181b;
+  --primary-gradient: #18181b;
+  --primary-soft: rgba(24, 24, 27, 0.1);
+  --primary-border: rgba(24, 24, 27, 0.3);
+  --primary-text: #2c2c31;
+  --focus-ring: rgba(24, 24, 27, 0.22);
+  --violet-soft: rgba(91, 110, 224, 0.1);
+  --violet-border: rgba(91, 110, 224, 0.28);
+  --violet-text: #4253bd;
+  --chart-dismissed: #5b6ee0;
+  --border: rgba(24, 24, 27, 0.09);
+  --border-strong: rgba(24, 24, 27, 0.17);
+  --chrome-bg: #f7f7f8;
+  --nav-active-bg: #e7e7ea;
+  --nav-active-text: #111113;
+  --nav-active-shadow: none;
+  --scrim: rgba(24, 24, 27, 0.3);
+  --card-border: rgba(24, 24, 27, 0.1);
+  --field-border: rgba(24, 24, 27, 0.16);
+  --button-bg: #ffffff;
+  --button-border: rgba(24, 24, 27, 0.16);
+  --segment-bg: #ffffff;
+  --segment-shadow: 0 0 0 1px rgba(24, 24, 27, 0.1);
+  --shadow-soft: none;
+}
+
+/* 石墨：统计卡片连成一条，只用细线分隔 */
+[data-skin="graphite"] .stat-row {
+  gap: 1px;
+  border: 1px solid var(--card-border);
+  border-radius: var(--radius);
+  background: var(--card-border);
+  overflow: hidden;
+}
+
+[data-skin="graphite"] .stat-tile {
+  border: none;
+  border-radius: 0;
+  padding: 12px 16px;
+}
+
+/* 石墨：标签类小标签不靠颜色区分，颜色只留给需要注意的状态 */
+[data-skin="graphite"] .chip.is-recurring,
+[data-skin="graphite"] .task-tag {
+  background: var(--bg-muted);
+  color: var(--text-muted);
+}
