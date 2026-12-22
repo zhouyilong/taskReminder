@@ -45,7 +45,7 @@
 
 .chat-icon-btn.is-active {
   background: var(--primary-soft);
-  border-color: var(--primary-border);
+  border-color: transparent;
   color: var(--primary-text);
 }
 
@@ -69,7 +69,7 @@
   margin-bottom: 12px;
   padding: 8px 12px;
   border-radius: var(--radius-xs);
-  border: 1px solid var(--warning-border);
+  border: 1px solid transparent;
   background: var(--warning-soft);
   color: var(--warning-text);
   font-size: var(--font-meta);
@@ -89,7 +89,7 @@
   display: grid;
   grid-template-columns: clamp(222px, 22vw, 264px) minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
-  border: 1px solid var(--border);
+  border: 1px solid var(--card-border);
   border-radius: var(--radius);
   background: var(--bg-surface);
   box-shadow: var(--shadow-soft);
@@ -166,7 +166,7 @@
 
 .chat-rail-item.active {
   background: var(--primary-soft);
-  border-color: var(--primary-border);
+  border-color: transparent;
 }
 
 .chat-unread.is-corner {
@@ -255,7 +255,7 @@
 
 .chat-item.active {
   background: var(--primary-soft);
-  border-color: var(--primary-border);
+  border-color: transparent;
   box-shadow: inset 3px 0 var(--primary);
 }
 
@@ -267,19 +267,19 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border-radius: 12px;
-  border: 1px solid var(--violet-border);
+  border-radius: var(--radius);
+  border: 1px solid transparent;
   background: var(--violet-soft);
   color: var(--violet-text);
-  font-size: 14px;
+  font-size: var(--font-lead);
   font-weight: var(--weight-bold);
 }
 
 .chat-avatar.is-small {
   width: 30px;
   height: 30px;
-  border-radius: 10px;
-  font-size: 12px;
+  border-radius: var(--radius-sm);
+  font-size: var(--font-meta);
 }
 
 /* v3.2.16：头像图片。圆角跟随外框（外框有 1px 边框，角标会超出外框，所以不裁剪外框）。 */
@@ -294,7 +294,7 @@
 
 /* 文件传输助手（v3.2.21）。 */
 .chat-avatar.is-transfer {
-  border-color: var(--success-border);
+  border-color: transparent;
   background: var(--success-soft);
   color: var(--success-text);
 }
@@ -314,7 +314,7 @@
   display: inline-flex;
   padding: 0;
   border: none;
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   background: transparent;
   cursor: pointer;
 }
@@ -390,7 +390,7 @@
 .chat-item-time,
 .chat-item-muted {
   flex-shrink: 0;
-  font-size: 11px;
+  font-size: var(--font-caption);
 }
 
 .chat-unread {
@@ -401,7 +401,7 @@
   border-radius: 999px;
   background: var(--danger);
   color: var(--urgent-on);
-  font-size: 11px;
+  font-size: var(--font-caption);
   font-weight: var(--weight-bold);
   line-height: 18px;
   text-align: center;
@@ -443,8 +443,8 @@
   background: var(--bg-elevated);
   border: 1px solid var(--border-strong);
   color: var(--text-title);
-  font-size: 12px;
-  box-shadow: var(--shadow-soft);
+  font-size: var(--font-meta);
+  box-shadow: var(--shadow-card-hover);
   pointer-events: none;
 }
 
@@ -528,7 +528,7 @@
   align-self: center;
   max-width: 90%;
   color: var(--text-faint);
-  font-size: 11px;
+  font-size: var(--font-caption);
   text-align: center;
   overflow-wrap: anywhere;
 }
@@ -570,7 +570,7 @@
 
 .chat-sender {
   color: var(--text-muted);
-  font-size: 11px;
+  font-size: var(--font-caption);
 }
 
 .chat-line {
@@ -590,7 +590,7 @@
   min-width: 0;
   box-sizing: border-box;
   padding: 8px 11px;
-  border-radius: 4px 14px 14px;
+  border-radius: var(--radius-mini) var(--radius) var(--radius);
   border: 1px solid var(--border);
   box-shadow: var(--surface-highlight);
   background: var(--bg-elevated);
@@ -600,9 +600,9 @@
 }
 
 .chat-row.is-own .chat-bubble {
-  border-radius: 14px 4px 14px 14px;
+  border-radius: var(--radius) var(--radius-mini) var(--radius) var(--radius);
   background: var(--primary-soft);
-  border-color: var(--primary-border);
+  border-color: transparent;
 }
 
 .chat-row.is-pending .chat-bubble {
@@ -621,7 +621,7 @@
   border-radius: var(--radius-xs);
   border: 1px solid var(--border-strong);
   background: var(--bg-surface);
-  box-shadow: var(--shadow-soft);
+  box-shadow: var(--shadow-card-hover);
   white-space: nowrap;
   opacity: 0;
   pointer-events: none;
@@ -644,11 +644,11 @@
 
 .chat-action {
   border: none;
-  border-radius: 5px;
+  border-radius: var(--radius-mini);
   background: transparent;
   color: var(--text-muted);
   padding: 2px 7px;
-  font-size: 11px;
+  font-size: var(--font-caption);
   cursor: pointer;
 }
 
@@ -676,10 +676,10 @@
   padding: 3px 8px;
   border: none;
   border-left: 3px solid var(--primary);
-  border-radius: 4px;
+  border-radius: var(--radius-mini);
   background: var(--bg-muted);
   color: var(--text-muted);
-  font-size: 11px;
+  font-size: var(--font-caption);
   text-align: left;
   overflow-wrap: anywhere;
 }
@@ -695,7 +695,7 @@ button.chat-quote {
   align-items: center;
   gap: 6px;
   color: var(--text-faint);
-  font-size: 11px;
+  font-size: var(--font-caption);
 }
 
 .chat-send-state.is-failed,
@@ -709,6 +709,7 @@ button.chat-quote {
 }
 
 .chat-composer {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -739,7 +740,7 @@ button.chat-quote {
   gap: 8px;
   padding: 4px 8px;
   border-left: 3px solid var(--primary);
-  border-radius: 4px;
+  border-radius: var(--radius-mini);
   background: var(--bg-muted);
   color: var(--text-muted);
   font-size: var(--font-meta);
@@ -753,15 +754,17 @@ button.chat-quote {
   white-space: nowrap;
 }
 
-.chat-input-row {
+/* 底栏：左侧工具图标，右侧字数与发送 */
+.chat-composer-bar {
   display: flex;
-  align-items: flex-end;
-  gap: 8px;
+  align-items: center;
+  gap: 10px;
 }
 
 .chat-send {
+  flex: none;
   height: 32px;
-  padding: 0 12px;
+  padding: 0 14px;
   gap: 5px;
 }
 
@@ -776,11 +779,10 @@ button.chat-quote {
 }
 
 textarea.chat-input {
-  flex: 1;
-  min-width: 0;
-  height: 34px;
-  min-height: 34px;
-  max-height: 140px;
+  width: 100%;
+  height: 76px;
+  min-height: 76px;
+  max-height: min(200px, 25vh);
   padding: 6px 7px;
   border: 0;
   background: transparent;
@@ -789,9 +791,9 @@ textarea.chat-input {
 }
 
 .chat-count {
-  align-self: flex-end;
+  flex: none;
   color: var(--text-faint);
-  font-size: 11px;
+  font-size: var(--font-caption);
 }
 
 .chat-count.is-over {
@@ -826,7 +828,7 @@ textarea.chat-input {
   align-items: center;
   gap: 8px;
   padding: 5px 6px;
-  border-radius: 6px;
+  border-radius: var(--radius-xs);
   color: var(--text-base);
   font-size: var(--font-body);
 }
@@ -918,7 +920,7 @@ textarea.chat-input {
 }
 
 .chat-newer .button {
-  box-shadow: var(--shadow-soft);
+  box-shadow: var(--shadow-card-hover);
 }
 
 /* 消息区外层：搜索面板（v3.2.4）覆盖在消息区上方。 */
@@ -966,7 +968,7 @@ textarea.chat-input {
   width: 100%;
   padding: 8px 10px;
   border: none;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-base);
   font: inherit;
@@ -997,7 +999,7 @@ textarea.chat-input {
 
 .chat-search-mark {
   padding: 0 1px;
-  border-radius: 3px;
+  border-radius: var(--radius-mini);
   background: var(--warning-soft);
   color: var(--warning-text);
 }
@@ -1015,7 +1017,7 @@ textarea.chat-input {
   padding: 10px 14px 12px;
   border-left: 1px solid var(--border);
   background: var(--bg-surface);
-  box-shadow: var(--shadow-soft);
+  box-shadow: var(--shadow-card-hover);
 }
 
 .chat-drive-head {
@@ -1036,7 +1038,7 @@ textarea.chat-input {
 }
 
 .chat-drive-title strong {
-  font-size: 15px;
+  font-size: var(--font-title);
 }
 
 /* ---------- v3.2.6：正在输入、表情、图片与文件 ---------- */
@@ -1064,6 +1066,7 @@ textarea.chat-input {
 }
 
 .chat-toolbar {
+  flex: 1;
   display: flex;
   align-items: center;
   gap: 2px;
@@ -1071,13 +1074,13 @@ textarea.chat-input {
 }
 
 .chat-toolbar-anchor {
-  position: relative;
   display: inline-flex;
 }
 
 .chat-tool {
-  width: 30px;
-  height: 28px;
+  flex: none;
+  width: 32px;
+  height: 32px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1090,8 +1093,8 @@ textarea.chat-input {
 }
 
 .chat-tool svg {
-  width: 18px;
-  height: 18px;
+  width: 20px;
+  height: 20px;
   fill: none;
   stroke: currentColor;
   stroke-width: 1.6;
@@ -1127,13 +1130,14 @@ textarea.chat-input {
 .chat-toolbar-hint {
   margin-left: 6px;
   color: var(--text-faint);
-  font-size: 11px;
+  font-size: var(--font-caption);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
 .chat-emoji-picker {
+  /* 相对整个输入框定位：弹在输入框上方，不盖住正在写的内容 */
   position: absolute;
   left: 0;
   bottom: calc(100% + 6px);
@@ -1163,7 +1167,7 @@ textarea.chat-input {
   background: transparent;
   color: var(--text-muted);
   font-family: inherit;
-  font-size: 12px;
+  font-size: var(--font-meta);
   cursor: pointer;
 }
 
@@ -1176,7 +1180,7 @@ textarea.chat-input {
   display: grid;
   grid-template-columns: repeat(9, 1fr);
   gap: 2px;
-  max-height: 220px;
+  max-height: min(220px, 30vh);
   padding: 6px;
   overflow-y: auto;
 }
@@ -1184,9 +1188,9 @@ textarea.chat-input {
 .chat-emoji {
   height: 32px;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--radius-xs);
   background: transparent;
-  font-size: 20px;
+  font-size: var(--font-heading);
   line-height: 1;
   cursor: pointer;
 }
@@ -1221,7 +1225,7 @@ textarea.chat-input {
   max-width: 280px;
   max-width: min(280px, 62cqw);
   max-height: min(240px, 34vh);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   object-fit: contain;
   cursor: zoom-in;
 }
@@ -1238,7 +1242,7 @@ textarea.chat-input {
   min-height: 48px;
   padding: 0 12px;
   border: 1px dashed var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-muted);
   font-family: inherit;
@@ -1265,9 +1269,9 @@ textarea.chat-input {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border-radius: 6px;
+  border-radius: var(--radius-xs);
   background: var(--primary-soft);
-  border: 1px solid var(--primary-border);
+  border: 1px solid transparent;
   color: var(--primary-text);
   font-size: 10px;
   font-weight: 700;
@@ -1349,7 +1353,7 @@ textarea.chat-input {
 
 .chat-item:has(.chat-dot) .chat-avatar {
   background: var(--primary-soft);
-  border-color: var(--primary-border);
+  border-color: transparent;
   color: var(--primary-text);
 }
 
@@ -1555,7 +1559,7 @@ textarea.chat-input {
   overflow-y: auto;
   border-bottom: 1px solid var(--border-strong);
   background: var(--bg-elevated);
-  box-shadow: var(--shadow-soft);
+  box-shadow: var(--shadow-card-hover);
   list-style: none;
 }
 
@@ -1571,7 +1575,7 @@ textarea.chat-input {
 }
 
 .chat-pins-list .cell-muted {
-  font-size: 11px;
+  font-size: var(--font-caption);
 }
 
 .chat-call-record svg {

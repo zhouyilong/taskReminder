@@ -293,30 +293,30 @@ async function copyHash(release: AdminReleaseSummary) {
   gap: 6px;
   padding: 10px 12px;
   border: 1px solid var(--border-strong);
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   background: var(--bg-surface);
   color: var(--text-base);
 }
 .release-entry strong {
   color: var(--text-title);
-  font-size: 14px;
+  font-size: var(--font-lead);
 }
 .release-entry code {
   padding: 2px 8px;
-  border-radius: 6px;
+  border-radius: var(--radius-xs);
   border: 1px solid var(--border);
   background: var(--bg-muted);
   color: var(--text-base);
-  font-size: 12px;
+  font-size: var(--font-meta);
   font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
 }
 .release-entry .tag.is-offline {
-  border-color: var(--warning-border);
+  border-color: transparent;
   background: var(--warning-soft);
   color: var(--warning-text);
 }
 .release-entry .latest-release {
-  border-color: var(--primary-border);
+  border-color: transparent;
   background: var(--primary-soft);
   color: var(--primary-text);
 }

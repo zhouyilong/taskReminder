@@ -166,7 +166,7 @@ const confirmDelete = () => {
 }
 
 .batch-hint {
-  font-size: 12px;
+  font-size: var(--font-meta);
   color: var(--text-muted);
 }
 

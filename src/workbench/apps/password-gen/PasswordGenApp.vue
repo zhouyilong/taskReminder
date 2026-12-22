@@ -84,7 +84,7 @@ generate();
   border-radius: var(--radius-sm);
   background: var(--bg-input);
   color: var(--text-title);
-  font-size: 15px;
+  font-size: var(--font-title);
   text-align: left;
   word-break: break-all;
   cursor: pointer;

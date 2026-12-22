@@ -92,13 +92,13 @@ const statusText = computed(() => ({
 .software-release {
   padding: 12px;
   border: 1px solid var(--border-strong);
-  border-radius: 10px;
+  border-radius: var(--radius-sm);
   background: var(--bg-surface);
   color: var(--text-base);
 }
 .software-release strong {
   color: var(--text-title);
-  font-size: 14px;
+  font-size: var(--font-lead);
 }
 .software-release-notes {
   max-height: 220px;

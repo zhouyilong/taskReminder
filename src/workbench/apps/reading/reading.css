@@ -58,7 +58,7 @@
   min-height: 28px;
   height: 28px;
   padding: 0 10px;
-  font-size: 12px;
+  font-size: var(--font-meta);
 }
 
 .rd-root .button.is-danger,
@@ -89,14 +89,14 @@
   border-radius: 50%;
   background: var(--tone, var(--app-slate-bg));
   color: var(--app-icon-fg);
-  font-size: 12px;
+  font-size: var(--font-meta);
   font-weight: var(--weight-bold);
 }
 
 .rd-avatar.is-large {
   width: 40px;
   height: 40px;
-  font-size: 16px;
+  font-size: var(--font-title);
 }
 
 /* ---------- 门槛页 ---------- */
@@ -123,7 +123,7 @@
   height: 64px;
   align-items: center;
   justify-content: center;
-  border-radius: 16px;
+  border-radius: var(--radius);
   background: var(--app-green-bg);
   color: var(--app-icon-fg);
 }
@@ -131,7 +131,7 @@
 .rd-title {
   margin: 0;
   color: var(--text-title);
-  font-size: 18px;
+  font-size: var(--font-heading);
   font-weight: var(--weight-bold);
 }
 
@@ -204,7 +204,7 @@
 }
 
 .rd-reader-sub {
-  font-size: 11px;
+  font-size: var(--font-caption);
 }
 
 .rd-read-today {
@@ -230,7 +230,7 @@
   flex-direction: column;
   gap: 8px;
   padding: 10px;
-  border: 1px solid var(--primary-border);
+  border: 1px solid transparent;
   border-radius: var(--radius-sm);
   background: var(--primary-soft);
   font-size: var(--font-meta);
@@ -282,7 +282,7 @@
 .rd-head-title h1 {
   margin: 0;
   color: var(--text-title);
-  font-size: 17px;
+  font-size: var(--font-heading);
   font-weight: var(--weight-bold);
 }
 
@@ -291,7 +291,7 @@
   align-items: center;
   gap: 4px;
   padding: 3px 10px;
-  border: 1px solid var(--warning-border);
+  border: 1px solid transparent;
   border-radius: 999px;
   background: var(--warning-soft);
   color: var(--warning-text);
@@ -314,7 +314,7 @@
   align-items: center;
   gap: 6px;
   padding: 3px 4px 3px 12px;
-  border: 1px solid var(--primary-border);
+  border: 1px solid transparent;
   border-radius: 999px;
   background: var(--primary-soft);
 }
@@ -335,7 +335,7 @@
   align-items: center;
   gap: 8px;
   padding: 8px 12px;
-  border: 1px solid var(--warning-border);
+  border: 1px solid transparent;
   border-radius: var(--radius-sm);
   background: var(--warning-soft);
   color: var(--warning-text);
@@ -397,7 +397,7 @@
 
 .rd-stats .stat-value small {
   color: var(--text-faint);
-  font-size: 12px;
+  font-size: var(--font-meta);
   font-weight: var(--weight-regular);
 }
 
@@ -419,12 +419,12 @@
 .rd-section-head h3 {
   margin: 0;
   color: var(--text-title);
-  font-size: 14px;
+  font-size: var(--font-lead);
   font-weight: var(--weight-semibold);
 }
 
 .rd-section-head h3 {
-  font-size: 13px;
+  font-size: var(--font-body);
 }
 
 .rd-columns {
@@ -494,13 +494,13 @@
 }
 
 .rd-pace.is-success {
-  border-color: var(--success-border);
+  border-color: transparent;
   background: var(--success-soft);
   color: var(--success-text);
 }
 
 .rd-pace.is-warning {
-  border-color: var(--warning-border);
+  border-color: transparent;
   background: var(--warning-soft);
   color: var(--warning-text);
 }
@@ -544,7 +544,7 @@
   display: block;
   height: 100%;
   border-radius: inherit;
-  background: var(--primary-gradient);
+  background: var(--primary);
 }
 
 .rd-plan-books {
@@ -658,14 +658,14 @@
 }
 
 .rd-cover.is-sm .rd-cover-glyph {
-  font-size: 12px;
+  font-size: var(--font-meta);
 }
 
 .rd-cover-title {
   display: -webkit-box;
   max-width: 86%;
   overflow: hidden;
-  font-size: 11px;
+  font-size: var(--font-caption);
   line-height: 1.35;
   text-align: center;
   -webkit-box-orient: vertical;
@@ -717,7 +717,7 @@
 
 .rd-shelf-title {
   overflow: hidden;
-  font-size: 13px;
+  font-size: var(--font-body);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -840,7 +840,7 @@
 }
 
 .rd-root .chip.rd-chip-together {
-  border-color: var(--violet-border);
+  border-color: transparent;
   background: var(--violet-soft);
   color: var(--violet-text);
 }
@@ -907,7 +907,7 @@
 
 .rd-calendar-week {
   color: var(--text-faint);
-  font-size: 11px;
+  font-size: var(--font-caption);
   text-align: center;
 }
 
@@ -915,11 +915,11 @@
   aspect-ratio: 1;
   padding: 0;
   border: 1px solid transparent;
-  border-radius: 6px;
+  border-radius: var(--radius-xs);
   background: var(--bg-muted);
   color: var(--text-muted);
   font: inherit;
-  font-size: 11px;
+  font-size: var(--font-caption);
   cursor: pointer;
 }
 
@@ -963,14 +963,14 @@
   align-items: center;
   gap: 4px;
   color: var(--text-faint);
-  font-size: 11px;
+  font-size: var(--font-caption);
 }
 
 .rd-day-dot {
   display: inline-block;
   width: 10px;
   height: 10px;
-  border-radius: 3px;
+  border-radius: var(--radius-mini);
   background: var(--bg-muted);
 }
 
@@ -1006,7 +1006,7 @@
   width: 70%;
   max-width: 28px;
   border-radius: 4px 4px 0 0;
-  background: var(--primary-gradient);
+  background: var(--primary);
 }
 
 .rd-bar-value {
@@ -1017,7 +1017,7 @@
 
 .rd-bar-label {
   color: var(--text-faint);
-  font-size: 11px;
+  font-size: var(--font-caption);
 }
 
 /* ---------- 表单与弹窗 ---------- */
@@ -1146,7 +1146,7 @@
   flex-direction: column;
   align-items: center;
   gap: 6px;
-  font-size: 12px;
+  font-size: var(--font-meta);
 }
 
 .rd-stars {
@@ -1226,7 +1226,7 @@
 .rd-pick-index {
   width: 20px;
   color: var(--text-faint);
-  font-size: 12px;
+  font-size: var(--font-meta);
   text-align: right;
 }
 
@@ -1327,9 +1327,9 @@
 .rd-toast.is-celebrate {
   padding: 14px 20px;
   border-color: var(--warning-border);
-  background: linear-gradient(135deg, var(--warning-soft), var(--bg-elevated));
+  background: var(--warning-soft);
   color: var(--text-title);
-  font-size: 15px;
+  font-size: var(--font-title);
   font-weight: var(--weight-semibold);
 }
 

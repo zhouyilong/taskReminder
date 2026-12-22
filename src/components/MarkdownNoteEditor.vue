@@ -257,48 +257,26 @@ watch(() => props.placeholder, () => {
   --crepe-font-code: "JetBrains Mono", "Cascadia Code", "Consolas", monospace;
 }
 
-.markdown-note-editor.theme-light :deep(.milkdown) {
-  --crepe-color-background: #ffffff;
-  --crepe-color-on-background: #182030;
-  --crepe-color-surface: #ffffff;
-  --crepe-color-surface-low: #f7f9fc;
-  --crepe-color-on-surface: #182030;
-  --crepe-color-on-surface-variant: #556278;
-  --crepe-color-outline: #94a3b8;
-  --crepe-color-primary: #3b6cf6;
-  --crepe-color-secondary: #dbeafe;
-  --crepe-color-on-secondary: #1e3a8a;
-  --crepe-color-inverse: #182030;
-  --crepe-color-on-inverse: #fafafa;
-  --crepe-color-inline-code: #be253c;
-  --crepe-color-error: #dc2626;
-  --crepe-color-hover: #eff6ff;
-  --crepe-color-selected: #dbeafe;
-  --crepe-color-inline-area: #f1f5f9;
-  --crepe-shadow-1: 0 10px 24px rgba(15, 23, 42, 0.08);
-  --crepe-shadow-2: 0 16px 34px rgba(15, 23, 42, 0.14);
-}
-
-.markdown-note-editor.theme-dark :deep(.milkdown) {
-  --crepe-color-background: #101727;
-  --crepe-color-on-background: #e2eaf8;
-  --crepe-color-surface: #151e30;
-  --crepe-color-surface-low: #101726;
-  --crepe-color-on-surface: #f0f4ff;
-  --crepe-color-on-surface-variant: #9fb0cc;
-  --crepe-color-outline: rgba(154, 178, 224, 0.48);
-  --crepe-color-primary: #7ca4ff;
-  --crepe-color-secondary: rgba(66, 106, 196, 0.42);
-  --crepe-color-on-secondary: #eaf0ff;
-  --crepe-color-inverse: #f0f4ff;
-  --crepe-color-on-inverse: #101726;
-  --crepe-color-inline-code: #ffb4ab;
-  --crepe-color-error: #ff8f8f;
-  --crepe-color-hover: rgba(74, 110, 186, 0.18);
-  --crepe-color-selected: rgba(82, 130, 255, 0.24);
-  --crepe-color-inline-area: rgba(16, 23, 39, 0.72);
-  --crepe-shadow-1: 0 12px 28px rgba(2, 6, 23, 0.42);
-  --crepe-shadow-2: 0 18px 40px rgba(2, 6, 23, 0.54);
+.markdown-note-editor :deep(.milkdown) {
+  --crepe-color-background: var(--bg-input);
+  --crepe-color-on-background: var(--text-base);
+  --crepe-color-surface: var(--bg-elevated);
+  --crepe-color-surface-low: var(--bg-muted);
+  --crepe-color-on-surface: var(--text-title);
+  --crepe-color-on-surface-variant: var(--text-muted);
+  --crepe-color-outline: var(--text-faint);
+  --crepe-color-primary: var(--primary-text);
+  --crepe-color-secondary: var(--primary-soft);
+  --crepe-color-on-secondary: var(--primary-text);
+  --crepe-color-inverse: var(--text-title);
+  --crepe-color-on-inverse: var(--bg-surface);
+  --crepe-color-inline-code: var(--danger-text);
+  --crepe-color-error: var(--danger-text);
+  --crepe-color-hover: var(--bg-hover);
+  --crepe-color-selected: var(--primary-soft);
+  --crepe-color-inline-area: var(--bg-muted);
+  --crepe-shadow-1: var(--shadow-card-hover);
+  --crepe-shadow-2: var(--shadow-float);
 }
 
 .markdown-note-editor :deep(.milkdown .crepe-placeholder) {
@@ -326,11 +304,11 @@ watch(() => props.placeholder, () => {
 }
 
 .markdown-note-editor :deep(.milkdown .ProseMirror pre) {
-  border-radius: 12px;
+  border-radius: var(--radius);
 }
 
 .markdown-note-editor :deep(.milkdown .ProseMirror code) {
-  border-radius: 6px;
+  border-radius: var(--radius-xs);
 }
 
 .markdown-note-editor :deep(.milkdown .ProseMirror ul[data-type="taskList"]) {

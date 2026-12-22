@@ -200,7 +200,7 @@ onBeforeUnmount(() => {
   margin: 22px 0 6px;
   overflow: hidden;
   color: var(--text-title);
-  font-size: 19px;
+  font-size: var(--font-heading);
   font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -209,7 +209,7 @@ onBeforeUnmount(() => {
 .call-status {
   margin: 0;
   color: var(--text-muted);
-  font-size: 13px;
+  font-size: var(--font-body);
   font-variant-numeric: tabular-nums;
   line-height: 1.6;
   text-align: center;
@@ -222,7 +222,7 @@ onBeforeUnmount(() => {
 .call-muted {
   margin: 6px 0 0;
   color: var(--warning-text);
-  font-size: 12px;
+  font-size: var(--font-meta);
 }
 
 .call-actions {
@@ -242,7 +242,7 @@ onBeforeUnmount(() => {
   background: transparent;
   color: var(--text-muted);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--font-meta);
   cursor: pointer;
 }
 

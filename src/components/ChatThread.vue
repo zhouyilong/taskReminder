@@ -262,43 +262,6 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="CHAT_ICONS.close" /></svg>
         </button>
       </div>
-      <div class="chat-toolbar">
-        <div class="chat-toolbar-anchor">
-          <button
-            class="chat-tool"
-            :class="{ 'is-active': emojiOpen }"
-            type="button"
-            title="表情"
-            aria-label="表情"
-            :disabled="Boolean(blockedReason)"
-            @mousedown.stop
-            @click="emojiOpen = !emojiOpen"
-          >
-            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" /><path d="M8.5 14.5c.9 1.3 2.1 2 3.5 2s2.6-.7 3.5-2" /><path d="M9 9.8h.01M15 9.8h.01" stroke-width="2.4" /></svg>
-          </button>
-          <ChatEmojiPicker v-if="emojiOpen" @select="insertEmoji" />
-        </div>
-        <template v-if="canSendFiles">
-          <button class="chat-tool" type="button" title="添加图片" aria-label="添加图片" :disabled="Boolean(blockedReason)" @click="pickFiles(true)">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="14" rx="2.5" /><circle cx="9" cy="10" r="1.6" /><path d="M4 17l5-4.5 3.5 3 3-2.5L20 17" /></svg>
-          </button>
-          <button class="chat-tool" type="button" title="添加文件" aria-label="添加文件" :disabled="Boolean(blockedReason)" @click="pickFiles(false)">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3.5H7.5A2 2 0 0 0 5.5 5.5v13a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2V8z" /><path d="M14 3.5V8h4.5" /></svg>
-          </button>
-          <button v-if="canDrive" class="chat-tool" type="button" title="从微盘选择" aria-label="从微盘选择" :disabled="Boolean(blockedReason)" @click="drivePicking = true">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="WORKBENCH_ICON_PATHS.folder" /></svg>
-          </button>
-          <span v-if="screenshotSupported" class="chat-tool-split">
-            <button class="chat-tool" type="button" title="截图" aria-label="截图" :disabled="Boolean(blockedReason) || capturing" @click="startScreenshot">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6.5" cy="17.5" r="2.6" /><circle cx="17.5" cy="17.5" r="2.6" /><path d="M8 15.4L17.5 4M16 15.4L6.5 4" /></svg>
-            </button>
-            <button class="chat-tool is-caret" type="button" title="截图选项" aria-label="截图选项" :disabled="Boolean(blockedReason)" @click.stop="openScreenshotMenu">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5" /></svg>
-            </button>
-          </span>
-          <span class="chat-toolbar-hint">支持粘贴截图、拖入文件</span>
-        </template>
-      </div>
       <div v-if="files.length" class="chat-staged" aria-label="待发送附件">
         <div v-for="(file, index) in files" :key="index" class="chat-staged-item">
           <button v-if="file.previewUrl" type="button" class="chat-staged-preview"
@@ -315,27 +278,64 @@
           </button>
         </div>
       </div>
-      <div class="chat-input-row">
-        <textarea
-          ref="input"
-          v-model="draft"
-          class="chat-input"
-          rows="1"
-          :disabled="Boolean(blockedReason)"
-          :placeholder="blockedReason || (files.length ? '添加说明（可选），Enter 发送' : online ? '输入消息，Enter 发送，Shift+Enter 换行' : '连接中断，仍可发送：发送失败的消息会在恢复连接后自动重发')"
-          aria-label="消息内容"
-          @keydown.enter="onEnter"
-          @input="onInput"
-          @paste="onPaste"
-        ></textarea>
+      <textarea
+        ref="input"
+        v-model="draft"
+        class="chat-input"
+        rows="1"
+        :disabled="Boolean(blockedReason)"
+        :placeholder="blockedReason || (files.length ? '添加说明（可选），Enter 发送' : online ? '输入消息，Enter 发送，Shift+Enter 换行' : '连接中断，仍可发送：发送失败的消息会在恢复连接后自动重发')"
+        aria-label="消息内容"
+        @keydown.enter="onEnter"
+        @input="onInput"
+        @paste="onPaste"
+      ></textarea>
+      <div class="chat-composer-bar">
+        <div class="chat-toolbar">
+          <div class="chat-toolbar-anchor">
+            <button
+              class="chat-tool"
+              :class="{ 'is-active': emojiOpen }"
+              type="button"
+              title="表情"
+              aria-label="表情"
+              :disabled="Boolean(blockedReason)"
+              @mousedown.stop
+              @click="emojiOpen = !emojiOpen"
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" /><path d="M8.5 14.5c.9 1.3 2.1 2 3.5 2s2.6-.7 3.5-2" /><path d="M9 9.8h.01M15 9.8h.01" stroke-width="2.4" /></svg>
+            </button>
+            <ChatEmojiPicker v-if="emojiOpen" @select="insertEmoji" />
+          </div>
+          <template v-if="canSendFiles">
+            <button class="chat-tool" type="button" title="添加图片" aria-label="添加图片" :disabled="Boolean(blockedReason)" @click="pickFiles(true)">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="14" rx="2.5" /><circle cx="9" cy="10" r="1.6" /><path d="M4 17l5-4.5 3.5 3 3-2.5L20 17" /></svg>
+            </button>
+            <button class="chat-tool" type="button" title="添加文件" aria-label="添加文件" :disabled="Boolean(blockedReason)" @click="pickFiles(false)">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3.5H7.5A2 2 0 0 0 5.5 5.5v13a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2V8z" /><path d="M14 3.5V8h4.5" /></svg>
+            </button>
+            <button v-if="canDrive" class="chat-tool" type="button" title="从微盘选择" aria-label="从微盘选择" :disabled="Boolean(blockedReason)" @click="drivePicking = true">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="WORKBENCH_ICON_PATHS.folder" /></svg>
+            </button>
+            <span v-if="screenshotSupported" class="chat-tool-split">
+              <button class="chat-tool" type="button" title="截图" aria-label="截图" :disabled="Boolean(blockedReason) || capturing" @click="startScreenshot">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6.5" cy="17.5" r="2.6" /><circle cx="17.5" cy="17.5" r="2.6" /><path d="M8 15.4L17.5 4M16 15.4L6.5 4" /></svg>
+              </button>
+              <button class="chat-tool is-caret" type="button" title="截图选项" aria-label="截图选项" :disabled="Boolean(blockedReason)" @click.stop="openScreenshotMenu">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5" /></svg>
+              </button>
+            </span>
+            <span class="chat-toolbar-hint">支持粘贴截图、拖入文件</span>
+          </template>
+        </div>
+        <span v-if="length > MAX_MESSAGE_CHARS - 200" class="chat-count" :class="{ 'is-over': length > MAX_MESSAGE_CHARS }">
+          {{ length }} / {{ MAX_MESSAGE_CHARS }}
+        </span>
         <button class="button chat-send" type="submit" :disabled="!canSend" title="发送（Enter）">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="CHAT_ICONS.send" /></svg>
           发送
         </button>
       </div>
-      <span v-if="length > MAX_MESSAGE_CHARS - 200" class="chat-count" :class="{ 'is-over': length > MAX_MESSAGE_CHARS }">
-        {{ length }} / {{ MAX_MESSAGE_CHARS }}
-      </span>
     </form>
   </div>
 </template>
@@ -604,7 +604,7 @@ const resize = () => {
   const element = input.value;
   if (!element) return;
   element.style.height = "auto";
-  element.style.height = `${Math.min(element.scrollHeight + 2, 140)}px`;
+  element.style.height = `${Math.min(element.scrollHeight + 2, 200)}px`;
 };
 
 watch(draft, () => void nextTick(resize));

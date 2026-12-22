@@ -1,6 +1,9 @@
 import { createApp } from "vue";
+import { installSkin } from "./skin";
 import "./styles.css";
 import { renderStartupError } from "./startupError";
+
+installSkin();
 
 document.documentElement.classList.add("quick-add-mode");
 document.body.classList.add("quick-add-mode");

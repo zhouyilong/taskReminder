@@ -30,7 +30,7 @@
 
 .wba-card-title {
   color: var(--text-title);
-  font-size: 14px;
+  font-size: var(--font-lead);
   font-weight: var(--weight-bold);
 }
 
@@ -107,7 +107,7 @@
   border-radius: var(--radius-sm);
   background: var(--bg-input);
   color: var(--text-base);
-  font-size: 13px;
+  font-size: var(--font-body);
   line-height: 1.6;
   resize: vertical;
   box-sizing: border-box;

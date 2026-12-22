@@ -2,7 +2,10 @@ import { createApp } from "vue";
 import { api } from "./api";
 import { errorMessage } from "./format";
 import { safeStorage } from "./safeStorage";
+import { installSkin } from "./skin";
 import "./styles.css";
+
+installSkin();
 
 document.documentElement.classList.add("screenshot-mode");
 // 跟随应用主题；没有手动选过时跟随系统。

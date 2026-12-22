@@ -169,7 +169,7 @@ onBeforeUnmount(() => {
 
 .qr-login-placeholder {
   color: var(--qr-fg);
-  font-size: 13px;
+  font-size: var(--font-body);
   opacity: 0.6;
 }
 
@@ -185,7 +185,7 @@ onBeforeUnmount(() => {
   gap: 8px;
   border-radius: 14px;
   color: var(--qr-fg);
-  font-size: 14px;
+  font-size: var(--font-lead);
   font-weight: 600;
 }
 
@@ -216,17 +216,17 @@ onBeforeUnmount(() => {
 
 .qr-login-title {
   color: var(--text-title);
-  font-size: 15px;
+  font-size: var(--font-title);
 }
 
 .qr-login-detail {
   color: var(--text-muted);
-  font-size: 13px;
+  font-size: var(--font-body);
 }
 
 .qr-login-countdown {
   color: var(--text-faint);
-  font-size: 12px;
+  font-size: var(--font-meta);
   font-variant-numeric: tabular-nums;
 }
 </style>

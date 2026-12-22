@@ -225,7 +225,7 @@ onBeforeUnmount(() => {
 }
 
 .attention-eyebrow {
-  font-size: 11.5px;
+  font-size: var(--font-meta);
   font-weight: var(--weight-semibold);
   letter-spacing: 0.02em;
   color: var(--text-muted);
@@ -240,7 +240,7 @@ onBeforeUnmount(() => {
 
 .attention-title {
   margin-top: 2px;
-  font-size: 16.5px;
+  font-size: var(--font-title);
   line-height: 1.35;
   letter-spacing: -0.01em;
   font-weight: var(--weight-bold);
@@ -261,7 +261,7 @@ onBeforeUnmount(() => {
   max-width: 220px;
   padding-left: 14px;
   border-left: 1px solid var(--border-strong);
-  font-size: 12px;
+  font-size: var(--font-meta);
   font-weight: 500;
   color: var(--text-muted);
   white-space: nowrap;

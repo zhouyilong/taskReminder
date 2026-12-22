@@ -124,7 +124,7 @@ onBeforeUnmount(() => unlisten?.());
 
 .scroll-shot p {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--font-meta);
   line-height: 1.5;
   text-align: center;
 }

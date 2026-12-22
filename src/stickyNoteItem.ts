@@ -1,6 +1,9 @@
 import { createApp } from "vue";
+import { installSkin } from "./skin";
 import "./styles.css";
 import { renderStartupError } from "./startupError";
+
+installSkin();
 
 document.documentElement.classList.add("sticky-note-mode");
 document.body.classList.add("sticky-note-mode");

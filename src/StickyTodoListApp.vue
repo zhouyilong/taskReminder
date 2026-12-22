@@ -998,7 +998,7 @@ onBeforeUnmount(() => {
   height: calc(18px * var(--sticky-ui-scale));
   padding: 0 calc(4px * var(--sticky-ui-scale));
   border-radius: calc(5px * var(--sticky-ui-scale));
-  background: linear-gradient(180deg, #f56368 0%, var(--urgent) 100%);
+  background: var(--urgent);
   color: var(--urgent-on);
   font-size: calc(11px * var(--sticky-ui-scale));
   font-weight: 700;

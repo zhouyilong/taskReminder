@@ -357,7 +357,7 @@ const confirmDeleteSession = (session: TimeSession) => {
   justify-content: center;
   gap: 12px;
   padding: 18px 16px 12px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--card-border);
   border-radius: var(--radius);
   background: var(--bg-surface);
   box-shadow: var(--shadow-soft);

@@ -317,10 +317,7 @@ onBeforeUnmount(() => {
   gap: 11px;
   padding: 14px 16px 14px;
   border: 1px solid var(--border-strong);
-  background:
-    radial-gradient(120% 90% at 0% 0%, var(--primary-soft), transparent 56%),
-    var(--bg-surface);
-  box-shadow: inset 0 2.5px 0 var(--primary);
+  background: var(--bg-surface);
   font-family: var(--font-sans);
   color: var(--text-base);
 }
@@ -343,7 +340,7 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 7px;
   color: var(--text-title);
-  font-size: 14.5px;
+  font-size: var(--font-lead);
   font-weight: var(--weight-bold);
   letter-spacing: -0.01em;
 }
@@ -359,7 +356,7 @@ onBeforeUnmount(() => {
 
 .quick-add-hint {
   color: var(--text-faint);
-  font-size: 11.5px;
+  font-size: var(--font-meta);
   font-weight: 500;
 }
 
@@ -368,8 +365,8 @@ onBeforeUnmount(() => {
   box-sizing: border-box;
   height: 40px;
   padding: 0 12px;
-  border-radius: 10px;
-  font-size: 14px;
+  border-radius: var(--radius-sm);
+  font-size: var(--font-lead);
   font-weight: 500;
 }
 
@@ -388,7 +385,7 @@ onBeforeUnmount(() => {
   background: var(--bg-muted);
   color: var(--text-muted);
   font: inherit;
-  font-size: 11.5px;
+  font-size: var(--font-meta);
   font-weight: 600;
   cursor: pointer;
   transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease, transform 0.12s ease;
