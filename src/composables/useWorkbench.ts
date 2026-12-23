@@ -30,7 +30,9 @@ import {
   toggleFavorite,
   visibleApps,
 } from "../workbench/catalog";
+import type { WorkbenchTarget } from "../workbench/attention";
 import { REGISTERED_APP_KEYS } from "../workbench/registry";
+import { requestTarget } from "../workbench/target";
 import { useCloud } from "./useCloud";
 
 type CatalogSource = "server" | "builtin" | "cache";
@@ -202,10 +204,10 @@ const recordRecent = (key: string) => {
   writeJson(storageKey("recent"), recent.value);
 };
 
-const openStandalone = async (key: string) => {
+const openStandalone = async (key: string, target?: WorkbenchTarget) => {
   if (!appMap.value.has(key)) return false;
   try {
-    await api.openStandalone(key);
+    await api.openStandalone(key, null, target);
     recordRecent(key);
     return true;
   } catch (error) {
@@ -253,11 +255,13 @@ const openInTab = (key: string) => {
   recordRecent(key);
 };
 
-/** 按打开方式打开：独立窗口打不开时退回工作台内。 */
-const openApp = async (key: string) => {
-  if (!appMap.value.has(key)) return;
-  if (openModeOf(key) === "window" && (await openStandalone(key))) return;
+/** 按打开方式打开：独立窗口打不开时退回工作台内。`target` 为到达的位置（v3.2.26）；返回实际的打开方式。 */
+const openApp = async (key: string, target?: WorkbenchTarget): Promise<AppOpenMode | null> => {
+  if (!appMap.value.has(key)) return null;
+  if (openModeOf(key) === "window" && (await openStandalone(key, target))) return "window";
+  if (target) requestTarget(target);
   openInTab(key);
+  return "tab";
 };
 
 const closeApp = (key: string) => {
@@ -288,7 +292,7 @@ watch(scope, () => {
   if (loadedScope) void load(true);
 });
 
-/** 子应用自己报告的角标数字（v3.2.9，如物品管理的“需关注”数量），只在本次运行中有效。 */
+/** 应用图标的角标数字：由 `useAttention` 按“需要关注”的条数写入（v3.2.26），只在主窗口、本次运行中有效。 */
 const badges = reactive<Record<string, number>>({});
 const setBadge = (appKey: string, count: number) => {
   if (count > 0) badges[appKey] = count;

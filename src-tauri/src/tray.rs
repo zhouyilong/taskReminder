@@ -460,7 +460,7 @@ pub fn setup_tray(app: &AppHandle) -> Result<(), tauri::Error> {
                 let handle = app.clone();
                 tauri::async_runtime::spawn(async move {
                     if let Err(error) =
-                        crate::windows::standalone::open_standalone(handle, None, None).await
+                        crate::windows::standalone::open_standalone(handle, None, None, None).await
                     {
                         eprintln!("[tray] 打开聊天失败: {error}");
                     }

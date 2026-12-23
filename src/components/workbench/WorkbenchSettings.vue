@@ -52,7 +52,7 @@
             </div>
             <!-- 应用自己的设置（在 registry.ts 的 WORKBENCH_APP_SETTINGS 登记）。 -->
             <div v-if="settingsFor(app.key)" class="wbs-app-extra">
-              <component :is="settingsFor(app.key)" />
+              <component :is="settingsFor(app.key)" :app-key="app.key" />
             </div>
           </li>
           <li v-if="!shown.length" class="wbs-empty cell-muted">{{ apps.length ? "没有匹配的应用" : "暂无可用的应用" }}</li>
@@ -62,7 +62,7 @@
     <div class="wbs-foot">
       <span class="cell-muted">保存在本机，立即生效</span>
       <span class="wbs-spacer"></span>
-      <button type="button" class="button secondary" @click="resetWorkbenchSettings">恢复默认</button>
+      <button type="button" class="button secondary" @click="resetAll">恢复默认</button>
       <button type="button" class="button" @click="emit('close')">完成</button>
     </div>
   </Modal>
@@ -74,6 +74,7 @@
 import { computed, defineAsyncComponent, ref, watch, type Component } from "vue";
 import Modal from "../Modal.vue";
 import AppIcon from "./AppIcon.vue";
+import { useAttention } from "../../composables/useAttention";
 import { useWorkbench } from "../../composables/useWorkbench";
 import { MAX_TABS_LIMIT, MIN_TABS, searchApps } from "../../workbench/catalog";
 import { WORKBENCH_APP_SETTINGS } from "../../workbench/registry";
@@ -82,6 +83,11 @@ const props = defineProps<{ open: boolean }>();
 const emit = defineEmits<{ close: [] }>();
 
 const { apps, categoryName, openModeOf, setOpenMode, maxTabs, setMaxTabs, resetWorkbenchSettings } = useWorkbench();
+const { resetEnabled } = useAttention();
+const resetAll = () => {
+  resetWorkbenchSettings();
+  resetEnabled();
+};
 
 const TAB_COUNTS = Array.from({ length: MAX_TABS_LIMIT - MIN_TABS + 1 }, (_, index) => MIN_TABS + index);
 const keyword = ref("");

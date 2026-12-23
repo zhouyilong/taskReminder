@@ -15,6 +15,8 @@ use crate::windows::placement::{self, Rect};
 
 pub const CHAT_LABEL: &str = "chat";
 const WORKBENCH_PREFIX: &str = "workbench-";
+/// 让已打开的工作台应用窗口到达某个位置（v3.2.26）。
+const OPEN_TARGET_EVENT: &str = "workbench-open-target";
 const MIN_WIDTH: f64 = 480.0;
 const MIN_HEIGHT: f64 = 420.0;
 
@@ -182,6 +184,7 @@ pub async fn open_standalone(
     app: AppHandle,
     app_key: Option<String>,
     conversation_id: Option<String>,
+    target: Option<serde_json::Value>,
 ) -> ApiResult<()> {
     let (label, title, width, height) = match app_key {
         Some(key) => {
@@ -202,16 +205,22 @@ pub async fn open_standalone(
         }
     };
     let window = if let Some(window) = app.get_webview_window(&label) {
+        if let Some(target) = &target {
+            let _ = app.emit_to(label.as_str(), OPEN_TARGET_EVENT, target);
+        }
         window
     } else {
-        let initial = serde_json::to_string(&conversation_id).map_err(|e| e.to_string())?;
+        let conversation = serde_json::to_string(&conversation_id).map_err(|e| e.to_string())?;
+        let target = serde_json::to_string(&target).map_err(|e| e.to_string())?;
         let window =
             WebviewWindowBuilder::new(&app, &label, WebviewUrl::App("standalone.html".into()))
                 .title(title)
                 .visible(false)
                 .inner_size(width, height)
                 .min_inner_size(MIN_WIDTH, MIN_HEIGHT)
-                .initialization_script(format!("window.__CHAT_TARGET__={initial};"))
+                .initialization_script(format!(
+                    "window.__CHAT_TARGET__={conversation};window.__WORKBENCH_TARGET__={target};"
+                ))
                 .build()
                 .map_err(|e| e.to_string())?;
         let saved = app

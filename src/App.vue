@@ -89,6 +89,7 @@ import { resolveShortcut, VIEW_SHORTCUT_EVENT, type ShortcutAction } from "./key
 import { closeTopModal, hasOpenModal } from "./modalStack";
 import { isTabKey, type TabKey } from "./navigation";
 import { safeStorage } from "./safeStorage";
+import { useAttention } from "./composables/useAttention";
 import { useAppData } from "./composables/useAppData";
 import { useCloud } from "./composables/useCloud";
 import { useSettings } from "./composables/useSettings";
@@ -132,6 +133,7 @@ const { cloudStatus, refreshCloudStatus, handleMergeFinished, installAutoReconne
 const { openSearch } = useSearchPalette();
 const { initializeChat } = useChat();
 const { initializeFocus } = useFocus();
+const { startAttention } = useAttention();
 const { maybeShowReview } = useReview();
 const { requestedTab } = useNavigation();
 
@@ -311,6 +313,7 @@ onMounted(async () => {
   });
   // 下班时间到点（v3.2.2）：后端已显示主窗口，这里决定弹出哪张回顾。
   await listenSafely("review-due", () => maybeShowReview());
+  startAttention();
   await maybeShowReview();
 });
 

@@ -35,6 +35,6 @@ export const fileActions = (
   ...(file.mime.startsWith("image/")
     ? [{ label: "复制图片", action: () => void run(() => drive.copyImage(source, file.sha256), "已复制图片") }]
     : []),
-  { label: "另存为…", action: () => void run(() => drive.saveFile(source, file.sha256, name), "已保存") },
-  { label: "打开文件夹", action: () => void run(() => drive.openFolder(source, file.sha256, name)) }
+  { label: "另存为…", action: () => void run(() => drive.saveFile(source, file, name)) },
+  { label: "打开文件夹", action: () => void run(() => drive.openFolder(source, file, name)) }
 ];

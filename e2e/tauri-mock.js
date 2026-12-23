@@ -125,7 +125,7 @@
     // 网络代理（v3.2.5）。
     network: { proxyMode: "none", effectiveProxy: null, serverUrl: "https://cloud.example.test", ...(seed.network ?? {}) },
     updater: {
-      revision: 0, phase: "idle", release: null, currentVersion: "3.2.25",
+      revision: 0, phase: "idle", release: null, currentVersion: "3.2.26",
       serverUrl: "https://updates.example.test", secureTransport: true, platformSupported: true,
       lastCheckAt: null, downloadedBytes: 0, error: null, ...(seed.updater ?? {})
     },
@@ -295,7 +295,27 @@
       ]
     };
   };
-  const chat = { ...defaultChat(), ...(seed.chat ?? {}) };
+  const chat = { holdDownloads: false, downloads: [], ...defaultChat(), ...(seed.chat ?? {}) };
+  /** 保存文件（v3.2.26）：默认立即完成；`holdDownloads` 时先报告开始，等测试推进。 */
+  const heldDownload = (id, path) => {
+    if (!chat.holdDownloads) return path;
+    emit("chat-download-progress", [id, 0]);
+    return new Promise((resolve, reject) => {
+      const remove = () => chat.downloads.splice(chat.downloads.findIndex(item => item.id === id), 1);
+      chat.downloads.push({
+        id,
+        progress: received => emit("chat-download-progress", [id, received]),
+        finish: (result = path) => {
+          remove();
+          resolve(result);
+        },
+        fail: reason => {
+          remove();
+          reject(reason);
+        }
+      });
+    });
+  };
   let nextMessageId = 100;
   let nextFileId = 1;
   // 1×1 的 PNG，供图片消息显示。
@@ -1767,7 +1787,7 @@
     }),
     cloud_test_connection: () => ({
       status: "ok",
-      version: "3.2.25",
+      version: "3.2.26",
       schemaVersion: "3.0.0",
       syncFeatures: ["task.reminderOffsets", "recurring.repeatOptions", "time.sessions", "task.note"],
       authFeatures: ["auth.qr"]
@@ -2027,6 +2047,13 @@
       if (created) inventory.db.todos.push(taskId);
       return { taskId, created, dueAt: `${date} 17:30:00`, title };
     },
+    // 待办状态（v3.2.26）：`inventory.db.doneTodos` 里的视为已完成。
+    inventory_todo_states: ({ entries }) =>
+      entries.map(({ itemId, kind, date }) => {
+        const taskId = `todo-${itemId}-${kind}-${date}`;
+        if (inventory.db.doneTodos?.includes(taskId)) return "done";
+        return inventory.db.todos.includes(taskId) ? "active" : "none";
+      }),
     inventory_save_text: () => "C:/Users/test/我家-物品清单.csv",
     check_holiday_updates: () => ({ changed: false, years: [2025, 2026, 2027] }),
     "plugin:dialog|message": ({ buttons }) => (buttons ? (seed.confirmAnswer ?? "Ok") : null),
@@ -2046,7 +2073,7 @@
     list_backups: () => ({ backups: [], dir: "" }),
     create_backup_now: () => null,
     open_backup_dir: () => null,
-    "plugin:app|version": () => "3.2.25",
+    "plugin:app|version": () => "3.2.26",
     "plugin:app|name": () => "任务提醒",
     "plugin:event|listen": ({ event, handler }) => {
       const list = listeners.get(event) ?? [];
@@ -2075,7 +2102,7 @@
     admin_list_releases: () => state.releases,
     admin_pick_release_file: () => ({
       path: "/mock/任务提醒_3.2.5_x64_zh-CN.msi",
-      fileName: "任务提醒_3.2.25_x64_zh-CN.msi", fileSize: 2048, guessedVersion: "3.2.25"
+      fileName: "任务提醒_3.2.26_x64_zh-CN.msi", fileSize: 2048, guessedVersion: "3.2.26"
     }),
     admin_upload_release: ({ upload }) => {
       const release = {
@@ -2118,11 +2145,17 @@
     },
     chat_upload_bytes: bytes => uploadChatFile("截图.png", bytes?.length ?? 100),
     chat_file_bytes: ({ thumbnail }) => Uint8Array.from(atob((thumbnail ? chat.thumbnail : chat.png) ?? PNG_BASE64), char => char.charCodeAt(0)).buffer,
-    chat_save_file: ({ name }) => `C:/Users/me/Downloads/${name}`,
+    // v3.2.26：`chat.holdDownloads` 为真时停在下载中，由测试用 `chat.downloads[…]` 推进、完成或报错。
+    chat_save_file: ({ name, downloadId }) => heldDownload(downloadId, `C:/Users/me/Downloads/${name}`),
+    chat_cancel_download: ({ downloadId }) => {
+      const held = chat.downloads.find(item => item.id === downloadId);
+      held?.finish(null);
+      return Boolean(held);
+    },
     chat_copy_image: () => null,
     chat_reveal_file: () => null,
     // v3.2.18：打开文件夹、定位消息、微盘。
-    chat_open_folder: ({ name }) => `C:/Users/me/Downloads/任务提醒/${name}`,
+    chat_open_folder: ({ name, downloadId }) => heldDownload(downloadId, `C:/Users/me/Downloads/任务提醒/${name}`),
     chat_locate_message: () => null,
     drive_status: () => ({
       cloud: state.cloud.mode === "cloud", userId: state.cloud.userId ?? "", online: !drive.offline, supported: drive.supported, fileLimits: chat.fileLimits,

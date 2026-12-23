@@ -78,6 +78,7 @@
         </button>
       </div>
     </div>
+    <DownloadBar />
     <div v-if="toast" class="chat-toast" role="status">{{ toast }}</div>
   </Modal>
 
@@ -92,6 +93,7 @@ import { computed, defineAsyncComponent, onBeforeUnmount, ref, watch } from "vue
 import ChatAttachmentView from "./ChatAttachmentView.vue";
 import ChatForwardModal from "./ChatForwardModal.vue";
 import ChatMessageContent from "./ChatMessageContent.vue";
+import DownloadBar from "./DownloadBar.vue";
 import ImageViewer from "./ImageViewer.vue";
 import Modal from "./Modal.vue";
 import { api } from "../api";
@@ -101,6 +103,7 @@ import { copyText } from "../clipboard";
 import { errorMessage } from "../format";
 import type { ViewerImage } from "../imageViewer";
 import { useChat } from "../composables/useChat";
+import { useDownloads } from "../composables/useDownloads";
 import type { ChatFavorite } from "../types";
 import type { DriveImportSource } from "../workbench/apps/drive/types";
 
@@ -115,6 +118,7 @@ const KINDS: { key: Kind; label: string }[] = [
 ];
 
 const { favoritesOpen, favoritesVersion, currentUserId, online, canSendFiles, canDrive, openMessage } = useChat();
+const { saveFile, openFolder: openFileFolder } = useDownloads();
 
 const keyword = ref("");
 const kind = ref<Kind>("");
@@ -201,7 +205,7 @@ const images = computed<ViewerImage[]>(() =>
             name: content,
             load: () => chatFileUrl({ favoriteId: id }, attachment),
             copy: () => api.chatCopyImage({ favoriteId: id }, attachment.sha256),
-            save: () => api.chatSaveFile({ favoriteId: id }, attachment.sha256, content)
+            save: () => saveFile({ favoriteId: id }, attachment, content)
           }
         ]
       : []
@@ -223,7 +227,7 @@ const copyImage = async (item: ChatFavorite) => {
 };
 const openFolder = async (item: ChatFavorite) => {
   try {
-    await api.chatOpenFolder({ favoriteId: item.id }, item.attachment!.sha256, item.content);
+    await openFileFolder({ favoriteId: item.id }, item.attachment!, item.content);
   } catch (caught) {
     notice(`打开文件夹失败：${errorMessage(caught)}`);
   }

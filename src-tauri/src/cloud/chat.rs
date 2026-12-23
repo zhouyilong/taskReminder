@@ -192,7 +192,7 @@ pub fn open_chat_from_alert(app: &AppHandle, conversation_id: Option<String>) {
     // 调用方可能在主线程（托盘、同步命令），建窗口要放到别的线程。
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        if let Err(err) = open_standalone(app.clone(), None, target.clone()).await {
+        if let Err(err) = open_standalone(app.clone(), None, target.clone(), None).await {
             eprintln!("[chat] 打开独立聊天窗口失败，改用主窗口: {err}");
             open_in_main(&app, target);
         }

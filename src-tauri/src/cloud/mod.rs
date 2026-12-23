@@ -3,6 +3,7 @@
 mod avatars;
 mod chat;
 mod chat_files;
+pub mod downloads;
 mod drive;
 mod inventory;
 mod qr_login;
@@ -219,6 +220,8 @@ pub struct CloudSyncService {
     event_sync: Arc<Coalescer>,
     /// 正在进行的扫码登录（v3.2.7）：轮询令牌只留在这里，不交给前端。
     qr_login: Arc<Mutex<Option<qr_login::PendingQrLogin>>>,
+    /// 正在下载、可以取消的文件（v3.2.26）。
+    downloads: downloads::DownloadRegistry,
 }
 
 /// 合并重复的后台任务：执行期间再次请求只记一次，结束后补跑一轮。
@@ -291,6 +294,7 @@ impl CloudSyncService {
             sync_retry: Arc::default(),
             event_sync: Arc::default(),
             qr_login: Arc::default(),
+            downloads: Default::default(),
         }
     }
 

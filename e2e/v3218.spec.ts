@@ -40,7 +40,7 @@ test("聊天右键文件与图片：打开文件夹", async ({ page }) => {
   await page.locator(".chat-bubble", { hasText: "合同.pdf" }).click({ button: "right" });
   await menuItem(page, "打开文件夹").click();
   await expect.poll(async () => (await invokeCalls(page, "chat_open_folder")).map(call => call.args)).toEqual([
-    { source: { conversationId: "c-alice", messageId: 20 }, sha256: "20".padEnd(64, "0"), name: "合同.pdf" }
+    { source: { conversationId: "c-alice", messageId: 20 }, sha256: "20".padEnd(64, "0"), name: "合同.pdf", downloadId: expect.any(String) }
   ]);
   await page.locator(".chat-bubble img").last().click({ button: "right" });
   await expect(menuItem(page, "打开文件夹")).toBeVisible();

@@ -14,6 +14,7 @@ use task_reminder_core::chat::{
 };
 use tauri::Emitter;
 
+use super::downloads::DownloadHandle;
 use super::{format_network_error, parse_response, status_to_error, CloudSyncService};
 use crate::errors::AppError;
 use crate::paths;
@@ -292,6 +293,19 @@ impl CloudSyncService {
         Ok(uploaded)
     }
 
+    /// 登记一个可取消的下载，`report` 收到已下载的字节数（v3.2.26）。
+    pub fn begin_download(
+        &self,
+        id: &str,
+        report: impl Fn(u64) + Send + Sync + 'static,
+    ) -> DownloadHandle {
+        self.downloads.begin(id, report)
+    }
+
+    pub fn cancel_download(&self, id: &str) -> bool {
+        self.downloads.cancel(id)
+    }
+
     /// 取得消息或收藏里的文件内容：先查本机缓存，没有再下载并校验哈希。
     pub async fn chat_file_bytes(
         &self,
@@ -299,6 +313,20 @@ impl CloudSyncService {
         sha256: &str,
         thumbnail: bool,
     ) -> Result<Vec<u8>, AppError> {
+        self.chat_file_download(source, sha256, thumbnail, None)
+            .await?
+            .ok_or_else(|| AppError::System("下载已取消".to_string()))
+    }
+
+    /// 同 [`Self::chat_file_bytes`]；给了 `download` 时报告进度并可取消（v3.2.26），取消时返回 `None`。
+    /// 本机已有缓存时不报告进度。
+    pub async fn chat_file_download(
+        &self,
+        source: &ChatFileSource,
+        sha256: &str,
+        thumbnail: bool,
+        download: Option<&DownloadHandle>,
+    ) -> Result<Option<Vec<u8>>, AppError> {
         self.ensure_chat_session()?;
         let sha256 = checked_sha(sha256)?.to_string();
         let dir = self.chat_cache_dir()?;
@@ -315,7 +343,7 @@ impl CloudSyncService {
                 .append(true)
                 .open(&cached)
                 .and_then(|file| file.set_modified(SystemTime::now()));
-            return Ok(bytes);
+            return Ok(Some(bytes));
         }
 
         let mut path = source.path()?;
@@ -326,22 +354,33 @@ impl CloudSyncService {
                 "?thumbnail=true"
             });
         }
-        let resp = self
-            .authed_send(|client, base, token| {
-                client
-                    .request(Method::GET, format!("{}{}", base, path))
-                    .bearer_auth(token)
-                    .timeout(TRANSFER_TIMEOUT)
-            })
-            .await?;
+        let request = self.authed_send(|client, base, token| {
+            client
+                .request(Method::GET, format!("{}{}", base, path))
+                .bearer_auth(token)
+                .timeout(TRANSFER_TIMEOUT)
+        });
+        let resp = match download {
+            Some(download) => {
+                download.started();
+                match download.guard(request).await {
+                    Some(resp) => resp?,
+                    None => return Ok(None),
+                }
+            }
+            None => request.await?,
+        };
         if !resp.status().is_success() {
             return Err(status_to_error(resp).await);
         }
-        let bytes = resp
-            .bytes()
-            .await
-            .map_err(|e| format_network_error("下载文件失败", &e))?
-            .to_vec();
+        let received = match download {
+            Some(download) => download.collect(resp.bytes_stream()).await,
+            None => resp.bytes().await.map(|bytes| Some(bytes.to_vec())),
+        };
+        let Some(bytes) = received.map_err(|e| format_network_error("下载文件失败", &e))?
+        else {
+            return Ok(None);
+        };
         let (bytes, ok) = {
             let expected = sha256.clone();
             tauri::async_runtime::spawn_blocking(move || {
@@ -357,7 +396,7 @@ impl CloudSyncService {
         if let Err(err) = write_cache(&dir, &sha256, &bytes, CACHE_LIMIT_BYTES) {
             eprintln!("[chat] 缓存聊天文件失败: {}", err);
         }
-        Ok(bytes)
+        Ok(Some(bytes))
     }
 
     /// 上报“正在输入”（v3.2.6），失败不重试。

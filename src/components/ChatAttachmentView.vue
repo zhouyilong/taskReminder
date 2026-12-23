@@ -25,12 +25,14 @@
       <span class="chat-file-name" :title="name">{{ name }}</span>
       <span class="chat-file-meta">
         <template v-if="!available">文件已被清理</template>
-        <template v-else>{{ size }}</template>
+        <template v-else>{{ progressText || size }}</template>
       </span>
+      <progress v-if="progressText && download" class="chat-file-progress" :value="downloadPercent(download)" max="100" :aria-label="`${name} 下载进度`" />
     </span>
     <span v-if="available" class="chat-file-actions">
-      <button class="chat-action" type="button" :disabled="saving" @click="save">{{ saving ? "保存中…" : "保存" }}</button>
-      <button v-if="savedPath" class="chat-action" type="button" @click="reveal">打开文件夹</button>
+      <button v-if="download && downloadPhase(download) === 'downloading'" class="chat-action" type="button" @click="cancel(download.id)">取消</button>
+      <button v-else class="chat-action" type="button" :disabled="Boolean(download)" @click="save">保存</button>
+      <button v-if="savedPath && !download" class="chat-action" type="button" @click="reveal">打开文件夹</button>
     </span>
   </div>
 </template>
@@ -39,7 +41,9 @@
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { api } from "../api";
 import { fileExtension, formatFileSize } from "../chat";
+import { downloadPercent, downloadPhase, downloadText } from "../chatDownloads";
 import { chatFileUrl } from "../chatFileCache";
+import { useDownloads } from "../composables/useDownloads";
 import { errorMessage } from "../format";
 import type { ChatAttachment, ChatFileSource } from "../types";
 
@@ -56,8 +60,11 @@ const emit = defineEmits<{ preview: [payload: { url: string; name: string; messa
 const root = ref<HTMLElement | null>(null);
 const url = ref("");
 const error = ref(false);
-const saving = ref(false);
-const savedPath = ref("");
+// 进度按文件内容保存在 useDownloads 里（v3.2.26），消息滚走或切换会话后回来仍能看到。
+const { entryOf, savedPaths, saveFile, cancel } = useDownloads();
+const download = computed(() => entryOf(props.attachment?.sha256));
+const progressText = computed(() => (download.value ? downloadText(download.value) : ""));
+const savedPath = computed(() => savedPaths[props.attachment?.sha256 ?? ""] ?? "");
 
 const available = computed(() => Boolean(props.attachment?.available));
 const size = computed(() => formatFileSize(props.attachment?.size ?? 0));
@@ -90,14 +97,10 @@ const imageError = () => {
 const save = async () => {
   const attachment = props.attachment;
   if (!attachment) return;
-  saving.value = true;
   try {
-    const path = await api.chatSaveFile(props.source, attachment.sha256, props.name);
-    if (path) savedPath.value = path;
+    await saveFile(props.source, attachment, props.name);
   } catch (err) {
     alert(`保存文件失败：${errorMessage(err)}`);
-  } finally {
-    saving.value = false;
   }
 };
 

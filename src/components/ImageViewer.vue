@@ -15,6 +15,7 @@
         <button v-if="position > 0" class="viewer-prev" type="button" aria-label="上一张" @click="step(-1)">‹</button>
         <button v-if="position + 1 < images.length" class="viewer-next" type="button" aria-label="下一张" @click="step(1)">›</button>
       </div>
+      <DownloadBar class="viewer-download" />
       <footer>
         <button type="button" aria-label="缩小" @click="zoom(0.8)">−</button>
         <output>{{ Math.round(scale * 100) }}%</output>
@@ -34,6 +35,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { errorMessage } from "../format";
 import type { ViewerImage } from "../imageViewer";
+import DownloadBar from "./DownloadBar.vue";
 
 const props = defineProps<{ images: ViewerImage[]; initial: string }>();
 const emit = defineEmits<{ close: [] }>();
@@ -193,6 +195,10 @@ header, footer {
   padding: 10px 16px;
   background: var(--bg-surface);
   font-size: var(--font-meta);
+}
+
+.viewer-download {
+  margin: 0 16px 8px;
 }
 
 .viewer-name {

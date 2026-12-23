@@ -5,7 +5,7 @@
       <span class="section-meta">{{ formatMonthDay(now) }}</span>
     </div>
 
-    <div class="stat-row">
+    <div class="stat-row" :class="{ 'has-focus': focusTile }">
       <div class="stat-tile">
         <span class="stat-label">今日提醒</span>
         <span class="stat-value">{{ today.summary.total }}</span>
@@ -22,7 +22,13 @@
         <span class="stat-label">今日完成</span>
         <span class="stat-value">{{ today.summary.completedToday }}</span>
       </div>
+      <button v-if="focusTile" type="button" class="stat-tile is-button" title="打开专注" @click="emit('navigate', 'focus')">
+        <span class="stat-label">今日专注（{{ focusTile.unit }}）</span>
+        <span class="stat-value">{{ focusTile.value }}</span>
+      </button>
     </div>
+
+    <AttentionPanel />
 
     <div class="table-card">
       <div class="table-scroll table-scroll-no-x today-scroll">
@@ -107,7 +113,9 @@ import { taskAnchorTime } from "../due";
 import { dueCountdown } from "../countdown";
 import { computed, ref, watch } from "vue";
 import { api } from "../api";
+import AttentionPanel from "../components/AttentionPanel.vue";
 import ChecklistProgress from "../components/ChecklistProgress.vue";
+import { focusTileValue, summarizeFocus } from "../focus";
 import { formatAction, formatClock, formatMonthDay, recordDescription, toLocalDateTimeString, dateKey } from "../format";
 import { buildTodayData, nowMarkerIndex, type TimelineEntry } from "../timeline";
 import type { TabKey } from "../navigation";
@@ -118,7 +126,7 @@ import { useNow } from "../composables/useNow";
 
 const emit = defineEmits<{ (e: "navigate", tab: TabKey): void }>();
 
-const { tasks, completedTasks, recurringTasks, reminderRecords, dataVersion } = useAppData();
+const { tasks, completedTasks, recurringTasks, reminderRecords, timeSessions, dataVersion } = useAppData();
 const {
   toggleTask,
   openTaskMenu,
@@ -154,6 +162,12 @@ const today = computed(() =>
     previews: previews.value,
   })
 );
+
+// 今日专注（v3.2.26）：今天有计时记录（满 1 分钟）时才显示。
+const focusTile = computed(() => {
+  const seconds = summarizeFocus(timeSessions.value, now.value).todaySeconds;
+  return seconds >= 60 ? focusTileValue(seconds) : null;
+});
 
 const markerIndex = computed(() => nowMarkerIndex(today.value.entries, now.value));
 

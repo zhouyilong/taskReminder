@@ -39,6 +39,7 @@ import {
 } from "../chat";
 import { clearAvatarUrls } from "../avatarCache";
 import { clearChatFileUrls } from "../chatFileCache";
+import { useDownloads } from "./useDownloads";
 import { errorMessage } from "../format";
 import { playChatChime } from "../notificationSound";
 import { safeStorage } from "../safeStorage";
@@ -220,6 +221,7 @@ const reset = () => {
   Object.keys(typingSentAt).forEach(key => delete typingSentAt[key]);
   fileLimits.value = DEFAULT_FILE_LIMITS;
   clearChatFileUrls();
+  useDownloads().reset();
   clearAvatarUrls();
   resyncing = false;
   resyncRequested = false;
