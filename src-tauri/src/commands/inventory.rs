@@ -1,10 +1,13 @@
 //! 物品管理（v3.2.9）：只给工作台子应用经 `src/workbench/sdk.ts` 使用。
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, State};
 
 use super::{into_api, ApiResult};
 use crate::cloud::{inventory_todo_id, InventoryApiResponse, InventoryStatus};
+use crate::db::DbManager;
+use crate::errors::AppError;
+use crate::kinds::TaskStatus;
 use crate::recurrence::recurring_todo_due;
 use crate::state::AppState;
 use crate::time;
@@ -141,6 +144,48 @@ fn todo_due(date: Option<&str>) -> String {
     time::format_datetime(&due)
 }
 
+/// 一条提醒对应的待办（v3.2.26，“今天”页据此决定是否显示）。
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InventoryTodoRef {
+    pub item_id: String,
+    pub kind: String,
+    pub date: String,
+}
+
+/// 是否已加入过待办：`none` 没有，`active` 未完成，`done` 已完成或已删除。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum InventoryTodoState {
+    None,
+    Active,
+    Done,
+}
+
+fn todo_state(db: &DbManager, todo: &InventoryTodoRef) -> Result<InventoryTodoState, AppError> {
+    let id = inventory_todo_id(&todo.item_id, &todo.kind, &todo.date);
+    Ok(match db.get_task(&id)? {
+        None => InventoryTodoState::None,
+        Some(task) if task.status == TaskStatus::Pending && task.deleted_at.is_none() => {
+            InventoryTodoState::Active
+        }
+        Some(_) => InventoryTodoState::Done,
+    })
+}
+
+/// 按传入顺序返回每条提醒的待办状态，只读本机数据。
+#[tauri::command]
+pub async fn inventory_todo_states(
+    state: State<'_, AppState>,
+    entries: Vec<InventoryTodoRef>,
+) -> ApiResult<Vec<InventoryTodoState>> {
+    let states = entries
+        .iter()
+        .map(|entry| todo_state(&state.db, entry))
+        .collect::<Result<Vec<_>, _>>();
+    into_api(states)
+}
+
 /// “加入待办”：在本人的待办里生成一条（ID 由物品、类型与日期确定，不会重复）。
 #[allow(clippy::too_many_arguments)]
 #[tauri::command]
@@ -210,4 +255,40 @@ pub async fn inventory_save_text(
         .await
         .map_err(|e| format!("保存失败：{e}"))?;
     Ok(Some(target.to_string_lossy().to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn todo_state_follows_the_generated_todo() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = DbManager::new(dir.path().join("t.db")).unwrap();
+        let todo = |date: &str| InventoryTodoRef {
+            item_id: "i1".to_string(),
+            kind: "expire".to_string(),
+            date: date.to_string(),
+        };
+        let create = |date: &str| {
+            let id = inventory_todo_id("i1", "expire", date);
+            db.create_generated_todo(&id, "牛奶", "", &[], "2026-12-24T17:30:00")
+                .unwrap()
+                .unwrap();
+            id
+        };
+        let state = |date: &str| todo_state(&db, &todo(date)).unwrap();
+
+        assert_eq!(state("2026-12-24"), InventoryTodoState::None);
+        let finished = create("2026-12-24");
+        assert_eq!(state("2026-12-24"), InventoryTodoState::Active);
+        db.complete_task(&finished).unwrap();
+        assert_eq!(state("2026-12-24"), InventoryTodoState::Done);
+
+        // 改了到期日是另一条提醒；删除待办后也算处理过。
+        assert_eq!(state("2026-12-30"), InventoryTodoState::None);
+        let deleted = create("2026-12-30");
+        db.delete_task(&deleted).unwrap();
+        assert_eq!(state("2026-12-30"), InventoryTodoState::Done);
+    }
 }

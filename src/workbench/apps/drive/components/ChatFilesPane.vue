@@ -179,7 +179,7 @@ const images = computed<ViewerImage[]>(() =>
         name: item.content,
         load: () => drive.fileUrl(source, file),
         copy: () => drive.copyImage(source, file.sha256),
-        save: () => drive.saveFile(source, file.sha256, item.content)
+        save: () => drive.saveFile(source, file, item.content)
       }
     ];
   })

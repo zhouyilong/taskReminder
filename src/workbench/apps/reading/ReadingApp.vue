@@ -160,9 +160,9 @@
 <script setup lang="ts">
 // 阅读成长（v3.2.14）：读书计划（每周 / 每月 / 自定义）与每日打卡；可为孩子代管、和家人共同管理、为有账号的人制定计划。
 // 只在云端模式可用，数据只存服务端。
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import Modal from "../../../components/Modal.vue";
-import { setAppBadge } from "../../sdk";
+import { useOpenTarget } from "../../sdk";
 import "./reading.css";
 import { ICONS } from "./icons";
 import { ageOf, formatClock } from "./logic";
@@ -228,11 +228,15 @@ const syncedText = computed(() => {
   return ` ${date.getMonth() + 1}/${date.getDate()} ${pad(date.getHours())}:${pad(date.getMinutes())} 同步`;
 });
 
-// 工作台图标上的角标：待处理的邀请（只在本次运行中加载过数据后显示）。
-watch(
-  () => (state.phase === "ready" ? state.invites.length : 0),
-  count => setAppBadge("reading", count),
-  { immediate: true }
+// 从“今天”页打开（v3.2.26）：切到那位读者与页签；读者已不存在时停在现在的页面。
+useOpenTarget(
+  "reading",
+  () => state.phase === "ready",
+  async target => {
+    if (!state.readers.some(reader => reader.id === target.readerId)) return;
+    setTab(target.tab);
+    if (state.currentId !== target.readerId) await openReader(target.readerId);
+  }
 );
 
 const onOnline = () => {

@@ -4620,6 +4620,10 @@ html.sticky-note-mode.is-linux .paper-note {
   margin-bottom: 14px;
 }
 
+.stat-row.has-focus {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+
 .stat-tile {
   position: relative;
   display: flex;
@@ -4637,6 +4641,13 @@ html.sticky-note-mode.is-linux .paper-note {
 
 .stat-tile:hover {
   border-color: var(--border-strong);
+}
+
+.stat-tile.is-button {
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
 }
 
 .stat-label {
@@ -5437,6 +5448,14 @@ html.sticky-note-mode.is-linux .paper-note {
 @media (max-width: 640px) {
   .stat-row {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .stat-row.has-focus {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .stat-row.has-focus .stat-tile:last-child {
+    grid-column: span 2;
   }
 }
 

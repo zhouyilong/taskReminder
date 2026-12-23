@@ -141,14 +141,14 @@
 <script setup lang="ts">
 // 物品管理（v3.2.9，v3.2.24 由“物品收纳”改名并加入采购）：东西放在哪、采购与库存，家人一起管理。
 // 只在云端模式可用，数据只存服务端。
-import { computed, onBeforeUnmount, onMounted, watch } from "vue";
-import { setAppBadge } from "../../sdk";
+import { computed, onBeforeUnmount, onMounted } from "vue";
+import { useOpenTarget } from "../../sdk";
 import "./inventory.css";
 import { drag } from "./drag";
 import { CATEGORY_ICON_PATHS, UI_ICONS } from "./icons";
 import { UNPLACED } from "./logic";
 import { useInventoryStore } from "./store";
-import { browse, derived, goto, locationPath, openEditor, openLocationEditor, run, ui } from "./view";
+import { browse, derived, goto, locationPath, openDetail, openEditor, openLocationEditor, run, ui } from "./view";
 import ActivityPane from "./panes/ActivityPane.vue";
 import BrowsePane from "./panes/BrowsePane.vue";
 import FamilyPane from "./panes/FamilyPane.vue";
@@ -200,11 +200,19 @@ const onMove = async (spaceId: string, locationId: string | null) => {
 
 const reconnect = () => void store.init();
 
-// 工作台图标上的角标：需关注的物品 + 待处理的邀请（只在本次运行中加载过收纳数据后显示）。
-watch(
-  () => (state.phase === "ready" ? derived.reminderCount.value + state.invites.length : 0),
-  count => setAppBadge("inventory", count),
-  { immediate: true }
+// 从“今天”页打开（v3.2.26）：切到那个空间与页面；空间或物品已不存在时停在现在的页面。
+useOpenTarget(
+  "inventory",
+  () => state.phase === "ready",
+  async target => {
+    // 刚加入的家庭可能还不在列表里。
+    if (!state.spaces.some(space => space.id === target.spaceId)) await store.loadSpaces();
+    if (!state.spaces.some(space => space.id === target.spaceId)) return;
+    goto(target.view);
+    if (target.view === "purchases") ui.purchaseTab = "pending";
+    if (state.currentId !== target.spaceId || !store.space.value) await store.openSpace(target.spaceId);
+    if (state.currentId === target.spaceId && target.itemId && derived.itemsById.value.has(target.itemId)) openDetail(target.itemId);
+  }
 );
 
 const onOnline = () => {

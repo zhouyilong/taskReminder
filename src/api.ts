@@ -73,6 +73,7 @@ import type {
   InventoryUploadedFile,
   TodoKind
 } from "./workbench/apps/inventory/types";
+import type { WorkbenchTarget } from "./workbench/attention";
 import type { DriveStatus } from "./workbench/apps/drive/types";
 import type { ReadingStatus } from "./workbench/apps/reading/types";
 
@@ -96,8 +97,9 @@ export interface RecurringPayload {
 }
 
 export const api = {
-  async openStandalone(appKey: string | null, conversationId: string | null = null): Promise<void> {
-    return invoke("open_standalone", { appKey, conversationId });
+  /** `target` 为打开后要到达的位置（v3.2.26），只用于工作台应用。 */
+  async openStandalone(appKey: string | null, conversationId: string | null = null, target?: WorkbenchTarget): Promise<void> {
+    return invoke("open_standalone", { appKey, conversationId, target });
   },
   /** 当前独立窗口是否锚定（v3.2.21）。 */
   async standalonePinned(): Promise<boolean> {
@@ -679,17 +681,24 @@ export const api = {
   async chatFileBytes(source: ChatFileSource, sha256: string, thumbnail = false): Promise<ArrayBuffer> {
     return invoke("chat_file_bytes", { source, sha256, thumbnail });
   },
-  /** 另存消息、收藏或微盘里的文件，取消时返回 null。 */
-  async chatSaveFile(source: ChatFileSource, sha256: string, name: string): Promise<string | null> {
-    return invoke("chat_save_file", { source, sha256, name });
+  /**
+   * 另存消息、收藏或微盘里的文件；没有选位置或下载中被取消时返回 null。
+   * 界面一律经 `useDownloads` 调用，`downloadId` 用于进度事件 `chat-download-progress` 与取消（v3.2.26）。
+   */
+  async chatSaveFile(source: ChatFileSource, sha256: string, name: string, downloadId: string): Promise<string | null> {
+    return invoke("chat_save_file", { source, sha256, name, downloadId });
+  },
+  /** 取消下载；已经收完时返回 false。 */
+  async chatCancelDownload(downloadId: string): Promise<boolean> {
+    return invoke("chat_cancel_download", { downloadId });
   },
   /** v3.2.14：把图片原图复制到系统剪贴板。 */
   async chatCopyImage(source: ChatFileSource, sha256: string): Promise<void> {
     return invoke("chat_copy_image", { source, sha256 });
   },
   /** v3.2.18：在资源管理器中选中文件；本机没有时先存到下载目录。返回文件路径。 */
-  async chatOpenFolder(source: ChatFileSource, sha256: string, name: string): Promise<string> {
-    return invoke("chat_open_folder", { source, sha256, name });
+  async chatOpenFolder(source: ChatFileSource, sha256: string, name: string, downloadId: string): Promise<string | null> {
+    return invoke("chat_open_folder", { source, sha256, name, downloadId });
   },
   /** v3.2.18：打开聊天并定位到某条消息（独立窗口里的微盘使用）。 */
   async chatLocateMessage(conversationId: string, messageId: number): Promise<void> {
@@ -961,6 +970,10 @@ export const api = {
   },
   async inventoryCacheRemove(key: string): Promise<void> {
     return invoke("inventory_cache_remove", { key });
+  },
+  /** 每条提醒是否已加入过待办（v3.2.26），按传入顺序返回。 */
+  async inventoryTodoStates(entries: Array<{ itemId: string; kind: TodoKind; date: string }>): Promise<Array<"none" | "active" | "done">> {
+    return invoke("inventory_todo_states", { entries });
   },
   async inventoryCreateTodo(payload: {
     itemId: string;

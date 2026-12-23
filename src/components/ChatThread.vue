@@ -255,6 +255,7 @@
       <span v-else-if="upload.progress === 100">100% · 等待服务器确认</span>
       <span v-else>上传中 {{ upload.progress }}%</span>
     </div>
+    <DownloadBar class="chat-download-bar" />
     <form class="chat-composer" @submit.prevent="submit">
       <div v-if="reply" class="chat-reply-bar">
         <span class="chat-reply-text">回复 <strong>{{ reply.senderName }}</strong>：{{ quoteText(reply) }}</span>
@@ -354,6 +355,7 @@ import ChatMessageContent from "./ChatMessageContent.vue";
 import ChatPinBar from "./ChatPinBar.vue";
 import ChatSearchPanel from "./ChatSearchPanel.vue";
 import ChatSnow from "./ChatSnow.vue";
+import DownloadBar from "./DownloadBar.vue";
 import { api } from "../api";
 import { PHONE_ICON } from "../callView";
 import { CHAT_ICONS } from "../chatIcons";
@@ -385,7 +387,8 @@ import { useChat } from "../composables/useChat";
 import { useContextMenu, type ContextMenuItem } from "../composables/useContextMenu";
 import { useDialogs } from "../composables/useDialogs";
 import { useNow } from "../composables/useNow";
-import type { ChatConversation, ChatMessage } from "../types";
+import { useDownloads } from "../composables/useDownloads";
+import type { ChatAttachment, ChatConversation, ChatMessage } from "../types";
 import type { PendingAttachment } from "../chat";
 import { WORKBENCH_ICON_PATHS } from "../workbench/icons";
 import type { DriveImportSource, DriveNode, DriveSource } from "../workbench/apps/drive/types";
@@ -442,6 +445,7 @@ const {
   recall,
   setMuted
 } = useChat();
+const { current: download, message: downloadMessage, saveFile, openFolder: openFileFolder } = useDownloads();
 const { showContextMenu } = useContextMenu();
 const { openTaskDraft, confirmAction } = useDialogs();
 // 撤回按钮有 2 分钟时限，需要比默认更勤地刷新。
@@ -608,7 +612,7 @@ const resize = () => {
 };
 
 watch(draft, () => void nextTick(resize));
-watch(() => upload.value?.name, () => void follow());
+watch(() => [upload.value?.name, Boolean(download.value || downloadMessage.value)], () => void follow());
 
 const submit = async () => {
   if (!canSend.value) return;
@@ -909,9 +913,9 @@ const copyImage = async (messageId: number, sha256: string) => {
 };
 
 // v3.2.18：本机已有时直接选中，没有则先存到下载目录。
-const openFolder = async (messageId: number, sha256: string, name: string) => {
+const openFolder = async (messageId: number, file: ChatAttachment, name: string) => {
   try {
-    await api.chatOpenFolder({ conversationId: id, messageId }, sha256, name);
+    await openFileFolder({ conversationId: id, messageId }, file, name);
   } catch (error) {
     alert(`打开文件夹失败：${errorMessage(error)}`);
   }
@@ -1055,11 +1059,9 @@ const actionsFor = (message: ChatMessage): MessageAction[] => {
       items.push({
         label: "另存为…",
         action: () =>
-          void api
-            .chatSaveFile({ conversationId: id, messageId: message.id }, attachment.sha256, message.content)
-            .catch(error => alert(`保存文件失败：${errorMessage(error)}`))
+          void saveFile({ conversationId: id, messageId: message.id }, attachment, message.content).catch(error => alert(`保存文件失败：${errorMessage(error)}`))
       });
-      items.push({ label: "打开文件夹", menuOnly: true, action: () => void openFolder(message.id, attachment.sha256, message.content) });
+      items.push({ label: "打开文件夹", menuOnly: true, action: () => void openFolder(message.id, attachment, message.content) });
       if (canDrive.value && online.value) {
         items.push({
           label: "存入微盘…",

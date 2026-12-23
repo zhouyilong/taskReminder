@@ -126,6 +126,8 @@
     </div>
 
     <div v-if="dragging" class="drv-drop" aria-hidden="true">松开鼠标，上传到{{ currentName }}</div>
+    <!-- 聊天侧栏（compact）里由聊天输入框上方的进度条显示。 -->
+    <DownloadBar v-if="!compact" />
     <div v-if="toast" class="drv-toast" role="status">{{ toast }}</div>
 
     <DriveTargetModal
@@ -157,6 +159,7 @@
 <script setup lang="ts">
 // 浏览一个微盘：聊天侧栏、工作台应用与“从微盘选择”共用。按 spaceKey 设置 key，切换微盘时重新挂载。
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import DownloadBar from "../../../../components/DownloadBar.vue";
 import ImageViewer from "../../../../components/ImageViewer.vue";
 import Modal from "../../../../components/Modal.vue";
 import { formatFileSize, formatListTime } from "../../../../chat";
@@ -310,7 +313,7 @@ const images = computed<ViewerImage[]>(() =>
         name: node.name,
         load: () => drive.fileUrl(source, file),
         copy: () => drive.copyImage(source, file.sha256),
-        save: () => drive.saveFile(source, file.sha256, node.name)
+        save: () => drive.saveFile(source, file, node.name)
       }
     ];
   })
@@ -324,8 +327,8 @@ const open = (node: DriveNode) => {
 /** 双击图片以外的文件：在资源管理器中选中它（不直接运行，避免误开来历不明的程序）。 */
 const reveal = (node: DriveNode) => {
   if (props.picking || node.kind === "folder" || isImageNode(node) || !node.file?.available) return;
-  const { sha256 } = node.file;
-  void run(() => drive.openFolder(sourceOf(node), sha256, node.name));
+  const { file } = node;
+  void run(() => drive.openFolder(sourceOf(node), file, node.name));
 };
 
 // ---------- 整理 ----------

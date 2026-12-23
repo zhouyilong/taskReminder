@@ -8,11 +8,13 @@ import { computed } from "vue";
 import ImageViewer from "./ImageViewer.vue";
 import { api } from "../api";
 import { chatFileUrl } from "../chatFileCache";
+import { useDownloads } from "../composables/useDownloads";
 import type { ViewerImage } from "../imageViewer";
 import type { ChatMessage } from "../types";
 
 const props = defineProps<{ initial: { messageId?: number; url: string; name: string }; images: ChatMessage[] }>();
 const emit = defineEmits<{ close: [] }>();
+const { saveFile } = useDownloads();
 
 const initialKey = props.initial.messageId == null ? "draft" : String(props.initial.messageId);
 const viewerImages = computed<ViewerImage[]>(() => {
@@ -28,7 +30,7 @@ const viewerImages = computed<ViewerImage[]>(() => {
         name: content,
         load: () => chatFileUrl(source, attachment),
         copy: () => api.chatCopyImage(source, attachment.sha256),
-        save: () => api.chatSaveFile(source, attachment.sha256, content)
+        save: () => saveFile(source, attachment, content)
       }
     ];
   });

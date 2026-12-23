@@ -165,8 +165,8 @@ test("工作台图标显示需关注数量角标", async ({ page }) => {
   const view = await openInventory(page);
   await expect(view.locator(".inv-card").first()).toBeVisible();
   await view.getByRole("button", { name: "工作台", exact: true }).click();
-  // 4 件需关注 + 1 个待处理邀请。
-  await expect(view.locator(".wb-fav-tile", { hasText: "物品管理" }).locator(".wb-badge")).toHaveText("5");
+  // 与“今天”页“需要关注”同一份（v3.2.26）：3 件 7 天内要处理的 + 1 个待处理邀请；启动 5 秒后才请求。
+  await expect(view.locator(".wb-fav-tile", { hasText: "物品管理" }).locator(".wb-badge")).toHaveText("4", { timeout: 10_000 });
 });
 
 for (const standalone of [false, true]) {

@@ -1396,6 +1396,16 @@ textarea.chat-input {
   white-space: nowrap;
 }
 
+.chat-download-bar {
+  margin: 0 12px 8px;
+}
+
+.chat-file-progress {
+  width: 100%;
+  height: 5px;
+  accent-color: var(--primary);
+}
+
 .chat-transfer .chat-file-name {
   flex: 1;
 }

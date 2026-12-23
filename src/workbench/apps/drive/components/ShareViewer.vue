@@ -60,6 +60,7 @@
       @done="saved"
     />
     <ImageViewer v-if="previewId" :images="images" :initial="previewId" @close="previewId = ''" />
+    <DownloadBar />
     <div v-if="toast" class="drv-toast" role="status">{{ toast }}</div>
   </div>
 </template>
@@ -67,6 +68,7 @@
 <script setup lang="ts">
 // 应用内浏览别人分享的内容（v3.2.23）：进入文件夹、预览图片、另存，勾选后保存到自己的微盘。
 import { computed, ref } from "vue";
+import DownloadBar from "../../../../components/DownloadBar.vue";
 import ImageViewer from "../../../../components/ImageViewer.vue";
 import { formatFileSize, formatListTime } from "../../../../chat";
 import type { ViewerImage } from "../../../../imageViewer";
@@ -142,7 +144,7 @@ const images = computed<ViewerImage[]>(() =>
         name: node.name,
         load: () => drive.fileUrl(source, file),
         copy: () => drive.copyImage(source, file.sha256),
-        save: () => drive.saveFile(source, file.sha256, node.name)
+        save: () => drive.saveFile(source, file, node.name)
       }
     ];
   })

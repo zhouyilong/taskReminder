@@ -1,13 +1,17 @@
 // 子应用可用的公共能力（v3.2.8）：子应用只经这里与外部交互，不直接 invoke 后端命令。
+import { watch } from "vue";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { api } from "../api";
-import { useWorkbench } from "../composables/useWorkbench";
+import { useDownloads, type DownloadFile } from "../composables/useDownloads";
+import type { WorkbenchTarget } from "./attention";
+import { clearTarget, pendingTarget } from "./target";
 import type { DriveEventPayload } from "./apps/drive/types";
 import type { InventoryEventPayload, TodoKind } from "./apps/inventory/types";
 import type { ReadingEventPayload } from "./apps/reading/types";
 import { chatFileUrl } from "../chatFileCache";
 import { copyText } from "../clipboard";
+import { hasOpenModal } from "../modalStack";
 import { safeStorage } from "../safeStorage";
 import type { ChatAttachment, ChatConversation, ChatEvent, ChatFileSource } from "../types";
 
@@ -84,6 +88,8 @@ export const inventory = {
   cacheRemove: (key: string) => api.inventoryCacheRemove(key),
   createTodo: (payload: { itemId: string; kind: TodoKind; date: string | null; title: string; content?: string | null }) =>
     api.inventoryCreateTodo(payload),
+  /** 每条提醒是否已加入过待办（v3.2.26）。 */
+  todoStates: (entries: Array<{ itemId: string; kind: TodoKind; date: string }>) => api.inventoryTodoStates(entries),
   saveText: (defaultName: string, content: string) => api.inventorySaveText(defaultName, content),
   /** 用系统浏览器打开采购项的商品链接（只接受 http / https，v3.2.24）。 */
   openLink: (url: string) => api.chatOpenLink(url),
@@ -168,8 +174,9 @@ export const drive = {
   uploadPath: (path: string, uploadId: string) => api.chatUploadPath(path, uploadId),
   /** 图片的对象 URL，`thumbnail` 时优先用服务端缩略图。 */
   fileUrl: (source: ChatFileSource, file: ChatAttachment, thumbnail = false) => chatFileUrl(source, file, thumbnail),
-  saveFile: (source: ChatFileSource, sha256: string, name: string) => api.chatSaveFile(source, sha256, name),
-  openFolder: (source: ChatFileSource, sha256: string, name: string) => api.chatOpenFolder(source, sha256, name),
+  /** 另存与打开文件夹：进度、取消与完成提示由 `DownloadBar` 统一显示（v3.2.26）。 */
+  saveFile: (source: ChatFileSource, file: DownloadFile, name: string) => useDownloads().saveFile(source, file, name),
+  openFolder: (source: ChatFileSource, file: DownloadFile, name: string) => useDownloads().openFolder(source, file, name),
   copyImage: (source: ChatFileSource, sha256: string) => api.chatCopyImage(source, sha256),
   conversations: (): Promise<ChatConversation[]> => api.chatListConversations(),
   sendFile: (conversationId: string, file: ChatAttachment, name: string, kind: "image" | "file", clientMsgId: string) =>
@@ -213,5 +220,21 @@ export const drive = {
 /** 打开（并聚焦）某条待办的便签。 */
 export const openStickyNote = (taskId: string) => api.openStickyNote({ taskId, focus: true });
 
-/** 工作台首页上该应用图标的角标数字（0 为不显示），只在本次运行中有效。 */
-export const setAppBadge = (appKey: string, count: number) => useWorkbench().setBadge(appKey, count);
+/**
+ * 从别处（如“今天”页）带着位置打开本应用时到达那里（v3.2.26）：应用加载完（`ready`）才执行，每次只执行一次。
+ * 有打开的弹窗时放弃，避免丢失未保存的内容。
+ */
+export const useOpenTarget = <K extends WorkbenchTarget["app"]>(
+  app: K,
+  ready: () => boolean,
+  handler: (target: Extract<WorkbenchTarget, { app: K }>) => void | Promise<void>
+) =>
+  watch(
+    () => (ready() ? pendingTarget(app) : null),
+    target => {
+      if (!target) return;
+      clearTarget(app);
+      if (!hasOpenModal()) void handler(target);
+    },
+    { immediate: true }
+  );

@@ -9,9 +9,10 @@ use task_reminder_core::chat::{
     MarkChatReadResponse, OpenDirectChatRequest, SendChatMessageRequest,
     UpdateChatConversationRequest,
 };
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::chat_alert::ChatDigestView;
+use crate::cloud::downloads::DownloadHandle;
 use crate::cloud::{ChatFileSource, ChatPreferences, ChatServerInfo, FavoriteQuery, MessageCursor};
 use crate::commands::{into_api, ApiResult};
 use crate::local_files;
@@ -428,7 +429,30 @@ pub async fn chat_file_bytes(
     Ok(tauri::ipc::Response::new(bytes))
 }
 
-/// 把消息里的文件另存到用户选择的位置，取消时返回 None。
+/// 登记一个可取消的下载（v3.2.26），进度以 `chat-download-progress`（ID、已收字节）发给发起的窗口。
+fn begin_download(
+    window: &tauri::WebviewWindow,
+    state: &State<'_, AppState>,
+    download_id: Option<String>,
+) -> Option<DownloadHandle> {
+    let id = download_id?;
+    let (target, event_id) = (window.clone(), id.clone());
+    Some(state.sync.begin_download(&id, move |received| {
+        let _ = target.emit_to(
+            target.label(),
+            "chat-download-progress",
+            (&event_id, received),
+        );
+    }))
+}
+
+/// 取消正在进行的下载；已经下载完时没有作用。
+#[tauri::command]
+pub fn chat_cancel_download(state: State<'_, AppState>, download_id: String) -> bool {
+    state.sync.cancel_download(&download_id)
+}
+
+/// 把消息里的文件另存到用户选择的位置；没有选位置，或下载中被取消时返回 None。
 #[tauri::command]
 pub async fn chat_save_file(
     window: tauri::WebviewWindow,
@@ -436,6 +460,7 @@ pub async fn chat_save_file(
     source: ChatFileSource,
     sha256: String,
     name: String,
+    download_id: Option<String>,
 ) -> ApiResult<Option<String>> {
     let name = task_reminder_core::chat::normalize_file_name(&name);
     let Some(target) = window_dialog(&window)
@@ -446,7 +471,16 @@ pub async fn chat_save_file(
         return Ok(None);
     };
     let target = target.into_path().map_err(|e| e.to_string())?;
-    let bytes = into_api(state.sync.chat_file_bytes(&source, &sha256, false).await)?;
+    let download = begin_download(&window, &state, download_id);
+    let Some(bytes) = into_api(
+        state
+            .sync
+            .chat_file_download(&source, &sha256, false, download.as_ref())
+            .await,
+    )?
+    else {
+        return Ok(None);
+    };
     tokio::fs::write(&target, bytes)
         .await
         .map_err(|e| format!("保存文件失败：{}", e))?;
@@ -473,21 +507,32 @@ pub fn chat_reveal_file(path: String) -> ApiResult<()> {
     local_files::reveal(std::path::Path::new(&path))
 }
 
-/// “打开文件夹”（v3.2.18）：本机已有这个文件时直接选中它，否则先存到下载目录。返回文件路径。
+/// “打开文件夹”（v3.2.18）：本机已有这个文件时直接选中它，否则先存到下载目录。
+/// 返回文件路径，下载中被取消时为 None。
 #[tauri::command]
 pub async fn chat_open_folder(
-    app: AppHandle,
+    window: tauri::WebviewWindow,
     state: State<'_, AppState>,
     source: ChatFileSource,
     sha256: String,
     name: String,
-) -> ApiResult<String> {
-    let data_dir = into_api(crate::paths::resolve_data_dir(&app))?;
+    download_id: Option<String>,
+) -> ApiResult<Option<String>> {
+    let data_dir = into_api(crate::paths::resolve_data_dir(window.app_handle()))?;
     let path = match local_files::locate(&data_dir, &sha256) {
         Some(path) => path,
         None => {
             let dir = local_files::download_dir().ok_or("找不到系统的下载文件夹")?;
-            let bytes = into_api(state.sync.chat_file_bytes(&source, &sha256, false).await)?;
+            let download = begin_download(&window, &state, download_id);
+            let Some(bytes) = into_api(
+                state
+                    .sync
+                    .chat_file_download(&source, &sha256, false, download.as_ref())
+                    .await,
+            )?
+            else {
+                return Ok(None);
+            };
             let sha = sha256.clone();
             let path = tauri::async_runtime::spawn_blocking(move || {
                 local_files::store(&dir, &name, &sha, &bytes)
@@ -500,7 +545,7 @@ pub async fn chat_open_folder(
         }
     };
     local_files::reveal(&path)?;
-    Ok(path.to_string_lossy().to_string())
+    Ok(Some(path.to_string_lossy().to_string()))
 }
 
 /// 在聊天里打开会话并定位到某条消息（v3.2.18，微盘“定位到聊天”）。
