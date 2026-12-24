@@ -3,6 +3,7 @@
 import { addDays, dateKey, toLocalDateTimeString } from "./format";
 import type { RecurringPreview, RecurringTask, ReminderRecord, Task } from "./types";
 import { taskAnchorTime } from "./due";
+import type { FamilyDayItem } from "./family";
 
 export interface CalendarDay {
   date: Date;
@@ -56,10 +57,11 @@ export const formatWeekRange = (days: CalendarDay[]) => {
   return `${head} – ${last.getDate()} 日`;
 };
 
-/** 按钟点（0–23）分组，供周视图按时段展示。 */
+/** 按钟点（0–23）分组，供周视图按时段展示；全天的另有一行，不在里面。 */
 export const groupItemsByHour = (items: CalendarItem[]): Map<number, CalendarItem[]> => {
   const groups = new Map<number, CalendarItem[]>();
   for (const item of items) {
+    if (item.family?.allDay) continue;
     const hour = Number(item.time.slice(11, 13)) || 0;
     const list = groups.get(hour);
     if (list) {
@@ -71,11 +73,12 @@ export const groupItemsByHour = (items: CalendarItem[]): Map<number, CalendarIte
   return groups;
 };
 
-export type CalendarItemState = "upcoming" | "overdue" | "done" | "fired";
+/** `past`：已经结束的家庭日程（v3.2.27）。 */
+export type CalendarItemState = "upcoming" | "overdue" | "done" | "fired" | "past";
 
 export interface CalendarItem {
   key: string;
-  kind: "task" | "recurring";
+  kind: "task" | "recurring" | "family";
   /** 本地时间 YYYY-MM-DDTHH:mm:ss；同一天多次的循环提醒取最早一次。 */
   time: string;
   title: string;
@@ -84,6 +87,7 @@ export interface CalendarItem {
   count: number;
   task?: Task;
   recurring?: RecurringTask;
+  family?: FamilyDayItem;
 }
 
 export interface CalendarInput {
@@ -98,9 +102,11 @@ export interface CalendarInput {
   previews: RecurringPreview[];
   /** 循环提醒的合并粒度：月视图按天合并，周视图按小时合并。默认按天。 */
   recurringGrouping?: "day" | "hour";
+  /** 家庭日历的条目（v3.2.27），已按天展开。 */
+  family?: readonly FamilyDayItem[];
 }
 
-const STATE_ORDER: Record<CalendarItemState, number> = { overdue: 0, upcoming: 1, fired: 2, done: 3 };
+const STATE_ORDER: Record<CalendarItemState, number> = { overdue: 0, upcoming: 1, fired: 2, past: 2, done: 3 };
 
 export const bucketCalendarItems = (input: CalendarInput): Map<string, CalendarItem[]> => {
   const now = toLocalDateTimeString(input.now);
@@ -198,8 +204,18 @@ export const bucketCalendarItems = (input: CalendarInput): Map<string, CalendarI
 
   recurringGroups.forEach(push);
 
+  for (const item of input.family ?? []) {
+    push({ key: item.key, kind: "family", time: item.time, title: item.entry.title, state: item.state, count: 1, family: item });
+  }
+
   for (const list of buckets.values()) {
-    list.sort((a, b) => a.time.localeCompare(b.time) || STATE_ORDER[a.state] - STATE_ORDER[b.state]);
+    // 全天的排在最前。
+    list.sort(
+      (a, b) =>
+        Number(Boolean(b.family?.allDay)) - Number(Boolean(a.family?.allDay)) ||
+        a.time.localeCompare(b.time) ||
+        STATE_ORDER[a.state] - STATE_ORDER[b.state]
+    );
   }
   return buckets;
 };

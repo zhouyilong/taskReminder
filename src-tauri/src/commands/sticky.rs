@@ -239,6 +239,14 @@ fn is_anchor_pinned(db: &DbManager, anchor: &str) -> Result<bool, AppError> {
     }
 }
 
+/// 同 [`is_anchor_pinned`]，另外认得家庭便签（v3.2.27）。
+pub(crate) fn is_sticky_anchor_pinned(state: &AppState, anchor: &str) -> Result<bool, AppError> {
+    match crate::windows::family_sticky::entry_id_of(anchor) {
+        Some(entry_id) => Ok(crate::windows::family_sticky::is_pinned(state, entry_id)),
+        None => is_anchor_pinned(&state.db, anchor),
+    }
+}
+
 /// 参照窗口锚定时把便签也锚定（v2.2.7）；参照窗口没锚定时不取消便签原有的锚定。
 fn inherit_anchor_pin(db: &DbManager, note: &mut StickyNote, anchor: &str) -> Result<(), AppError> {
     if note.is_pinned || !is_anchor_pinned(db, anchor)? {
@@ -573,6 +581,18 @@ pub fn set_todo_sticky_color(
         return Err("不支持的清单颜色".to_string());
     };
     into_api(todo_sticky::set_todo_sticky_color(&app, &state.db, color))
+}
+
+/// 便签集合里是否显示家庭待办（v3.2.27），返回新的状态。
+#[tauri::command]
+pub fn set_todo_sticky_family(
+    app: tauri::AppHandle,
+    state: State<AppState>,
+    visible: bool,
+) -> ApiResult<TodoStickyState> {
+    into_api(todo_sticky::set_todo_sticky_family(
+        &app, &state.db, visible,
+    ))
 }
 
 #[cfg(test)]

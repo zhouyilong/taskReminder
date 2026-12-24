@@ -575,6 +575,7 @@ mod tests {
             point_index: None,
             point_count: None,
             generated_todo: None,
+            family: None,
         }
     }
 

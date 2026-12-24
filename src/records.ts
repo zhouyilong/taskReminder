@@ -15,6 +15,9 @@ export const monthsAgoCutoff = (now: Date, months = RECORD_CLEANUP_MONTHS): stri
   return toLocalDateTimeString(target);
 };
 
+/** 提醒记录的类型名称；不认识的类型（来自更新的版本）按循环显示，与旧版一致。 */
+export const recordTypeLabel = (type: string): string => ({ TASK: "任务", FAMILY: "家庭" })[type] ?? "循环";
+
 /** 触发时间早于截止时间的记录（与后端 `delete_reminder_records_before` 的比较一致）。 */
 export const recordsBefore = <T extends { triggerTime: string }>(records: readonly T[], cutoff: string): T[] =>
   records.filter(record => record.triggerTime < cutoff);

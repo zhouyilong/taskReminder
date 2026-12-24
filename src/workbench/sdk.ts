@@ -3,6 +3,8 @@ import { watch } from "vue";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { api } from "../api";
+import { useUiPrefs } from "../composables/useUiPrefs";
+import { useWorkbench } from "../composables/useWorkbench";
 import { useDownloads, type DownloadFile } from "../composables/useDownloads";
 import type { WorkbenchTarget } from "./attention";
 import { clearTarget, pendingTarget } from "./target";
@@ -216,6 +218,52 @@ export const drive = {
       else handler({ type: payload.type === "leave" ? "leave" : "over" });
     })
 };
+
+/** 家庭日历接口返回的业务错误；`body` 为服务端返回的内容（备注冲突时带有当前内容）。 */
+export class FamilyApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly body: unknown = null
+  ) {
+    super(message);
+    this.name = "FamilyApiError";
+  }
+}
+
+/** 家庭日历（v3.2.27）：内容来自后端的本机镜像，写入直接请求服务端。家庭与邀请沿用物品管理的接口。 */
+export const family = {
+  status: () => api.familyStatus(),
+  state: () => api.familyState(),
+  occurrences: (from: string, to: string) => api.familyOccurrences(from, to),
+  refresh: () => api.familyRefresh(),
+  setMuted: (spaceId: string, muted: boolean) => api.familySetMuted(spaceId, muted),
+  async request<T>(method: "GET" | "POST" | "PATCH" | "DELETE", path: string, body?: unknown): Promise<T> {
+    const response = await api.familyApi(method, `family/${path.replace(/^\/+/, "")}`, body);
+    if (!response.ok) throw new FamilyApiError(errorMessage(response.body, response.status), response.status, response.body);
+    return response.body as T;
+  },
+  /** 镜像有变化：家庭 ID，或 null（家庭列表、连接状态等整体变化）。 */
+  onChanged: (handler: (spaceId: string | null) => void): Promise<UnlistenFn> =>
+    listen<string | null>("family-changed", event => handler(event.payload ?? null)),
+  /** 收到的邀请有变化（家庭成员接口属于物品管理）。 */
+  onMembersChanged: (handler: () => void): Promise<UnlistenFn> =>
+    listen<InventoryEventPayload | null>("inventory-changed", event => {
+      if (!event.payload || event.payload.kind !== "data") handler();
+    })
+};
+
+/** 日历是否显示农历：与主日历共用本机开关。 */
+export const lunarPreference = {
+  get: () => safeStorage.getItem("calendarLunar") !== "0",
+  set: (show: boolean) => safeStorage.setItem("calendarLunar", show ? "1" : "0")
+};
+
+/** 当前是否浅色主题（Markdown 编辑器需要）。 */
+export const isLightTheme = useUiPrefs().isLightTheme;
+
+/** 在独立窗口打开另一个应用（本应用可能就在独立窗口里，不能依赖主窗口的标签）。 */
+export const openAppWindow = (key: string) => useWorkbench().openStandalone(key);
 
 /** 打开（并聚焦）某条待办的便签。 */
 export const openStickyNote = (taskId: string) => api.openStickyNote({ taskId, focus: true });

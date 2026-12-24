@@ -4,14 +4,16 @@
 import type { TodoKind } from "./apps/inventory/types";
 
 /** 展示顺序：数字小的在前。 */
-export const ATTENTION_RANK = { invite: 0, overdue: 1, today: 2, soon: 3, stock: 4, reading: 5 } as const;
+export const ATTENTION_RANK = { invite: 0, overdue: 1, assigned: 1.5, today: 2, soon: 3, stock: 4, reading: 5 } as const;
 
 export type AttentionTone = "danger" | "warning" | "info";
 
 /** 打开应用后要到达的位置。 */
 export type WorkbenchTarget =
   | { app: "inventory"; spaceId: string; view: "reminders" | "purchases" | "browse"; itemId?: string }
-  | { app: "reading"; readerId: string; tab: "overview" | "plans" };
+  | { app: "reading"; readerId: string; tab: "overview" | "plans" }
+  /** 家庭日历（v3.2.27）：`date` 为日历要显示的那天，`entryId` 要打开的内容，`add` 直接打开新增框。 */
+  | { app: "family"; spaceId?: string; page: "calendar" | "todos"; date?: string; entryId?: string; occurrence?: string; add?: boolean };
 
 export interface AttentionTodo {
   itemId: string;
@@ -36,6 +38,8 @@ export interface AttentionItem {
   todo: AttentionTodo | null;
   /** 打开应用后到达的位置；为空时只打开应用。 */
   target: WorkbenchTarget | null;
+  /** 点开看过就不再显示（v3.2.27）。 */
+  dismissOnOpen?: boolean;
 }
 
 /** 数据来源：每个账号一个实例，切换账号时丢弃并新建。 */

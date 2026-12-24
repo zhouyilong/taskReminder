@@ -1386,6 +1386,30 @@ fn todo_sticky_state_defaults_and_roundtrips() {
 }
 
 #[test]
+fn family_stickies_are_kept_per_account() {
+    let (db, dir) = temp_db();
+    db.update_family_stickies("u-dad", |all| {
+        all.entry("a".into()).or_default().open = true;
+        all.entry("b".into()).or_default().color = "blue".into();
+    })
+    .unwrap();
+    db.update_family_stickies("u-mom", |all| {
+        all.entry("a".into()).or_default().pinned = true;
+    })
+    .unwrap();
+    let dad = db.family_stickies("u-dad").unwrap();
+    assert!(dad["a"].open && !dad["a"].pinned);
+    assert!(db.family_stickies("u-mom").unwrap()["a"].pinned);
+    assert!(db.family_stickies("nobody").unwrap().is_empty());
+    // 清掉一个账号的全部便签，不影响另一个。
+    db.update_family_stickies("u-dad", |all| all.clear())
+        .unwrap();
+    assert!(db.family_stickies("u-dad").unwrap().is_empty());
+    assert_eq!(db.family_stickies("u-mom").unwrap().len(), 1);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn v2_2_6_upgrades_losslessly_to_v3_0_0_local_mode_and_clears_webdav_secrets() {
     let dir = std::env::temp_dir().join(format!("taskreminder-v3-upgrade-{}", Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();

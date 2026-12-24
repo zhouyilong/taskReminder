@@ -5,6 +5,8 @@
 //! - 开关、端口与权限存本机设置；令牌 Windows 存系统凭据管理器。应用退出时服务随之停止。
 
 mod backend;
+mod family;
+mod family_query;
 mod http;
 mod inventory;
 mod inventory_photo;
@@ -313,6 +315,7 @@ mod tests {
             allow_delete: false,
             inventory_scope: crate::models::InventoryScope::Personal,
             reading_scope: crate::models::ReadingScope::SelfOnly,
+            family_scope: crate::models::FamilyScope::All,
         };
         db.save_local_api_config(&config).unwrap();
         assert_eq!(db.load_local_api_config().unwrap(), config);

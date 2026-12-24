@@ -21,7 +21,7 @@
   - 选日期时间（`datetime-local`）或只选时间（`time`）用 `DateTimeInput.vue`，只选日期用 `<input class="input" type="date">`；图片预览一律用 `ImageViewer.vue`（地址与操作由调用方给）；新的聊天开关都加在 `ChatSettingsModal.vue`。
   - 只读 Markdown（如版本说明）用 `MarkdownView.vue`，不用 `v-html`；“更新日志”由 `src/changelog.ts` 在构建时打包 `docs/release-notes/v*.md`。
 - 与后台共用的 `src/emoji.ts`、`src/qrLogin.ts`，以及工作台图标库 `src/workbench/icons.ts`（后台经 `admin-web/src/utils/workbenchIcons.ts` 复用），都不得引用 Tauri 或桌面端其他模块。
-- 工作台子应用在 `src/workbench/apps/<key>/`（`XxxApp.vue` + `logic.ts` + 单测），各有类名前缀（共用样式 `wba-*`，微盘 `drv-*`，阅读 `rd-*`，收纳 `inv-*`）；微盘的 `DriveBrowser` 由工作台、聊天侧栏与选择弹窗共用。阅读成长的计划进度、连续天数、默认周期与 Rust `local_api/reading_query.rs` 共用 `src/workbench/apps/reading/testdata/progress-cases.json`。
+- 工作台子应用在 `src/workbench/apps/<key>/`（`XxxApp.vue` + `logic.ts` + 单测），各有类名前缀（共用样式 `wba-*`，微盘 `drv-*`，阅读 `rd-*`，收纳 `inv-*`，家庭日历 `fam-*`）；微盘的 `DriveBrowser` 由工作台、聊天侧栏与选择弹窗共用。阅读成长的计划进度、连续天数、默认周期与 Rust `local_api/reading_query.rs` 共用 `src/workbench/apps/reading/testdata/progress-cases.json`。
 - `src/styles.css` 是全部窗口共用的全局样式与主题令牌，组件私有样式写在 `.vue` 内；聊天样式在 `src/chat.css`。
 
 ### 共享核心与云端服务
@@ -98,7 +98,7 @@
 - **内置清单是唯一来源**：`crates/core/src/workbench.rs` 的 `BUILTIN_APPS` / `BUILTIN_CATEGORIES`。新增子应用要同时：在清单登记（`since_version` 写首发版本）、在 `src/workbench/registry.ts` 注册组件、图标只用 `WORKBENCH_ICONS` 里的（新增图标要同时改 core 与 `src/workbench/icons.ts`），单测会比对三者。
 - **服务端登记**：启动时 `bootstrap::ensure_workbench_catalog` 只插入 `workbench_seeds` 里没有的项——后台改过、删过的不会被写回；不要在迁移里写死应用数据。后台每次改动在同一事务里加 `workbench_meta.catalog_version`，提交后 `events.publish_all(ServerEvent::Workbench)`，并写审计。
 - **客户端**：目录 = 服务端已上架 ∩ 本机注册表 ∩ `minClientVersion` 满足；本地模式与旧服务端用 `WorkbenchCatalog::builtin()`。常用在云端模式（服务端声明 `workbench.prefs`）跟账号存服务端，`PUT` 整体覆盖；目录缓存、常用待推送、最近使用存前端本地存储，键带账号（`local` / `cloud:<用户 ID>`）。
-- **打开方式（v3.2.12）**：`openApp` 按 `resolveOpenMode`（`catalog.ts`）决定独立窗口或工作台内标签；默认独立窗口的在 `DEFAULT_WINDOW_APPS`（`inventory`、`drive`），本机存 `workbench.openModes`（不分账号，与默认值相同时不保存）；独立窗口打不开时退回标签。独立窗口由 `windows/standalone.rs::open_standalone` 创建，同一应用复用一个窗口，只接受内置清单里的 key。
+- **打开方式（v3.2.12）**：`openApp` 按 `resolveOpenMode`（`catalog.ts`）决定独立窗口或工作台内标签；默认独立窗口的在 `DEFAULT_WINDOW_APPS`（`inventory`、`drive`、`family`），本机存 `workbench.openModes`（不分账号，与默认值相同时不保存）；独立窗口打不开时退回标签。独立窗口由 `windows/standalone.rs::open_standalone` 创建，同一应用复用一个窗口，只接受内置清单里的 key。
 - **工作台设置（v3.2.15）**：入口在工作台首页“设置”（`WorkbenchSettings.vue`；主设置里没有打开方式），对所有应用通用（行由目录生成，新应用自动出现），改动立即生效、只存本机。标签上限 `workbench.maxTabs`（1–6，默认 3）：超出时经 `trimTabs` 关掉最久没用的（`tabUsage` 记切换顺序，只在本次运行中），调小上限立即收敛，当前标签不关。子应用需要专属设置时在 `registry.ts` 的 `WORKBENCH_APP_SETTINGS` 登记组件（显示在该应用那一行下方），不要往主设置里加。
 - **“今天”页需要关注与角标（v3.2.26）**：条目规则在 `apps/<key>/attention.ts`（纯函数），取数与缓存在同目录 `attentionSource.ts`，在 `registry.ts` 的 `WORKBENCH_ATTENTION` 登记；`useAttention` 只在主窗口运行，每个账号一套来源，切换账号即丢弃。工作台角标只由它写（`setBadge`），子应用不要自己写角标。请求量要控制住：启动只核对列表，序号 / 版本没变的不取明细，之后由 `*-changed` 事件合并触发（`refreshQueue.ts`）。只在页面显示，不弹窗、不响铃、不写提醒记录。开关（`workbench.attentionOff`）与忽略（`workbench.attentionIgnored.<账号>`，键 + 日期）只存本机。
 - **打开到指定页面（v3.2.26）**：`openApp(key, target)`，类型 `WorkbenchTarget`；标签直接写 `workbench/target.ts`，新独立窗口经 `__WORKBENCH_TARGET__` 注入，已打开的窗口收 `workbench-open-target`。子应用用 `sdk.useOpenTarget` 接收，有弹窗时只把窗口带到前面、不切换。
@@ -124,6 +124,17 @@
 - **封面**：前端复用收纳照片的压缩规则，大图与缩略图各一份秒传；服务端表 `reading_files`、目录 `READING_FILES_STORAGE_DIR`（compose 卷 `reading_files`），单张上限固定 2 MB（`COVER_MAX_BYTES`），下载须该读者有书引用，未引用超过 24 小时的由清理任务删除。
 - **删账号**：`admin::delete_user` 在同一事务里调 `reading::handle_user_deleted`（删本人读者；他作为所有人的代管读者转给最早加入的共同管理人，没有则删除）。
 - **环境变量**：`READING_ENABLED`（默认 `true`）、`READING_FILES_STORAGE_DIR`（默认 `/var/lib/task-reminder/reading-files`），集成测试构造 `ServerConfig` 时需补齐。手机端对接以 `docs/guide/reading-mobile.md` 为准，改接口时同步更新。
+
+### 0.5 家庭日历（v3.2.27）
+- **只存云端，与我的待办分开**：数据在 MySQL（`family_*` 表），不进 `tasks`、SQLite 业务库、同步表、备份与导出，与 `SCHEMA_VERSION` 无关；只在日历、今天、便签、便签集合与 `get_agenda` 里合在一起显示。家庭、成员与邀请沿用 `inventory_spaces` / `inventory_members` / `inventory_invites` 与 `/inventory/spaces…` 接口，个人空间不可用。健康接口 `familyFeatures` 含 `family.core` 才可用（`FAMILY_ENABLED` 默认 `true`，且要求 `INVENTORY_ENABLED`；集成测试构造 `ServerConfig` 时需补齐）。
+- **规则只有一份**：重复展开、提醒对象与提醒时刻只在 `crates/core/src/family_rules.rs`，校验在 `family.rs`；前端经 `family_occurrences` 取展开结果，不要在前端再实现一遍。提醒对象 = 相关的人里有账号的，一个都没有时为全家。
+- **服务端**：每个接口先校验家庭成员（非成员与个人空间一律 404）；写操作锁 `family_boards` 行、用它自己的 `seq`（不动 `inventory_spaces.seq`）、写动态，提交后经 SSE `event: family` 通知。`createdBy` / `doneBy` 等存**家人 ID**，不是账号 ID；`family_people` 由 `ensure_people` 按成员表比对维护，行不物理清理。改备注须带 `noteRev`，不一致返回 409 `NOTE_CONFLICT`；其他字段后写为准。`admin::delete_user` 在同一事务里调 `family::handle_user_deleted`。
+- **桌面端镜像在 Rust**（`src-tauri/src/family/`）：没有打开应用也要提醒，所以由 `FamilyService` 取数、落盘（`cache/family/<用户>/`）并发 `family-changed`；写请求只经 `FamilyService::api`（`sdk.family.request`），成功后先更新镜像再返回。
+- **提醒**：走 `ReminderScheduler::handle_family`（类型 `FAMILY`）。提醒记录 ID 由账号 + 内容 ID + 哪一次 + 提醒时刻算出（`alerts::record_id`，**命名空间不得修改**），这样多台电脑写的是同一条、能互相撤下。弹窗的“完成”先请求服务端，成功才撤下；“稍后提醒”只存本机。家庭弹窗由 `withdraw_family` 按镜像撤下。
+- **其他页面**：主窗口用 `useFamily`（日历、今天只读叠加，待办可勾掉，不能拖动改期）；统计不计入家庭提醒。“需要关注”只列与自己有关的：今天之前逾期的待办、7 天内别人新安排给自己的（点开或忽略后消失）。
+- **便签集合**：家庭待办经 `family_sticky_todos` 单独成组，不进 `todoStickyItems`；重复的到当天才显示，底部输入框只添加自己的待办。
+- **家庭便签**：`sticky-family.html` + `FamilyStickyApp.vue`，标签 `sticky-family-<内容 ID>`，窗口由 `windows/family_sticky.rs` 管理；位置、大小、颜色、锚定与是否打开只存本机 `settings.family_stickies`（按账号）。与普通便签共用的收尾、标题、锚定逻辑在 `src/stickyWindow.ts`；新增按标签前缀处理便签的代码时，三种窗口（`sticky-note-item-`、`sticky-todo-list`、`sticky-family-`）都要覆盖。备注冲突只在 `familySticky.ts` 的 `createStickySession` 处理，不要直接覆盖对方的。
+- **手机端对接**以 `docs/guide/family-mobile.md` 为准，改接口时同步更新。
 
 ### 1. 双模式存储、云端同步与数据一致性
 - **双库隔离（v3.0.0）**：本机设备级设置（`settings` 表）始终存放在主库 `taskreminder.db`，不受模式与账号切换影响；业务库在本地模式指向 `taskreminder.db`，在云端模式热切换至 `accounts/<user_id>.db`。模式切换合并完成后，原 `taskreminder.db` 保留不动，并记录 `last_merged_account_id` 防止跨账号串号。
@@ -225,7 +236,7 @@
 - **回顾**：偏好与“已看过”存本机 `settings.review_prefs` / `review_state`；弹出哪一张由前端 `review.ts::pendingReview` 决定（上周 > 下班今日 > 昨日），后端 `review.rs` 只在下班时间到点显示主窗口并发 `review-due`。周回顾看过时同时记下昨天，同一天不再弹昨日回顾；没有内容时直接记为看过。
 
 ### 7. 本地接口与 MCP（v3.2.3）
-- **功能改动要同步（容易漏）**：新增或修改待办、记事便签、循环提醒（含 `repeat_options` 规则键）、物品管理（含采购）、阅读成长的字段或行为时，同一次改动里检查 `local_api/`：工具参数（`tools.rs` 的 `task_fields` / `recurring_fields` 等）、写入（`merge_repeat_options`、`backend.rs`）、输出（`query.rs` 的 `task_json` / `recurring_json`）、日程预估（`recurring_occurrences` 须与 `ReminderScheduler` 的弹出规则一致）、工具说明与 `MCP_INSTRUCTIONS`；有意不提供的在需求文档中写明原因。
+- **功能改动要同步（容易漏）**：新增或修改待办、记事便签、循环提醒（含 `repeat_options` 规则键）、物品管理（含采购）、阅读成长、家庭日历的字段或行为时，同一次改动里检查 `local_api/`：工具参数（`tools.rs` 的 `task_fields` / `recurring_fields` 等）、写入（`merge_repeat_options`、`backend.rs`）、输出（`query.rs` 的 `task_json` / `recurring_json`）、日程预估（`recurring_occurrences` 须与 `ReminderScheduler` 的弹出规则一致）、工具说明与 `MCP_INSTRUCTIONS`；有意不提供的在需求文档中写明原因。
 - **安全边界**：默认关闭，只绑定 `127.0.0.1`；`http::guard` 校验 `Host`（`127.0.0.1:端口` / `localhost:端口`）、拒绝任何带 `Origin` 的请求（防网页与 DNS 重绑定）、Bearer 令牌常量时间比较、每分钟认证失败超过 10 次返回 429；请求体上限 1 MiB（MCP 与照片接口 `MAX_PHOTO_BODY_BYTES` 48 MiB，v3.2.12）。健康接口 `/api/v1/health` 不要令牌。
 - **写入路径**：工具一律经 `backend.rs` 调用界面所用的 Tauri 命令（`app.state::<AppState>()`），不要直接写库；写入成功后 `Backend::changed` 广播 `data-updated` 并刷新托盘。工具在 `spawn_blocking` 中执行。合并中（`is_merging`）写入返回 `busy`；便签窗口打开时不改正文（`sticky_open`）。
 - **工具与权限**：新增工具在 `tools.rs::tool_defs` 登记访问级别（`Read` / `Write` / `Delete`），`tools/list` 只列出当前权限允许的；“允许删除”依赖“允许修改”。修改类工具支持 `expectedUpdatedAt`（REST 用 `If-Match`），新建支持 `requestId`（REST 用 `Idempotency-Key`，内存缓存 10 分钟）。
@@ -233,7 +244,8 @@
 - **物品管理工具（v3.2.10）**：`local_api/inventory.rs`（12 个 `inventory_*` 工具，v3.2.24 起另有子模块 `inventory/purchase.rs` 的 5 个采购工具，服务端没有 `inventory.purchase` 时返回不可用、内存镜像、`Remote` 抽象便于单测）+ `inventory_query.rs`（路径解析、搜索、需关注，纯函数）。另受本机设置 `local_api_inventory_scope`（`none` 默认 / `personal` / `all`）控制：为 `none` 时不列出也不执行；`personal` 只看个人空间。只在云端模式可用，经 `CloudSyncService::inventory_api_from(…, Some("local-api"))` 请求（服务端据请求头 `X-Client-Source` 在动态里标“ · 经本地 AI”，见 `routes/inventory::capture_client_source`），网络请求在工具的阻塞线程里经 `Handle::block_on` 等待（20 秒超时）。每次查询前按 `seq` 补拉增量，连不上时用镜像回答并带 `stale`，写入一律拒绝；写入后发 `inventory-changed` 让收纳界面刷新。搜索规则与前端 `logic.ts` 共用用例 `src/workbench/apps/inventory/testdata/search-cases.json`（两边单测都读），改规则时两边一起改。家庭管理、跨空间移动、永久删除不提供工具；调用记录只记物品名称，不记搜索词。
 - **收纳照片工具（v3.2.12）**：`inventory_add_photos` / `inventory_remove_photos`（访问级别 `Write`）与 `inventory_create_item.photos`；照片来源是本机图片路径（只读图片扩展名、≤ 30 MB）或 base64。`local_api/inventory_photo.rs` 用 `image` 库解码、按 EXIF 摆正、垫白底，统一编码为 JPEG（规格同前端 `photos.ts`：长边 1280 / 约 200 KB、不行缩到 1024，缩略图 240），全部编码成功后才经 `Remote::upload_photo`（`inventory_upload_photo` 秒传）上传，再 `PATCH` 整个 `photos` 列表；删除按 `inventory_get_item` 返回的序号（从 1 开始）。
 - **阅读成长工具（v3.2.15）**：`local_api/reading.rs`（13 个 `reading_*` 工具，`ReadingRemote` 抽象便于单测）+ `reading_query.rs`（纯函数，与前端共用 `src/workbench/apps/reading/testdata/progress-cases.json`）。受本机设置 `local_api_reading_scope`（`none` 默认 / `self` 只有本人读者 / `all` 全部能管理的读者）控制；只在云端模式可用，经 `CloudSyncService::reading_api_from(…, Some("local-api"))` 请求，服务端阅读动态复用收纳的 `source_suffix` 标“ · 经本地 AI”。每次调用先取读者列表，读者 `version` 变了才重新拉快照，早于快照 `logsSince` 的记录按年份 `logs?year=` 补取；离线时读用镜像带 `stale`、写一律拒绝；写入后发 `reading-changed`。书按 `bookTitle` 匹配（忽略书名号，完全相同优先、其次唯一包含），找不到时报错列出相近的书、**不自动加入书架**；**只提供删除阅读记录**（书与计划在服务端直接删除，不开放）；读者、管理人、邀请、封面、每日提醒不提供工具。调用记录只记读者名与书名。REST 前缀 `/api/v1/reading/readers/{读者 ID 或 me}/…`。
-- **本机设置**：`settings.local_api_enabled` / `local_api_port` / `local_api_allow_write` / `local_api_allow_delete` / `local_api_inventory_scope`（v3.2.10）/ `local_api_reading_scope`（v3.2.15）；令牌经 `secrets` 存凭据库（键 `local_api_token`，失败时存 `settings.local_api_token`）。权限与令牌即时生效，开关与端口变化才重启服务。
+- **家庭日历工具（v3.2.27）**：`local_api/family.rs`（7 个 `family_*` 工具，`FamilyRemote` 抽象便于单测）+ `family_query.rs`（匹配与输出，纯函数）。受本机设置 `local_api_family_scope`（`none` 默认 / `all`）控制；直接读 `FamilyService` 的镜像，写入经 `FamilyService::api_from(…, Some("local-api"))`，离线时读带 `stale`、写一律拒绝。重复的内容修改、删除必须指明 `scope`，否则报错；家庭或家人找不到、有重名时报错并列出，不自动新建；`requestId` 换算成固定内容 ID。范围为 `all` 时 `get_agenda` 多一个 `family` 数组，只含与自己有关、没完成的，其 ID 不能用于 `complete_task`。调用记录只记标题。REST 前缀 `/api/v1/family/…`。**不提供**：创建 / 解散家庭、邀请与移出、增改家人、恢复已删除、提醒开关。
+- **本机设置**：`settings.local_api_enabled` / `local_api_port` / `local_api_allow_write` / `local_api_allow_delete` / `local_api_inventory_scope`（v3.2.10）/ `local_api_reading_scope`（v3.2.15）/ `local_api_family_scope`（v3.2.27）；令牌经 `secrets` 存凭据库（键 `local_api_token`，失败时存 `settings.local_api_token`）。权限与令牌即时生效，开关与端口变化才重启服务。
 
 ### 8. 前端、托盘、快捷键与打包陷阱
 - **Vue Proxy 与 Tauri 插件实例**：凡是 Tauri 插件返回、带 JS 私有字段（`#field`）的类实例（如 `Channel`、`Update`），一律使用 `shallowRef` 而非 `ref` 存储。

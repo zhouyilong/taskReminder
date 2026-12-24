@@ -71,7 +71,14 @@ const TOOL_LABELS: Record<string, string> = {
   reading_add_book: "阅读：加入书架",
   reading_update_book: "阅读：修改书",
   reading_create_plan: "阅读：新建计划",
-  reading_update_plan: "阅读：修改计划"
+  reading_update_plan: "阅读：修改计划",
+  family_list_families: "家庭：查看家庭",
+  family_get_agenda: "家庭：查看安排",
+  family_find: "家庭：查找",
+  family_create_entry: "家庭：新增日程或待办",
+  family_update_entry: "家庭：修改日程或待办",
+  family_complete_todo: "家庭：完成待办",
+  family_delete_entry: "家庭：删除日程或待办"
 };
 
 /** 物品管理访问范围的选项（v3.2.10）。 */
@@ -117,6 +124,29 @@ export const readingScopeHint = (
   if (!availability) return what;
   if (!availability.cloud) return `${what}。当前为本地模式，阅读工具暂不可用`;
   if (availability.online && !availability.supported) return `${what}。当前服务端不支持阅读成长`;
+  return what;
+};
+
+/** 家庭日历访问范围的选项（v3.2.27）。 */
+export const FAMILY_SCOPE_OPTIONS = [
+  { value: "none", label: "不允许" },
+  { value: "all", label: "所在的全部家庭" }
+] as const;
+
+/** 家庭日历一行的说明：权限范围与当前是否可用。 */
+export const familyScopeHint = (
+  scope: string,
+  allowWrite: boolean,
+  allowDelete: boolean,
+  availability: { cloud: boolean; supported: boolean | null } | null
+) => {
+  if (scope === "none") return "AI 不能访问家庭日历";
+  const what = allowWrite
+    ? `可以查看全家的日程与待办，并新增、修改、完成${allowDelete ? "与删除" : ""}`
+    : "只能查看全家的日程与待办（未允许修改）";
+  if (!availability) return what;
+  if (!availability.cloud) return `${what}。当前为本地模式，家庭工具暂不可用`;
+  if (availability.supported === false) return `${what}。当前服务端不支持家庭日历`;
   return what;
 };
 

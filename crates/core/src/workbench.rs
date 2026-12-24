@@ -58,6 +58,8 @@ pub const WORKBENCH_ICONS: &[&str] = &[
     "box",
     // v3.2.18
     "folder",
+    // v3.2.27
+    "users",
 ];
 
 /// 应用色板（深浅主题各有一套令牌 `--app-<色>-bg` / `--app-<色>-fg`）。
@@ -228,6 +230,19 @@ pub const BUILTIN_APPS: &[BuiltinApp] = &[
         featured: true,
         default_published: true,
         since_version: "3.2.14",
+    },
+    BuiltinApp {
+        key: "family",
+        name: "家庭日历",
+        description: "全家共用的日程与待办，到点提醒相关的人",
+        keywords: &["家庭", "日历", "日程", "共同待办", "家人", "孩子", "jtrl"],
+        category: "life",
+        icon: "users",
+        color: "rose",
+        sort_order: 3,
+        featured: true,
+        default_published: true,
+        since_version: "3.2.27",
     },
     BuiltinApp {
         key: "drive",

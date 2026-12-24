@@ -125,7 +125,7 @@
     // 网络代理（v3.2.5）。
     network: { proxyMode: "none", effectiveProxy: null, serverUrl: "https://cloud.example.test", ...(seed.network ?? {}) },
     updater: {
-      revision: 0, phase: "idle", release: null, currentVersion: "3.2.26",
+      revision: 0, phase: "idle", release: null, currentVersion: "3.2.27",
       serverUrl: "https://updates.example.test", secureTransport: true, platformSupported: true,
       lastCheckAt: null, downloadedBytes: 0, error: null, ...(seed.updater ?? {})
     },
@@ -145,7 +145,7 @@
     },
     // 本地接口（v3.2.3）。
     localApi: {
-      config: { enabled: false, port: 18630, allowWrite: true, allowDelete: true, inventoryScope: "none", readingScope: "none" },
+      config: { enabled: false, port: 18630, allowWrite: true, allowDelete: true, inventoryScope: "none", readingScope: "none", familyScope: "none" },
       token: "trk_mocktoken0123456789abcdef",
       calls: []
     },
@@ -476,6 +476,7 @@
         { ...builtinApp("inventory", "物品管理", "东西放在哪、采购与库存，家人一起管理", "life", "box", "amber", 5, true, ["物品", "收纳", "采购", "wpgl", "wpsn"]), minClientVersion: "3.2.9" },
         { ...builtinApp("drive", "微盘", "存放文件，与聊天会话共享", "efficiency", "folder", "blue", 4, true, ["wp"]), minClientVersion: "3.2.18" },
         { ...builtinApp("reading", "阅读成长", "读书计划与每日打卡，可为孩子代管", "life", "book", "green", 6, true, ["ydcz"]), minClientVersion: "3.2.14" },
+        builtinApp("family", "家庭日历", "全家共用的日程与待办，到点提醒相关的人", "life", "users", "rose", 3, true, ["家庭", "日程", "待办", "jtrl"]),
         builtinApp("workday-calc", "工作日计算", "两个日期间的工作日数，加减 N 个工作日", "time", "calendar-check", "blue", 10, true, ["gzr"]),
         builtinApp("timestamp", "时间戳转换", "秒 / 毫秒时间戳与本地时间互转", "dev", "clock", "cyan", 20, true, ["unix"]),
         builtinApp("json-format", "JSON 格式化", "格式化、压缩、校验并定位错误行列", "dev", "braces", "violet", 30, true, ["gsh"]),
@@ -1170,6 +1171,257 @@
       emitChange: (spaceId, kind = "data") => emit("inventory-changed", { spaceId, seq: (liveSpace(spaceId)?.seq ?? 0) + 1, kind })
     };
   })();
+  // ---- 家庭日历（v3.2.27） ----
+  // 内存版：一个家庭（与物品管理的家庭同 ID），`family_api` 按方法与路径分发，写入后发 `family-changed`。
+  // `family.db.offline` 模拟断网，`supported: false` 模拟旧服务端，`checked: false` 模拟还没核对过。
+  const family = (() => {
+    const pad = n => String(n).padStart(2, "0");
+    const ymd = date => `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+    const toDate = key => new Date(...key.split("-").map((part, index) => Number(part) - (index === 1 ? 1 : 0)));
+    const add = (key, days) => {
+      const date = toDate(key);
+      date.setDate(date.getDate() + days);
+      return ymd(date);
+    };
+    const day = (offset = 0) => add(ymd(new Date()), offset);
+    const diff = (from, to) => Math.round((toDate(to) - toDate(from)) / 86400000);
+    const iso = (minutes = 0) => new Date(Date.now() + minutes * 60000).toISOString();
+    const spaceId = "space-family";
+    let nextId = 100;
+    const person = (id, userId, name, color) => ({ id, userId, name, color, leftAt: null, seq: 1, deletedAt: null });
+    const entry = (id, kind, title, extra = {}) => ({
+      id, kind, title, location: "", note: "", noteRev: 0, startDate: null, startTime: null, endDate: null, endTime: null, rule: null,
+      skippedDates: [], people: [], peopleChangedAt: null, peopleChangedBy: null, reminders: [], scheduleChangedAt: iso(-1440), seq: 1,
+      createdBy: "p-mom", updatedBy: "p-mom", createdAt: iso(-1440), updatedAt: iso(-1440), deletedAt: null, ...extra
+    });
+    const rule = (freq, weekdays = [], interval = 1) => ({ freq, interval, weekdays, until: null });
+    const db = {
+      supported: true,
+      checked: true,
+      offline: false,
+      muted: [],
+      people: [
+        person("p-me", "u-me", "周", "blue"),
+        person("p-mom", "u-mom", "妈妈", "rose"),
+        person("p-kid", null, "小明", "green")
+      ],
+      entries: [
+        entry("e-tooth", "event", "带小明看牙", { startDate: day(), startTime: "15:00", endTime: "16:30", location: "口腔医院", people: ["p-mom", "p-kid"], reminders: [30] }),
+        entry("e-trip", "event", "去外婆家", { startDate: day(2), endDate: day(4), people: ["p-me", "p-mom", "p-kid"], reminders: [-540] }),
+        entry("e-class", "event", "游泳课", { startDate: day(-14), startTime: "17:00", endTime: "18:00", rule: rule("weekly", [((toDate(day()).getDay() + 6) % 7) + 1]), people: ["p-kid"], reminders: [60] }),
+        entry("e-trash", "todo", "倒垃圾", { startDate: day(-5), startTime: "20:00", rule: rule("daily"), reminders: [0] }),
+        entry("e-power", "todo", "交电费", { startDate: day(-1), people: ["p-me"], reminders: [-540], note: "户号在冰箱上" }),
+        entry("e-shelf", "todo", "装书架", { people: ["p-me"] }),
+        entry("e-milk", "todo", "买牛奶", { startDate: day(-2) })
+      ],
+      completions: [
+        { entryId: "e-milk", occurrence: "once", doneBy: "p-mom", doneAt: iso(-600), seq: 1 },
+        { entryId: "e-trash", occurrence: day(-1), doneBy: "p-me", doneAt: iso(-1500), seq: 1 }
+      ],
+      activities: [
+        { id: 2, actorName: "妈妈", action: "entry.complete", targetId: "e-milk", targetName: "买牛奶", summary: "完成了", createdAt: iso(-600) },
+        { id: 1, actorName: "妈妈", action: "entry.create", targetId: "e-tooth", targetName: "带小明看牙", summary: "添加了日程 · 今天 15:00", createdAt: iso(-1440) }
+      ],
+      seq: 10
+    };
+    Object.assign(db, seed.family ?? {});
+    const isCloud = () => state.cloud.mode === "cloud" && state.cloud.loggedIn;
+    const live = () => db.entries.filter(item => !item.deletedAt);
+    const matches = (item, key) => {
+      if (!item.startDate || key < item.startDate || (item.rule?.until && key > item.rule.until)) return false;
+      if (!item.rule) return key === item.startDate;
+      if (item.skippedDates.includes(key)) return false;
+      const [start, date] = [toDate(item.startDate), toDate(key)];
+      switch (item.rule.freq) {
+        case "daily":
+          return true;
+        case "weekly":
+          return item.rule.weekdays.includes(((date.getDay() + 6) % 7) + 1);
+        case "monthly":
+          return date.getDate() === start.getDate();
+        default:
+          return date.getDate() === start.getDate() && date.getMonth() === start.getMonth();
+      }
+    };
+    const doneOf = (entryId, occurrence) => db.completions.find(row => row.entryId === entryId && row.occurrence === occurrence && row.doneAt);
+    const targets = item => {
+      const reachable = db.people.filter(p => p.userId && !p.leftAt && !p.deletedAt);
+      const chosen = reachable.filter(p => item.people.includes(p.id));
+      return (chosen.length ? chosen : reachable).map(p => p.userId);
+    };
+    const mine = item => targets(item).includes("u-me");
+    const occurrences = (from, to) =>
+      live().flatMap(item => {
+        const span = item.startDate && item.endDate ? diff(item.startDate, item.endDate) : 0;
+        const rows = [];
+        for (let key = add(from, -span); key <= to; key = add(key, 1)) {
+          if (!matches(item, key)) continue;
+          const occurrence = item.rule ? key : "once";
+          const done = doneOf(item.id, occurrence);
+          rows.push({
+            spaceId, entryId: item.id, occurrence, startDate: key, endDate: add(key, span), doneBy: done?.doneBy ?? null, doneAt: done?.doneAt ?? null,
+            missed: item.kind === "todo" && !!item.rule && !done && key < day(), remindAt: [], mine: mine(item)
+          });
+        }
+        return rows;
+      });
+    const todos = () =>
+      live().filter(item => item.kind === "todo").flatMap(item => {
+        const row = (occurrence, date) => ({
+          spaceId, entryId: item.id, occurrence, date,
+          overdue: !!date && (date < day() || (date === day() && !!item.startTime && item.startTime < `${pad(new Date().getHours())}:${pad(new Date().getMinutes())}`)),
+          mine: mine(item)
+        });
+        if (!item.rule) return doneOf(item.id, "once") ? [] : [row("once", item.startDate)];
+        const due = [0, -1, -2, -3, -4, -5, -6, -7].map(day).find(key => matches(item, key));
+        if (due && !doneOf(item.id, due)) return [row(due, due)];
+        const next = Array.from({ length: 60 }, (_, index) => day(index + 1)).find(key => matches(item, key) && !doneOf(item.id, key));
+        return next ? [row(next, next)] : [];
+      });
+    const status = () => ({
+      cloud: isCloud(), userId: "u-me", userName: "周", online: isCloud() && !db.offline,
+      supported: db.checked ? db.supported : null, checked: db.checked
+    });
+    const board = () => ({
+      spaceId, spaceName: "我家", me: "p-me", seq: db.seq, people: db.people, entries: live(),
+      completions: db.completions.filter(row => live().some(item => item.id === row.entryId))
+    });
+    const stateOf = () => structuredClone({
+      status: status(), boards: isCloud() && db.supported && !db.empty ? [board()] : [], todos: isCloud() && db.supported ? todos() : [], muted: db.muted
+    });
+    const fail = (code, message, extra = {}) => ({ status: code, ok: false, body: { code: "ERR", message, ...extra } });
+    const ok = body => ({ status: 200, ok: true, body: structuredClone(body) });
+    const act = (action, item, summary) =>
+      db.activities.unshift({ id: nextId++, actorName: "周", action, targetId: item.id, targetName: item.title ?? item.name, summary, createdAt: iso() });
+    const commit = (rows = {}) => {
+      db.seq += 1;
+      emit("family-changed", spaceId);
+      return ok({ seq: db.seq, people: [], entries: [], completions: [], ...rows });
+    };
+    const apply = (item, patch) => {
+      const { noteRev, ...fields } = patch;
+      if (fields.note !== undefined && fields.note !== item.note) {
+        if (noteRev !== item.noteRev) return false;
+        item.noteRev += 1;
+      }
+      Object.assign(item, fields, { updatedBy: "p-me", updatedAt: iso() });
+      return true;
+    };
+    const api = ({ method, path, body: raw }) => {
+      if (db.offline) throw new Error("无法连接到服务器");
+      const body = JSON.parse(JSON.stringify(raw ?? {}));
+      const [route, query = ""] = path.split("?");
+      const parts = route.split("/").slice(3);
+      if (parts[0] === "trash") return ok({ entries: db.entries.filter(item => item.deletedAt) });
+      if (parts[0] === "activities") {
+        const before = Number(new URLSearchParams(query).get("before") ?? Infinity);
+        const rows = db.activities.filter(item => item.id < before);
+        return ok({ activities: rows.slice(0, 50), hasMore: rows.length > 50 });
+      }
+      if (parts[0] === "people") {
+        if (method === "POST") {
+          const added = { ...person(body.id, null, body.name, body.color), seq: db.seq };
+          db.people.push(added);
+          return commit({ people: [added] });
+        }
+        const found = db.people.find(item => item.id === parts[1]);
+        if (!found) return fail(404, "家人不存在");
+        if (method === "DELETE") found.deletedAt = iso();
+        else Object.assign(found, body);
+        return commit({ people: [found] });
+      }
+      if (parts[0] !== "entries") return fail(404, "未知接口");
+      if (parts.length === 1) {
+        const existing = db.entries.find(item => item.id === body.id);
+        const added = existing ?? entry(body.id, body.kind, body.title, { ...body, createdBy: "p-me", updatedBy: "p-me", createdAt: iso(), updatedAt: iso() });
+        if (!existing) db.entries.push(added);
+        act("entry.create", added, `添加了${added.kind === "event" ? "日程" : "待办"}`);
+        return commit({ entries: [added] });
+      }
+      const item = db.entries.find(value => value.id === parts[1]);
+      if (!item) return fail(404, "内容不存在");
+      const conflict = () => fail(409, "备注刚被别人改过", { code: "NOTE_CONFLICT", entry: item });
+      if (parts.length === 2) {
+        if (!apply(item, body)) return conflict();
+        act("entry.update", item, "修改了内容");
+        return commit({ entries: [item] });
+      }
+      if (parts[2] === "split") {
+        const span = item.endDate ? diff(item.startDate, item.endDate) : 0;
+        const single = { ...structuredClone(item), id: body.id, rule: null, skippedDates: [], startDate: body.occurrence, endDate: span ? add(body.occurrence, span) : null };
+        if (!apply(single, body.patch)) return conflict();
+        item.skippedDates.push(body.occurrence);
+        db.entries.push(single);
+        act("entry.split", single, "只改这次");
+        return commit({ entries: [item, single] });
+      }
+      if (parts[2] === "delete") {
+        const all = body.scope === "all" || (body.scope === "after" && body.occurrence === item.startDate);
+        if (all) item.deletedAt = iso();
+        else if (body.scope === "one") item.skippedDates.push(body.occurrence);
+        else item.rule = { ...item.rule, until: add(body.occurrence, -1) };
+        act("entry.delete", item, "删除了");
+        return commit({ entries: [item] });
+      }
+      if (parts[2] === "restore") {
+        if (body.occurrence) item.skippedDates = item.skippedDates.filter(key => key !== body.occurrence);
+        else item.deletedAt = null;
+        act("entry.restore", item, "恢复了");
+        return commit({ entries: [item] });
+      }
+      let row = db.completions.find(value => value.entryId === item.id && value.occurrence === body.occurrence);
+      if (!row) db.completions.push((row = { entryId: item.id, occurrence: body.occurrence, doneBy: null, doneAt: null, seq: db.seq }));
+      Object.assign(row, body.done ? { doneBy: "p-me", doneAt: iso() } : { doneBy: null, doneAt: null });
+      act(body.done ? "entry.complete" : "entry.reopen", item, body.done ? "完成了" : "取消了完成");
+      return commit({ completions: [row] });
+    };
+    // 便签：窗口状态按内容 ID 存，`{ open, visible, pinned, color }`。
+    const stickies = db.stickies ?? {};
+    const sticky = id => (stickies[id] ??= { open: false, visible: false, pinned: false, color: "" });
+    const card = (item, occurrence) => {
+      const row = todos().find(value => value.entryId === item.id && (item.rule || value.occurrence === "once"));
+      const people = db.people.filter(p => item.people.includes(p.id));
+      return {
+        spaceId, spaceName: "我家", entryId: item.id, title: item.title, note: item.note, noteRev: item.noteRev,
+        occurrence: row?.occurrence ?? null, date: row?.date ?? null, time: item.startTime, overdue: row?.overdue ?? false,
+        repeating: !!item.rule, mine: mine(item), who: people.map(p => (p.userId === "u-me" ? "我" : p.name)).join("、") || "全家",
+        color: people[0]?.color ?? "slate", createdAt: item.createdAt, updatedAt: item.updatedAt,
+        updatedBy: db.people.find(p => p.id === item.updatedBy)?.name ?? "", done: !!occurrence && !!doneOf(item.id, occurrence)
+      };
+    };
+    const cards = () => (isCloud() && db.supported ? live().filter(item => item.kind === "todo").map(item => card(item)) : []);
+    const setSticky = (id, patch) => {
+      Object.assign(sticky(id), patch);
+      emit("sticky-note-changed", id);
+    };
+    const notes = {
+      todos: () => ({
+        online: status().online, multiple: false,
+        items: cards().filter(item => item.mine && item.occurrence && (!item.repeating || item.date <= day()))
+          .sort((a, b) => `${a.date ?? "9999"}${a.time ?? ""}`.localeCompare(`${b.date ?? "9999"}${b.time ?? ""}`))
+      }),
+      list: () => cards()
+        .filter(item => sticky(item.entryId).open || (item.mine && item.occurrence && item.note.trim()))
+        .map(item => ({ ...item, isOpen: sticky(item.entryId).open, visible: sticky(item.entryId).visible, stickyColor: sticky(item.entryId).color })),
+      get: ({ entryId, occurrence }) => {
+        const item = live().find(value => value.id === entryId);
+        return item ? { ...card(item, occurrence), online: status().online, pinned: sticky(entryId).pinned, stickyColor: sticky(entryId).color } : null;
+      },
+      open: ({ entryId }) => setSticky(entryId, { open: true, visible: true }),
+      close: ({ entryId }) => setSticky(entryId, { open: false, visible: false }),
+      pin: ({ entryId, pinned }) => setSticky(entryId, { pinned }),
+      color: ({ entryId, color }) => setSticky(entryId, { color })
+    };
+    return {
+      db, status, state: stateOf, occurrences, api, day, notes, stickies,
+      setMuted: (id, muted) => (db.muted = muted ? [...new Set([...db.muted, id])] : db.muted.filter(item => item !== id)),
+      /** 模拟别人的改动：改完 `db` 后调用。 */
+      changed: () => {
+        db.seq += 1;
+        emit("family-changed", spaceId);
+      }
+    };
+  })();
   // 阅读成长（v3.2.14）：内存版服务端，`reading_api` 按方法与路径分发。
   // 种子 `reading: { supported: false }` 模拟旧服务端；`reading.offline = true` 模拟连不上。
   const reading = (() => {
@@ -1763,6 +2015,11 @@
       emit("todo-sticky-changed", { ...state.todoSticky });
       return { ...state.todoSticky };
     },
+    set_todo_sticky_family: ({ visible }) => {
+      state.todoSticky.hideFamily = !visible;
+      emit("todo-sticky-changed", { ...state.todoSticky });
+      return { ...state.todoSticky };
+    },
     set_todo_sticky_color: ({ color }) => {
       state.todoSticky.color = color;
       emit("todo-sticky-changed", { ...state.todoSticky });
@@ -1787,7 +2044,7 @@
     }),
     cloud_test_connection: () => ({
       status: "ok",
-      version: "3.2.26",
+      version: "3.2.27",
       schemaVersion: "3.0.0",
       syncFeatures: ["task.reminderOffsets", "recurring.repeatOptions", "time.sessions", "task.note"],
       authFeatures: ["auth.qr"]
@@ -2025,6 +2282,20 @@
       workbench.updatedAt = new Date().toISOString();
       return { favorites: workbench.favorites, updatedAt: workbench.updatedAt };
     },
+    family_status: () => family.status(),
+    family_state: () => family.state(),
+    family_occurrences: ({ from, to }) => family.occurrences(from, to),
+    family_api: args => family.api(args),
+    family_refresh: () => emit("family-changed", null),
+    family_sticky_todos: () => family.notes.todos(),
+    list_family_stickies: () => family.notes.list(),
+    get_family_sticky: args => family.notes.get(args),
+    open_family_sticky: args => family.notes.open(args),
+    close_family_sticky: args => family.notes.close(args),
+    set_family_sticky_pinned: args => family.notes.pin(args),
+    set_family_sticky_color: args => family.notes.color(args),
+    show_main_window: () => null,
+    family_set_muted: ({ spaceId, muted }) => family.setMuted(spaceId, muted),
     reading_status: () => reading.status(),
     reading_api: args => reading.api(args),
     reading_upload_cover: () => ({ sha256: "b".repeat(64), size: 2048, mime: "image/webp", deduplicated: false }),
@@ -2065,6 +2336,16 @@
       state.notificationQueue = state.notificationQueue.filter(item => item.recordId !== payload.recordId);
       return state.notificationQueue;
     },
+    complete_family_notification: ({ recordId }) => {
+      const item = state.notificationQueue.find(entry => entry.recordId === recordId);
+      if (family.db.offline) throw new Error("连不上服务器，联网后再点“完成”");
+      if (item) {
+        const { spaceId, entryId, occurrence } = item.family;
+        family.api({ method: "POST", path: `family/spaces/${spaceId}/entries/${entryId}/complete`, body: { occurrence, done: true } });
+      }
+      state.notificationQueue = state.notificationQueue.filter(entry => entry.recordId !== recordId);
+      return state.notificationQueue;
+    },
     preview_attention: () => null,
     is_dev_mode: () => false,
     get_ui_state: () => null,
@@ -2073,7 +2354,7 @@
     list_backups: () => ({ backups: [], dir: "" }),
     create_backup_now: () => null,
     open_backup_dir: () => null,
-    "plugin:app|version": () => "3.2.26",
+    "plugin:app|version": () => "3.2.27",
     "plugin:app|name": () => "任务提醒",
     "plugin:event|listen": ({ event, handler }) => {
       const list = listeners.get(event) ?? [];
@@ -2102,7 +2383,7 @@
     admin_list_releases: () => state.releases,
     admin_pick_release_file: () => ({
       path: "/mock/任务提醒_3.2.5_x64_zh-CN.msi",
-      fileName: "任务提醒_3.2.26_x64_zh-CN.msi", fileSize: 2048, guessedVersion: "3.2.26"
+      fileName: "任务提醒_3.2.27_x64_zh-CN.msi", fileSize: 2048, guessedVersion: "3.2.27"
     }),
     admin_upload_release: ({ upload }) => {
       const release = {
@@ -2398,7 +2679,7 @@
   ]);
 
   const failures = { ...(seed.failures ?? {}) };
-  window.__TAURI_MOCK__ = { failures, state, calls, emit, setUpdaterStatus, chat, qr, workbench, inventory, reading, drive };
+  window.__TAURI_MOCK__ = { failures, state, calls, emit, setUpdaterStatus, chat, qr, workbench, inventory, reading, drive, family };
   window.__TAURI_INTERNALS__ = {
     metadata: {
       currentWindow: { label: "main" },

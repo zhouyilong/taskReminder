@@ -38,6 +38,7 @@
         </option>
       </select>
       <button class="button secondary" type="button" title="桌面上常驻的全部待办列表" @click="openTodoSticky">便签集合</button>
+      <button v-if="familyHidden" class="button secondary" type="button" title="便签集合里隐藏了家庭待办，点击恢复显示" @click="showFamilyTodos">显示家庭待办</button>
       <button class="button secondary" type="button" :disabled="busy" title="记事不进入便签集合与待办，完成后进入已办" @click="createNote(true)">新建记事</button>
       <button class="button" type="button" :disabled="busy" @click="createNote(false)">新建便签</button>
     </div>
@@ -57,7 +58,7 @@
           <tbody>
             <tr
               v-for="item in stickyPage"
-              :key="item.note.taskId"
+              :key="`${item.note.family?.spaceId ?? ''}/${item.note.taskId}`"
               class="table-row"
               @contextmenu.prevent.stop="openItemMenu($event, item)"
             >
@@ -72,6 +73,7 @@
                     :title="stickyColorLabel(item.note.color)"
                   ></span>
                   <span v-if="item.note.isNote" class="chip sticky-note-kind" title="记事便签：不进入便签集合与待办">记事</span>
+                  <span v-if="item.note.family" class="chip sticky-note-kind" :title="`家庭待办：${item.note.family.spaceName}的人都能看到、修改`">家庭</span>
                   <button class="sticky-title-link" type="button" :disabled="busy" @click="bringToFront(item)">
                     {{ item.note.title || "（无标题）" }}
                   </button>
@@ -135,6 +137,7 @@ import { listen } from "@tauri-apps/api/event";
 import ChecklistProgress from "../components/ChecklistProgress.vue";
 import Pagination from "../components/Pagination.vue";
 import { api } from "../api";
+import { familyStickySummary } from "../familySticky";
 import { errorMessage, formatDateTime, reminderTone } from "../format";
 import {
   STICKY_FILTER_OPTIONS,
@@ -148,17 +151,22 @@ import {
   type StickyFilter,
   type StickyListItem,
 } from "../stickies";
-import type { StickyNoteSummary } from "../types";
+import type { StickyNoteSummary, TodoStickyState } from "../types";
+import { family } from "../workbench/sdk";
 import { useAppData } from "../composables/useAppData";
 import { useContextMenu } from "../composables/useContextMenu";
 import { useDialogs } from "../composables/useDialogs";
+import { openFamilyApp, useFamily } from "../composables/useFamily";
 import { usePagination } from "../composables/usePagination";
 
 const { activeTasks, dataVersion, refreshAll } = useAppData();
 const { showContextMenu } = useContextMenu();
 const { confirmAction, openTaskEditor } = useDialogs();
 
-const notes = ref<StickyNoteSummary[]>([]);
+const ownNotes = ref<StickyNoteSummary[]>([]);
+// 家庭便签（v3.2.27）：打开着的，以及与自己有关、写过备注且没完成的家庭待办。
+const familyNotes = ref<StickyNoteSummary[]>([]);
+const notes = computed(() => [...ownNotes.value, ...familyNotes.value]);
 const keyword = ref("");
 const filter = ref<StickyFilter>("all");
 const busy = ref(false);
@@ -189,9 +197,27 @@ const primaryActionLabel = (item: StickyListItem) =>
 
 const loadNotes = async () => {
   try {
-    notes.value = await api.listStickyNoteSummaries();
+    ownNotes.value = await api.listStickyNoteSummaries();
   } catch (error) {
     console.error("[stickies] 读取便签列表失败", error);
+  }
+  try {
+    familyNotes.value = (await api.listFamilyStickies()).map(familyStickySummary);
+  } catch (error) {
+    console.error("[stickies] 读取家庭便签失败", error);
+  }
+};
+
+// 便签集合里隐藏了家庭待办时，在这里恢复（v3.2.27）；没有家庭时不显示。
+const { boards } = useFamily();
+const hideFamily = ref(false);
+const familyHidden = computed(() => hideFamily.value && boards.value.length > 0);
+const applyTodoSticky = (state: TodoStickyState) => (hideFamily.value = Boolean(state.hideFamily));
+const showFamilyTodos = async () => {
+  try {
+    applyTodoSticky(await api.setTodoStickyFamily(true));
+  } catch (error) {
+    alert(`操作失败：${errorMessage(error)}`);
   }
 };
 
@@ -212,14 +238,17 @@ const withBusy = async (action: () => Promise<void>) => {
 /** 已打开的便签只显示并置前（不写库）；已关闭的重新打开。 */
 const bringToFront = (item: StickyListItem) =>
   withBusy(async () => {
-    if (item.state === "closed") {
+    if (item.note.family) {
+      await api.openFamilySticky(item.note.taskId);
+    } else if (item.state === "closed") {
       await api.openStickyNote({ taskId: item.note.taskId });
     } else {
       await api.showStickyNote(item.note.taskId);
     }
   });
 
-const closeNote = (item: StickyListItem) => withBusy(() => api.closeStickyNote(item.note.taskId));
+const closeNote = (item: StickyListItem) =>
+  withBusy(() => (item.note.family ? api.closeFamilySticky(item.note.taskId) : api.closeStickyNote(item.note.taskId)));
 
 // 便签集合（v2.2.4 的待办清单便签，v3.2.3 改名）。
 const openTodoSticky = async () => {
@@ -268,7 +297,33 @@ const confirmDelete = (item: StickyListItem) => {
   });
 };
 
+const openFamilyMenu = (event: MouseEvent, item: StickyListItem) => {
+  const { taskId: entryId } = item.note;
+  const { spaceId, occurrence, date } = item.note.family!;
+  showContextMenu(event, [
+    { label: primaryActionLabel(item), action: () => void bringToFront(item) },
+    ...(item.state !== "closed" ? [{ label: "关闭", action: () => void closeNote(item) }] : []),
+    ...(occurrence
+      ? [
+          {
+            label: "标记完成",
+            action: () =>
+              void withBusy(async () => {
+                await family.request("POST", `spaces/${spaceId}/entries/${entryId}/complete`, { occurrence, done: true });
+              })
+          }
+        ]
+      : []),
+    {
+      label: "在家庭日历中查看",
+      action: () =>
+        void openFamilyApp({ app: "family", spaceId, page: "todos", date: date ?? undefined, entryId, occurrence: occurrence ?? undefined })
+    }
+  ]);
+};
+
 const openItemMenu = (event: MouseEvent, item: StickyListItem) => {
+  if (item.note.family) return openFamilyMenu(event, item);
   const task = activeTasks.value.find(candidate => candidate.id === item.note.taskId);
   showContextMenu(event, [
     { label: primaryActionLabel(item), action: () => void bringToFront(item) },
@@ -286,13 +341,20 @@ const openItemMenu = (event: MouseEvent, item: StickyListItem) => {
 };
 
 // 便签窗口里关闭、托盘“隐藏/显示全部便签”都会发出该事件；切回主窗口时也刷新一次。
-let unlistenStickyChanged: (() => void) | null = null;
+const unlisteners: Array<() => void> = [];
 const handleWindowFocus = () => void loadNotes();
 
 onMounted(async () => {
   window.addEventListener("focus", handleWindowFocus);
   try {
-    unlistenStickyChanged = await listen("sticky-note-changed", () => void loadNotes());
+    applyTodoSticky(await api.getTodoStickyState());
+  } catch (error) {
+    console.error("[stickies] 读取便签集合状态失败", error);
+  }
+  try {
+    unlisteners.push(await listen("sticky-note-changed", () => void loadNotes()));
+    unlisteners.push(await listen("family-changed", () => void loadNotes()));
+    unlisteners.push(await listen<TodoStickyState>("todo-sticky-changed", event => applyTodoSticky(event.payload)));
   } catch (error) {
     console.error("[stickies] 监听便签变更失败", error);
   }
@@ -300,6 +362,6 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   window.removeEventListener("focus", handleWindowFocus);
-  unlistenStickyChanged?.();
+  unlisteners.forEach(stop => stop());
 });
 </script>

@@ -5,6 +5,7 @@ use tauri::{Emitter, State};
 
 use crate::attention::{self, AttentionPayload, EffectOptions};
 use crate::commands::{into_api, ApiResult};
+use crate::family::FamilyReminder;
 use crate::kinds::{ReminderAction, ReminderKind, TaskStatus};
 use crate::models::{NotificationPayload, ReminderRecord};
 use crate::state::AppState;
@@ -155,6 +156,35 @@ pub fn complete_notification(
     Ok(remaining)
 }
 
+fn queued_family(state: &AppState, record_id: &str) -> Option<FamilyReminder> {
+    state
+        .scheduler
+        .queue()
+        .snapshot()
+        .into_iter()
+        .find(|item| item.record_id == record_id)?
+        .family
+}
+
+/// 在提醒弹窗中完成家庭待办（v3.2.27）：服务端成功后才改记录并撤下；失败时返回原因，弹窗保留。
+#[tauri::command]
+pub async fn complete_family_notification(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    record_id: String,
+) -> ApiResult<Vec<NotificationPayload>> {
+    if let Some(reminder) = queued_family(&state, &record_id) {
+        into_api(state.family.complete(&reminder).await)?;
+        into_api(
+            state
+                .db
+                .update_reminder_record_action(&record_id, ReminderAction::Completed),
+        )?;
+        into_api(state.sync.notify_local_change())?;
+    }
+    Ok(finish_notification(&app, &state, &record_id))
+}
+
 #[tauri::command]
 pub fn snooze_notification(
     app: tauri::AppHandle,
@@ -209,6 +239,11 @@ pub fn snooze_notification(
                     into_api(state.db.update_recurring_task(&task))?;
                     into_api(state.scheduler.schedule_recurring(task))?;
                 }
+            }
+        }
+        ReminderKind::Family => {
+            if let Some(reminder) = queued_family(&state, &payload.record_id) {
+                state.family.snooze(&reminder, &snooze_until);
             }
         }
         ReminderKind::Unknown(_) => {}

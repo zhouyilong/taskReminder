@@ -267,13 +267,15 @@ html.sticky-note-mode.is-linux #sticky-note-item {
   background: var(--sticky-paper-bottom);
 }
 
-#sticky-todo-list {
+#sticky-todo-list,
+#sticky-family {
   width: 100vw;
   height: 100vh;
   background: transparent;
 }
 
-html.sticky-note-mode.is-linux #sticky-todo-list {
+html.sticky-note-mode.is-linux #sticky-todo-list,
+html.sticky-note-mode.is-linux #sticky-family {
   background: var(--sticky-paper-bottom);
 }
 
@@ -1854,6 +1856,12 @@ label:has(> input[type="checkbox"]) {
   color: var(--violet-text);
 }
 
+.chip.is-family {
+  background: var(--success-soft);
+  border-color: transparent;
+  color: var(--success-text);
+}
+
 .chip.is-warning {
   background: var(--warning-soft);
   border-color: transparent;
@@ -2526,6 +2534,7 @@ label:has(> input[type="checkbox"]) {
 }
 
 .context-menu-item {
+  display: block;
   width: 100%;
   border: none;
   background: transparent;
@@ -2815,6 +2824,15 @@ label:has(> input[type="checkbox"]) {
 
 .notification-body.is-compact {
   -webkit-line-clamp: 1;
+}
+
+.notification-family {
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: var(--font-meta);
+  line-height: 1.5;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .notification-meta {
@@ -4835,6 +4853,13 @@ html.sticky-note-mode.is-linux .paper-note {
   font-size: var(--font-meta);
 }
 
+.timeline-note.is-family {
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .timeline-body .status-pill,
 .timeline-body .chip {
   flex-shrink: 0;
@@ -5995,6 +6020,26 @@ button.task-tag:disabled {
   background: var(--violet-soft);
 }
 
+/* 家庭内容（v3.2.27）：色条为第一位相关的人的颜色，与家庭日历一致。 */
+.tone-blue { --tone: var(--app-blue-bg); }
+.tone-violet { --tone: var(--app-violet-bg); }
+.tone-green { --tone: var(--app-green-bg); }
+.tone-amber { --tone: var(--app-amber-bg); }
+.tone-rose { --tone: var(--app-rose-bg); }
+.tone-cyan { --tone: var(--app-cyan-bg); }
+.tone-orange { --tone: var(--app-orange-bg); }
+.tone-slate { --tone: var(--app-slate-bg); }
+
+.calendar-pill.is-family {
+  border-left-color: var(--tone, var(--app-slate-bg));
+  background: color-mix(in srgb, var(--tone, var(--app-slate-bg)) 18%, var(--bg-surface));
+}
+
+.calendar-pill.is-family.is-past {
+  background: var(--bg-muted);
+  color: var(--text-muted);
+}
+
 .calendar-pill.is-overdue {
   border-left-color: var(--danger);
   background: var(--danger-soft);
@@ -6018,6 +6063,12 @@ button.task-tag:disabled {
   flex-shrink: 0;
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
+}
+
+.calendar-pill-mark {
+  flex-shrink: 0;
+  opacity: 0.7;
+  font-size: 10px;
 }
 
 .calendar-pill-title {
@@ -6048,17 +6099,38 @@ button.task-tag:disabled {
 }
 
 .calendar-week-header,
+.calendar-week-allday,
 .calendar-week-row {
   display: grid;
   grid-template-columns: 52px repeat(7, minmax(0, 1fr));
 }
 
-.calendar-week-header {
+/* 表头与“全天”一行（v3.2.27，有内容时才出现）一起吸顶。 */
+.calendar-week-head {
   position: sticky;
   top: 0;
   z-index: 1;
-  border-bottom: 1px solid var(--border);
   background: var(--bg-subtle);
+}
+
+.calendar-week-header {
+  border-bottom: 1px solid var(--border);
+}
+
+.calendar-week-allday-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  min-height: 24px;
+  padding: 3px;
+  border-left: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  cursor: pointer;
+}
+
+.calendar-week-allday-cell.is-selected {
+  background: var(--primary-soft);
 }
 
 .calendar-week-day {
@@ -6286,6 +6358,10 @@ button.task-tag:disabled {
 
 .calendar-legend-item.is-recurring::before {
   background: var(--violet-text);
+}
+
+.calendar-legend-item.is-family::before {
+  background: var(--success-text);
 }
 
 .calendar-legend-item.is-overdue::before {

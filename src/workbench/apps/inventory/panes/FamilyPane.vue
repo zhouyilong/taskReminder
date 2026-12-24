@@ -60,7 +60,7 @@
           <section v-if="derived.isOwner.value" class="inv-section inv-danger-zone">
             <div class="inv-danger-text">
               <strong>解散家庭</strong>
-              <span class="inv-faint">所有成员立即看不到这个空间，数据 30 天后删除。建议先导出 CSV（全部物品页右上角）。</span>
+              <span class="inv-faint">所有成员立即看不到这个空间，家庭日历里的日程和待办也一起删除，数据 30 天后清除。建议先导出 CSV（全部物品页右上角）。</span>
             </div>
             <button type="button" class="button danger inv-sm" :disabled="readonly" @click="confirmAction = { kind: 'dissolve', userId: '' }">解散家庭</button>
           </section>
@@ -103,7 +103,7 @@
     <Modal :open="!!confirmAction" :title="confirmTitle" hide-footer @close="confirmAction = null">
       <div class="inv-form">
         <template v-if="confirmAction?.kind === 'dissolve'">
-          <p>请输入家庭名称 <strong>{{ space?.name }}</strong> 确认解散。</p>
+          <p>物品和家庭日历里的日程、待办会一起删除。请输入家庭名称 <strong>{{ space?.name }}</strong> 确认解散。</p>
           <input v-model="confirmName" class="input" aria-label="家庭名称" />
         </template>
         <template v-else-if="confirmAction?.kind === 'leave'">

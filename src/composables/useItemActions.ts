@@ -4,6 +4,7 @@ import { copyText } from "../clipboard";
 import { markdownToPlainText } from "../markdown";
 import { errorMessage, formatAction, formatDateTime, recordDescription } from "../format";
 import { canSetTempReminder, canSkipRecurring, describeTempReminder, recurringStatus } from "../recurring";
+import { recordTypeLabel } from "../records";
 import { priorityLabel, priorityOf } from "../tasks";
 import type { FocusMode, RecurringTask, ReminderRecord, Task } from "../types";
 import { useAppData } from "./useAppData";
@@ -184,7 +185,7 @@ export const useItemActions = () => {
   const openRecordDetail = (record: ReminderRecord) => {
     openDetail("提醒记录详情", [
       { label: "描述", value: recordDescription(record.description) },
-      { label: "类型", value: record.type === "TASK" ? "任务" : "循环" },
+      { label: "类型", value: recordTypeLabel(record.type) },
       { label: "触发时间", value: formatDateTime(record.triggerTime) },
       { label: "关闭时间", value: formatDateTime(record.closeTime) },
       { label: "操作", value: formatAction(record.action) },

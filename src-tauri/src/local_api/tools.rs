@@ -7,11 +7,12 @@ use std::time::{Duration, Instant};
 use chrono::{Datelike, NaiveDate};
 use serde_json::{json, Map, Value};
 
+use super::family::FamilyTools;
 use super::inventory::{self as inventory_tools, InventoryTools};
 use super::query::{self, KindFilter, ParsedQuery, StatusFilter, TaskFilter};
 use super::reading::ReadingTools;
 use crate::kinds::{RepeatMode, TaskStatus};
-use crate::models::{LocalApiConfig, RecurringTask, RepeatOptions, Task};
+use crate::models::{FamilyScope, LocalApiConfig, RecurringTask, RepeatOptions, Task};
 use crate::time;
 
 /// 工具执行失败。`code` 返回给调用方，REST 映射为对应的 HTTP 状态码。
@@ -121,6 +122,10 @@ pub trait Backend: Send + Sync {
     fn reading(&self) -> Option<&ReadingTools> {
         None
     }
+    /// 家庭日历工具（v3.2.27）；测试用的后端没有时为 None。
+    fn family(&self) -> Option<&FamilyTools> {
+        None
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -140,12 +145,18 @@ pub fn is_reading_tool(name: &str) -> bool {
     name.starts_with("reading_")
 }
 
-/// 工具在当前设置下是否可用（读写权限 + 物品管理 / 阅读成长范围）。
+/// 家庭日历的工具都以 `family_` 开头，另受访问范围控制（v3.2.27）。
+pub fn is_family_tool(name: &str) -> bool {
+    name.starts_with("family_")
+}
+
+/// 工具在当前设置下是否可用（读写权限 + 物品管理 / 阅读成长 / 家庭日历范围）。
 fn tool_allowed(name: &str, access: Access, config: &LocalApiConfig) -> bool {
     access.allowed(config)
         && (!is_inventory_tool(name)
             || config.inventory_scope != crate::models::InventoryScope::None)
         && (!is_reading_tool(name) || config.reading_scope != crate::models::ReadingScope::None)
+        && (!is_family_tool(name) || config.family_scope != FamilyScope::None)
 }
 
 impl Access {
@@ -328,7 +339,7 @@ fn tool_defs() -> Vec<ToolDef> {
         ToolDef {
             name: "get_agenda",
             title: "查看日程",
-            description: "查看指定日期起若干天的日程：逾期未完成的待办、时间落在范围内的待办、循环提醒的预计提醒时间（kind：regular 常规触发、advance 提前提醒及它提前的那一次 occurrence、temp 临时提醒）。记事便签不列入。适合回答“今天 / 这周要做什么”。",
+            description: "查看指定日期起若干天的日程：逾期未完成的待办、时间落在范围内的待办、循环提醒的预计提醒时间（kind：regular 常规触发、advance 提前提醒及它提前的那一次 occurrence、temp 临时提醒）。记事便签不列入。开放了家庭日历时另有 family 数组：家庭里与我有关、还没完成的日程与待办（含逾期的），其中的 id 只能用于 family_ 工具，不能用于 complete_task 等。适合回答“今天 / 这周要做什么”。",
             access: Access::Read,
             schema: || {
                 object_schema(
@@ -994,7 +1005,170 @@ fn tool_defs() -> Vec<ToolDef> {
                 )
             },
         },
+        ToolDef {
+            name: "family_list_families",
+            title: "家庭日历：查看家庭",
+            description: "列出我所在的家庭与家人：名称、有没有账号（没有账号的收不到提醒）、哪个是我。",
+            access: Access::Read,
+            schema: || object_schema(Map::new(), &[]),
+        },
+        ToolDef {
+            name: "family_get_agenda",
+            title: "家庭日历：查看安排",
+            description: "查看一段日期内全家的日程与待办（重复的已展开成每一次），另外返回之前逾期没完成的待办 overdueTodos 与没有日期的待办 undatedTodos。每项的 occurrence 是“哪一次”，修改、完成或删除重复内容的某一次时要用；mine 表示会提醒到我；missed 表示重复的待办那次没做、已经到了下一次。适合回答“这周家里有什么安排”“小明周末有什么课”。",
+            access: Access::Read,
+            schema: || {
+                object_schema(
+                    with(
+                        family_field(),
+                        json!({
+                            "startDate": { "type": "string", "description": "起始日期 YYYY-MM-DD，默认今天" },
+                            "days": { "type": "integer", "minimum": 1, "maximum": 92, "description": "天数，默认 7" },
+                            "person": { "type": "string", "description": "只看选了这位家人的（名称或 ID，“我”为自己）；没有选人的全家内容不包含在内" },
+                            "kind": family_kind_schema(),
+                            "done": { "type": "boolean", "description": "true 只看已完成的待办；false 不含已完成的；省略为全部" }
+                        }),
+                    ),
+                    &[],
+                )
+            },
+        },
+        ToolDef {
+            name: "family_find",
+            title: "家庭日历：查找",
+            description: "按标题、地点、备注查找家庭日程与待办，返回完整字段（备注、noteRev、重复规则、提醒、会提醒谁）与下一次 next。修改、删除前用它定位；不写 query 时列出全部。",
+            access: Access::Read,
+            schema: || {
+                object_schema(
+                    with(
+                        family_field(),
+                        json!({
+                            "query": { "type": "string", "description": "关键词，空格分开的都要匹配" },
+                            "kind": family_kind_schema(),
+                            "limit": { "type": "integer", "minimum": 1, "maximum": 100, "description": "最多返回几条，默认 20" }
+                        }),
+                    ),
+                    &[],
+                )
+            },
+        },
+        ToolDef {
+            name: "family_create_entry",
+            title: "家庭日历：新增日程或待办",
+            description: "在家庭日历里新增日程（event，必须有日期）或待办（todo，日期可省略）。全家都能看到，到点会提醒 people 里有账号的人，没选人或选的人都没有账号时提醒全家；返回的 reminds 是会提醒到的人，请告诉用户。",
+            access: Access::Write,
+            schema: || {
+                object_schema(
+                    with(
+                        with(family_field(), family_entry_fields()),
+                        json!({
+                            "title": { "type": "string", "description": "标题（最多 60 字）" },
+                            "note": { "type": "string", "description": "备注（Markdown）" },
+                            "requestId": { "type": "string", "description": REQUEST_ID }
+                        }),
+                    ),
+                    &["kind", "title"],
+                )
+            },
+        },
+        ToolDef {
+            name: "family_update_entry",
+            title: "家庭日历：修改日程或待办",
+            description: "修改一条家庭日程或待办，只改传了的字段，传 null 清除。重复的内容必须先问清用户再用 scope 指明：one 只改某一次（要带 occurrence，改完成为一条单独的内容）、all 改全部（此时 startDate 是第一次的日期）。改备注要带 family_find 返回的 noteRev。全家都能看到改动。",
+            access: Access::Write,
+            schema: || {
+                object_schema(
+                    with(
+                        family_entry_fields().as_object().cloned().unwrap_or_default(),
+                        json!({
+                            "id": { "type": "string", "description": "内容 ID（见 family_find、family_get_agenda）" },
+                            "scope": { "type": "string", "enum": ["one", "all"], "description": "重复的内容必填" },
+                            "occurrence": { "type": "string", "description": "scope 为 one 时必填：哪一次，YYYY-MM-DD" },
+                            "title": { "type": "string", "description": "标题（最多 60 字）" },
+                            "note": { "type": "string", "description": "备注（Markdown），整体替换" },
+                            "noteRev": { "type": "integer", "description": "改备注时必填：读取到的 noteRev" }
+                        }),
+                    ),
+                    &["id"],
+                )
+            },
+        },
+        ToolDef {
+            name: "family_complete_todo",
+            title: "家庭日历：完成待办",
+            description: "把家庭待办标为完成（done 为 false 时取消完成）。重复的待办要带 occurrence。完成后全家都不再提醒。",
+            access: Access::Write,
+            schema: || {
+                object_schema(
+                    json!({
+                        "id": { "type": "string", "description": "内容 ID（见 family_get_agenda）" },
+                        "occurrence": { "type": "string", "description": "重复的待办必填：哪一次，YYYY-MM-DD" },
+                        "done": { "type": "boolean", "description": "默认 true" }
+                    })
+                    .as_object()
+                    .cloned()
+                    .unwrap_or_default(),
+                    &["id"],
+                )
+            },
+        },
+        ToolDef {
+            name: "family_delete_entry",
+            title: "家庭日历：删除日程或待办",
+            description: "删除一条家庭日程或待办，全家都会看不到，删除前先向用户确认。重复的内容必须用 scope 指明：one 只删某一次、after 删某一次及以后（这两种要带 occurrence）、all 全部删除。",
+            access: Access::Delete,
+            schema: || {
+                object_schema(
+                    json!({
+                        "id": { "type": "string", "description": "内容 ID（见 family_find、family_get_agenda）" },
+                        "scope": { "type": "string", "enum": ["one", "after", "all"], "description": "重复的内容必填" },
+                        "occurrence": { "type": "string", "description": "scope 为 one / after 时必填：哪一次，YYYY-MM-DD" }
+                    })
+                    .as_object()
+                    .cloned()
+                    .unwrap_or_default(),
+                    &["id"],
+                )
+            },
+        },
     ]
+}
+
+fn family_field() -> Map<String, Value> {
+    json!({
+        "family": { "type": "string", "description": "家庭名称或 ID（见 family_list_families）。查询时省略为全部家庭；新增时只有一个家庭可以省略" }
+    })
+    .as_object()
+    .cloned()
+    .unwrap_or_default()
+}
+
+fn family_kind_schema() -> Value {
+    json!({ "type": "string", "enum": ["event", "todo"], "description": "event 日程（有起止时间），todo 待办（要有人去做、可以勾掉）" })
+}
+
+fn family_entry_fields() -> Value {
+    json!({
+        "kind": family_kind_schema(),
+        "startDate": { "type": ["string", "null"], "description": "日期 YYYY-MM-DD；待办为截止日期，null 为没有日期" },
+        "startTime": { "type": ["string", "null"], "description": "时间 HH:mm，null 或省略为全天；待办为截止时间" },
+        "endDate": { "type": ["string", "null"], "description": "跨天日程的最后一天（含）" },
+        "endTime": { "type": ["string", "null"], "description": "日程的结束时间 HH:mm" },
+        "location": { "type": "string", "description": "地点（只用于日程）" },
+        "people": { "type": "array", "items": { "type": "string" }, "description": "相关的人（家人名称或 ID，“我”为自己），空数组为全家；修改时为整体替换。没有这个家人时会报错，不会自动添加" },
+        "repeat": {
+            "type": ["object", "null"],
+            "description": "重复规则，从 startDate 起算；null 为不重复",
+            "properties": {
+                "freq": { "type": "string", "enum": ["daily", "weekly", "monthly", "yearly", "lunarYearly"], "description": "每天 / 每周 / 每月 / 每年 / 每年农历" },
+                "interval": { "type": "integer", "minimum": 1, "maximum": 12, "description": "每隔几周 / 几个月，默认 1" },
+                "weekdays": { "type": "array", "items": { "type": "integer", "minimum": 1, "maximum": 7 }, "description": "每周的周几，1 为周一" },
+                "until": { "type": ["string", "null"], "description": "最后一天 YYYY-MM-DD" }
+            },
+            "required": ["freq"]
+        },
+        "reminders": { "type": "array", "items": { "type": "integer" }, "maxItems": 3, "description": "提前多少分钟提醒；全天的相对当天 0 点，负数为当天几点（-540 是当天 9:00）。空数组为不提醒；省略时用默认（日程提前 30 分钟、待办准时、全天当天 9:00）" }
+    })
 }
 
 fn reader_field() -> Map<String, Value> {
@@ -1137,6 +1311,11 @@ impl Dispatcher {
                 "已在“设置 → AI 与本地接口”中关闭了阅读成长的访问".to_string(),
             ));
         }
+        if is_family_tool(name) && config.family_scope == FamilyScope::None {
+            return Err(ToolError::Forbidden(
+                "已在“设置 → AI 与本地接口”中关闭了家庭日历的访问".to_string(),
+            ));
+        }
         if !access.allowed(config) {
             return Err(ToolError::Forbidden(match access {
                 Access::Delete => "已在“设置 → AI 与本地接口”中关闭了“允许删除”".to_string(),
@@ -1167,6 +1346,13 @@ impl Dispatcher {
                 .reading()
                 .ok_or_else(|| ToolError::Unavailable("阅读成长暂不可用".to_string()))?
                 .run(config.reading_scope, name, &args)?
+        } else if is_family_tool(name) {
+            self.backend
+                .family()
+                .ok_or_else(|| ToolError::Unavailable("家庭日历暂不可用".to_string()))?
+                .run(config.family_scope, name, &args)?
+        } else if name == "get_agenda" {
+            get_agenda(self.backend.as_ref(), &args, config.family_scope)?
         } else {
             self.run(name, &args)?
         };
@@ -1206,7 +1392,6 @@ impl Dispatcher {
             "get_task" => Ok(query::task_json(&existing_task(b, args)?, true)),
             "list_recurring" => list_recurring(b, args),
             "get_recurring" => Ok(query::recurring_json(&existing_recurring(b, args)?)),
-            "get_agenda" => get_agenda(b, args),
             "list_labels" => Ok(query::labels(&b.tasks()?, &b.recurring()?)),
             "create_task" => create_task(b, args),
             "update_task" => update_task(b, args),
@@ -1473,7 +1658,11 @@ fn list_recurring(b: &dyn Backend, args: &Map<String, Value>) -> ToolResult<Valu
     }))
 }
 
-fn get_agenda(b: &dyn Backend, args: &Map<String, Value>) -> ToolResult<Value> {
+fn get_agenda(
+    b: &dyn Backend,
+    args: &Map<String, Value>,
+    family_scope: FamilyScope,
+) -> ToolResult<Value> {
     let now = time::now();
     let date = match opt_str(args, "date")? {
         None => now.date(),
@@ -1481,7 +1670,18 @@ fn get_agenda(b: &dyn Backend, args: &Map<String, Value>) -> ToolResult<Value> {
             .ok_or_else(|| ToolError::Invalid("date 格式应为 YYYY-MM-DD".to_string()))?,
     };
     let days = opt_i64(args, "days")?.unwrap_or(1).clamp(1, 14);
-    Ok(query::agenda(&b.tasks()?, &b.recurring()?, date, days, now))
+    let mut value = query::agenda(&b.tasks()?, &b.recurring()?, date, days, now);
+    // 家庭里与自己有关的一并返回（v3.2.27），否则问“今天要做什么”会漏掉。
+    if let Some((items, stale)) = b
+        .family()
+        .and_then(|family| family.own_agenda(family_scope, date, days))
+    {
+        value["family"] = json!(items);
+        if stale {
+            value["familyStale"] = json!(true);
+        }
+    }
+    Ok(value)
 }
 
 // ---- 待办写入 ----
@@ -1970,14 +2170,33 @@ pub(crate) mod tests {
         let default = definitions(&config());
         assert!(default.iter().all(|t| {
             let name = t["name"].as_str().unwrap();
-            !name.starts_with("inventory_") && !name.starts_with("reading_")
+            !name.starts_with("inventory_")
+                && !name.starts_with("reading_")
+                && !name.starts_with("family_")
         }));
         let all = definitions(&LocalApiConfig {
             inventory_scope: crate::models::InventoryScope::All,
             reading_scope: crate::models::ReadingScope::All,
+            family_scope: FamilyScope::All,
             ..config()
         });
         assert_eq!(all.len(), tool_defs().len());
+        // 家庭日历（v3.2.27）：3 个读、3 个写、1 个删除。
+        let family = |allow_write, allow_delete| {
+            definitions(&LocalApiConfig {
+                family_scope: FamilyScope::All,
+                allow_write,
+                allow_delete,
+                ..config()
+            })
+            .iter()
+            .filter(|t| is_family_tool(t["name"].as_str().unwrap()))
+            .count()
+        };
+        assert_eq!(
+            (family(false, true), family(true, false), family(true, true)),
+            (3, 6, 7)
+        );
         // 阅读成长（v3.2.15）：只读时 6 个，允许修改不允许删除时 12 个（只有删记录是删除级）。
         let reading = |config: LocalApiConfig| {
             definitions(&config)
@@ -2072,6 +2291,27 @@ pub(crate) mod tests {
             .call(&read_only, "reading_add_log", json!({ "minutes": 10 }))
             .unwrap_err();
         assert_eq!(err.code(), "forbidden");
+    }
+
+    #[test]
+    fn family_tools_need_scope_and_a_backend() {
+        let (dispatcher, _) = dispatcher();
+        let err = dispatcher
+            .call(&config(), "family_find", json!({}))
+            .unwrap_err();
+        assert_eq!(err.code(), "forbidden");
+        assert!(err.message().contains("家庭日历"));
+        let scoped = LocalApiConfig {
+            family_scope: FamilyScope::All,
+            ..config()
+        };
+        let err = dispatcher
+            .call(&scoped, "family_find", json!({}))
+            .unwrap_err();
+        assert_eq!(err.code(), "unavailable");
+        // 用不了家庭日历时，日程照常返回，只是没有 family。
+        let agenda = dispatcher.call(&scoped, "get_agenda", json!({})).unwrap();
+        assert!(agenda.get("tasks").is_some() && agenda.get("family").is_none());
     }
 
     #[test]

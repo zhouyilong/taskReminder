@@ -148,8 +148,9 @@ describe("标签上限（v3.2.15）", () => {
 });
 
 describe("子应用打开方式（v3.2.12）", () => {
-  it("物品管理默认独立窗口，其他应用默认在工作台内", () => {
+  it("物品管理与家庭日历默认独立窗口，其他应用默认在工作台内", () => {
     expect(resolveOpenMode("inventory", {})).toBe("window");
+    expect(resolveOpenMode("family", {})).toBe("window");
     expect(resolveOpenMode("json", {})).toBe("tab");
     expect(resolveOpenMode("inventory", { inventory: "tab" })).toBe("tab");
   });

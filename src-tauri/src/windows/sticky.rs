@@ -17,6 +17,7 @@ use crate::models::{
     STICKY_NOTE_WIDTH as STICKY_NOTE_ITEM_WIDTH,
 };
 use crate::state::AppState;
+use crate::windows::family_sticky;
 use crate::windows::placement::{self, Rect};
 
 pub const STICKY_NOTE_ITEM_PREFIX: &str = "sticky-note-item-";
@@ -144,8 +145,24 @@ pub fn note_id_from_item_label(label: &str) -> Option<String> {
         .and_then(decode_note_id)
 }
 
-fn is_sticky_item_pinned(state: &AppState, note_id: &str) -> bool {
-    state.db.get_sticky_note_pinned(note_id).unwrap_or(false)
+/// 一张便签（普通便签或家庭便签）是否锚定；读不到状态时看窗口本身。
+fn is_sticky_item_pinned(
+    state: Option<&AppState>,
+    label: &str,
+    window: &tauri::WebviewWindow,
+) -> bool {
+    let saved = state.and_then(|state| {
+        if let Some(entry_id) = family_sticky::entry_id_of(label) {
+            return Some(family_sticky::is_pinned(state, entry_id));
+        }
+        let note_id = note_id_from_item_label(label)?;
+        Some(state.db.get_sticky_note_pinned(&note_id).unwrap_or(false))
+    });
+    saved.unwrap_or_else(|| window.is_always_on_top().unwrap_or(false))
+}
+
+fn is_sticky_item_label(label: &str) -> bool {
+    label.starts_with(STICKY_NOTE_ITEM_PREFIX) || label.starts_with(family_sticky::LABEL_PREFIX)
 }
 
 pub fn apply_sticky_item_layer(window: &tauri::WebviewWindow, is_pinned: bool) {
@@ -174,27 +191,16 @@ fn reorder_sticky_item_layer(window: &tauri::WebviewWindow, is_pinned: bool) {
 pub fn promote_sticky_item_over_peers(app: &tauri::AppHandle, target_label: &str) {
     // Keep all sticky item windows on desktop layer, but re-order peers first,
     // then place the target last so it appears above previous notes.
-    let pinned_state = app.try_state::<AppState>();
+    let state = app.try_state::<AppState>();
+    let state = state.as_deref();
     for (label, window) in app.webview_windows() {
-        if label.starts_with(STICKY_NOTE_ITEM_PREFIX) && label != target_label {
-            let is_pinned = pinned_state
-                .as_ref()
-                .and_then(|state| {
-                    note_id_from_item_label(&label)
-                        .map(|note_id| is_sticky_item_pinned(state, &note_id))
-                })
-                .unwrap_or_else(|| window.is_always_on_top().unwrap_or(false));
+        if is_sticky_item_label(&label) && label != target_label {
+            let is_pinned = is_sticky_item_pinned(state, &label, &window);
             reorder_sticky_item_layer(&window, is_pinned);
         }
     }
     if let Some(target) = app.get_webview_window(target_label) {
-        let is_pinned = pinned_state
-            .as_ref()
-            .and_then(|state| {
-                note_id_from_item_label(target_label)
-                    .map(|note_id| is_sticky_item_pinned(state, &note_id))
-            })
-            .unwrap_or_else(|| target.is_always_on_top().unwrap_or(false));
+        let is_pinned = is_sticky_item_pinned(state, target_label, &target);
         reorder_sticky_item_layer(&target, is_pinned);
     }
 }
@@ -486,9 +492,9 @@ pub fn install_snap(window: &tauri::WebviewWindow) {
     snap::install(window);
 }
 
-/// 便签类窗口：每张便签与待办清单便签，贴边吸附时互相作为参照。
+/// 便签类窗口：每张便签、家庭便签与待办清单便签，贴边吸附时互相作为参照。
 pub fn is_sticky_window_label(label: &str) -> bool {
-    label.starts_with(STICKY_NOTE_ITEM_PREFIX) || label == super::todo_sticky::TODO_STICKY_LABEL
+    is_sticky_item_label(label) || label == super::todo_sticky::TODO_STICKY_LABEL
 }
 
 /// 是否有正在显示的便签窗口（含待办清单便签）。
@@ -506,6 +512,7 @@ pub fn hide_all_sticky_windows(app: &tauri::AppHandle) {
             let _ = window.hide();
         }
     }
+    family_sticky::hide_all(app);
     super::todo_sticky::hide_window(app);
     // 便签管理列表据此刷新“显示中 / 已隐藏”。
     let _ = app.emit("sticky-note-changed", "");
@@ -519,6 +526,7 @@ pub fn show_all_sticky_windows(app: &tauri::AppHandle) {
             if let Err(err) = restore_open_sticky_note_items(&handle, &state.db) {
                 eprintln!("[sticky-note] 显示全部便签失败: {}", err);
             }
+            family_sticky::restore(&handle);
             super::todo_sticky::restore_todo_sticky(&handle, &state.db);
         }
         let _ = handle.emit("sticky-note-changed", "");

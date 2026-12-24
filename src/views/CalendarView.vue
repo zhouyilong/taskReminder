@@ -45,29 +45,67 @@
         >
           {{ showLunar ? "隐藏农历" : "显示农历" }}
         </button>
+        <button
+          v-if="boards.length"
+          class="button secondary"
+          type="button"
+          :aria-pressed="familyVisible"
+          :title="familyVisible ? '不在日历上显示家庭日历的内容' : '在日历上显示家庭日历的内容'"
+          @click="setFamilyVisible(!familyVisible)"
+        >
+          {{ familyVisible ? "隐藏家庭" : "显示家庭" }}
+        </button>
       </div>
     </div>
 
     <div class="calendar-layout">
       <div v-if="mode === 'week'" class="table-card calendar-card calendar-week">
         <div ref="weekScroll" class="calendar-week-body">
-          <div class="calendar-week-header">
-            <span class="calendar-week-gutter"></span>
-            <button
-              v-for="day in weekDays"
-              :key="day.key"
-              type="button"
-              class="calendar-week-day"
-              :class="{
-                'is-weekend': day.isWeekend,
-                'is-today': day.key === todayKey,
-                'is-selected': day.key === selectedKey
-              }"
-              @click="selectDay(day)"
-            >
-              <span class="calendar-week-day-name">周{{ WEEKDAY_HEADERS[(day.date.getDay() + 6) % 7] }}</span>
-              <span class="calendar-week-day-date">{{ day.date.getDate() }}</span>
-            </button>
+          <div class="calendar-week-head">
+            <div class="calendar-week-header">
+              <span class="calendar-week-gutter"></span>
+              <button
+                v-for="day in weekDays"
+                :key="day.key"
+                type="button"
+                class="calendar-week-day"
+                :class="{
+                  'is-weekend': day.isWeekend,
+                  'is-today': day.key === todayKey,
+                  'is-selected': day.key === selectedKey
+                }"
+                @click="selectDay(day)"
+              >
+                <span class="calendar-week-day-name">周{{ WEEKDAY_HEADERS[(day.date.getDay() + 6) % 7] }}</span>
+                <span class="calendar-week-day-date">{{ day.date.getDate() }}</span>
+              </button>
+            </div>
+            <div v-if="hasAllDay" class="calendar-week-allday">
+              <span class="calendar-week-hour">全天</span>
+              <div
+                v-for="day in weekDays"
+                :key="day.key"
+                class="calendar-week-allday-cell"
+                :class="{ 'is-selected': day.key === selectedKey }"
+                @click="selectDay(day)"
+              >
+                <div
+                  v-for="item in allDayItems(day).slice(0, MAX_ALL_DAY_ITEMS)"
+                  :key="item.key"
+                  class="calendar-pill"
+                  :class="pillClass(item)"
+                  :title="pillTitle(item)"
+                  @dblclick.stop="openItem(item)"
+                  @contextmenu.prevent.stop="openItemMenu($event, item)"
+                >
+                  <span v-if="item.family" class="calendar-pill-mark" aria-label="家庭">家</span>
+                  <span class="calendar-pill-title">{{ item.title }}</span>
+                </div>
+                <span v-if="allDayItems(day).length > MAX_ALL_DAY_ITEMS" class="calendar-more">
+                  还有 {{ allDayItems(day).length - MAX_ALL_DAY_ITEMS }} 项
+                </span>
+              </div>
+            </div>
           </div>
           <div v-for="hour in HOURS" :key="hour" class="calendar-week-row">
             <span class="calendar-week-hour">{{ String(hour).padStart(2, "0") }}:00</span>
@@ -90,7 +128,7 @@
                 v-for="item in slotItems(day, hour).slice(0, MAX_SLOT_ITEMS)"
                 :key="item.key"
                 class="calendar-pill"
-                :class="[`is-${item.kind}`, `is-${item.state}`]"
+                :class="pillClass(item)"
                 :title="pillTitle(item)"
                 :draggable="isDraggable(item)"
                 @dragstart="handleDragStart($event, item)"
@@ -98,7 +136,8 @@
                 @dblclick.stop="openItem(item)"
                 @contextmenu.prevent.stop="openItemMenu($event, item)"
               >
-                <span class="calendar-pill-time">{{ formatClock(item.time) }}</span>
+                <span v-if="!item.family?.allDay" class="calendar-pill-time">{{ formatClock(item.time) }}</span>
+                <span v-if="item.family" class="calendar-pill-mark" aria-label="家庭">家</span>
                 <span class="calendar-pill-title">{{ item.title }}</span>
                 <span v-if="item.count > 1" class="calendar-pill-count">×{{ item.count }}</span>
               </div>
@@ -150,7 +189,7 @@
                 v-for="item in (buckets.get(day.key) ?? []).slice(0, MAX_CELL_ITEMS)"
                 :key="item.key"
                 class="calendar-pill"
-                :class="[`is-${item.kind}`, `is-${item.state}`]"
+                :class="pillClass(item)"
                 :title="pillTitle(item)"
                 :draggable="isDraggable(item)"
                 @dragstart="handleDragStart($event, item)"
@@ -158,7 +197,8 @@
                 @dblclick.stop="openItem(item)"
                 @contextmenu.prevent.stop="openItemMenu($event, item)"
               >
-                <span class="calendar-pill-time">{{ formatClock(item.time) }}</span>
+                <span v-if="!item.family?.allDay" class="calendar-pill-time">{{ formatClock(item.time) }}</span>
+                <span v-if="item.family" class="calendar-pill-mark" aria-label="家庭">家</span>
                 <span class="calendar-pill-title">{{ item.title }}</span>
                 <span v-if="item.count > 1" class="calendar-pill-count">×{{ item.count }}</span>
               </div>
@@ -208,6 +248,18 @@
               :title="item.state === 'done' ? '取消完成' : '标记完成'"
               @change="toggleTask(item.task)"
             />
+            <template v-else-if="item.family">
+              <input
+                v-if="item.family.entry.kind === 'todo'"
+                type="checkbox"
+                class="check-round"
+                :checked="item.state === 'done'"
+                :disabled="!familyOnline"
+                :title="familyOnline ? (item.state === 'done' ? '取消完成' : '标记完成') : '离线时不能修改家庭内容'"
+                @change="toggleFamily(item.family)"
+              />
+              <span class="chip is-family">家庭</span>
+            </template>
             <span v-else class="chip is-recurring">循环</span>
             <div class="calendar-day-item-body">
               <span class="calendar-day-item-title" :class="{ 'is-done': item.state === 'done' }" :title="item.title">
@@ -227,6 +279,7 @@
         <div class="calendar-legend">
           <span class="calendar-legend-item is-task">待办</span>
           <span class="calendar-legend-item is-recurring">循环提醒</span>
+          <span v-if="boards.length && familyVisible" class="calendar-legend-item is-family">家庭</span>
           <span class="calendar-legend-item is-overdue">逾期</span>
           <span class="calendar-legend-item is-done">已完成</span>
         </div>
@@ -258,7 +311,9 @@ import { formatRecurringRule } from "../recurring";
 import { safeStorage } from "../safeStorage";
 import { lunarDayLabel } from "../lunar";
 import type { RecurringPreview, Task } from "../types";
+import { familyMeta } from "../family";
 import { useAppData } from "../composables/useAppData";
+import { useFamily } from "../composables/useFamily";
 import { useItemActions } from "../composables/useItemActions";
 import { useNow } from "../composables/useNow";
 import { useSmartAdd } from "../composables/useSmartAdd";
@@ -266,6 +321,7 @@ import { useSmartAdd } from "../composables/useSmartAdd";
 const WEEKDAY_HEADERS = ["一", "二", "三", "四", "五", "六", "日"];
 const MAX_CELL_ITEMS = 3;
 const MAX_SLOT_ITEMS = 2;
+const MAX_ALL_DAY_ITEMS = 3;
 const HOURS = Array.from({ length: 24 }, (_, hour) => hour);
 /** 周视图每个时段的高度，与样式中的 .calendar-week-row 一致，用于滚动到当前时段。 */
 const WEEK_ROW_HEIGHT = 44;
@@ -330,6 +386,19 @@ const loadPreviews = async () => {
 };
 watch([dataVersion, rangeEnd, todayKey], loadPreviews, { immediate: true });
 
+// 家庭日历（v3.2.27）：叠加显示全部家庭的内容，只能查看与勾掉待办，改期在家庭日历里做。
+const {
+  boards,
+  online: familyOnline,
+  visible: familyVisible,
+  setVisible: setFamilyVisible,
+  useFamilyDays,
+  toggleItem: toggleFamily,
+  openItem: openFamilyItem,
+  openItemMenu: openFamilyMenu
+} = useFamily();
+const familyItems = useFamilyDays(rangeStart, rangeEnd, now, familyVisible);
+
 const calendarInput = computed(() => ({
   now: now.value,
   startKey: rangeStart.value,
@@ -339,6 +408,7 @@ const calendarInput = computed(() => ({
   recurringTasks: recurringTasks.value,
   records: reminderRecords.value,
   previews: previews.value,
+  family: familyItems.value,
 }));
 // 月视图与右侧当天列表按天合并循环提醒；周视图按小时合并，再按时段归类。
 const buckets = computed(() => bucketCalendarItems(calendarInput.value));
@@ -354,6 +424,8 @@ const hourBuckets = computed(() => {
   return result;
 });
 const slotItems = (day: CalendarDay, hour: number) => hourBuckets.value.get(day.key)?.get(hour) ?? [];
+const allDayItems = (day: CalendarDay) => (buckets.value.get(day.key) ?? []).filter(item => item.family?.allDay);
+const hasAllDay = computed(() => weekDays.value.some(day => allDayItems(day).length));
 const slotKey = (day: CalendarDay, hour: number) => `${day.key}|${hour}`;
 const selectedItems = computed(() => buckets.value.get(selectedKey.value) ?? []);
 const emptyHint = computed(() =>
@@ -429,9 +501,17 @@ const stateText: Record<CalendarItem["state"], string> = {
   overdue: "逾期未完成",
   done: "已完成",
   fired: "已提醒",
+  past: "已结束",
 };
 
+const pillClass = (item: CalendarItem) => [
+  `is-${item.kind}`,
+  `is-${item.state}`,
+  item.family ? `tone-${item.family.color}` : "",
+];
+
 const itemMeta = (item: CalendarItem) => {
+  if (item.family) return familyMeta(item.family, boards.value.length > 1);
   const parts = [formatClock(item.time), stateText[item.state]];
   if (item.count > 1) {
     parts.push(`共 ${item.count} 次`);
@@ -442,13 +522,15 @@ const itemMeta = (item: CalendarItem) => {
   return parts.join(" · ");
 };
 
-const pillTitle = (item: CalendarItem) => `${item.title}\n${itemMeta(item)}`;
+const pillTitle = (item: CalendarItem) => `${item.family ? "[家庭] " : ""}${item.title}\n${itemMeta(item)}`;
 
 const openItem = (item: CalendarItem) => {
   if (item.task) {
     openTaskEditor(item.task);
   } else if (item.recurring) {
     openRecurringEditor(item.recurring);
+  } else if (item.family) {
+    void openFamilyItem(item.family);
   }
 };
 
@@ -457,6 +539,8 @@ const openItemMenu = (event: MouseEvent, item: CalendarItem) => {
     openTaskMenu(event, item.task);
   } else if (item.recurring) {
     openRecurringMenu(event, item.recurring);
+  } else if (item.family) {
+    openFamilyMenu(event, item.family);
   }
 };
 

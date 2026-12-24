@@ -5,6 +5,7 @@ import {
   localApiStatusText,
   localApiToolLabel,
   inventoryScopeHint,
+  familyScopeHint,
   readingScopeHint,
   maskToken,
   mcpJsonConfig
@@ -46,6 +47,16 @@ describe("本地接口设置（v3.2.3）", () => {
     expect(localApiToolLabel("inventory_add_photos")).toBe("物品：添加照片");
     expect(localApiToolLabel("inventory_receive_purchases")).toBe("物品：采购入库");
     expect(localApiToolLabel("reading_add_log")).toBe("阅读：记一次阅读");
+  });
+
+  it("家庭日历范围的说明（v3.2.27）", () => {
+    expect(localApiToolLabel("family_create_entry")).toBe("家庭：新增日程或待办");
+    expect(familyScopeHint("none", true, true, null)).toBe("AI 不能访问家庭日历");
+    expect(familyScopeHint("all", false, false, null)).toContain("只能查看");
+    expect(familyScopeHint("all", true, true, null)).toContain("删除");
+    expect(familyScopeHint("all", true, false, null)).not.toContain("删除");
+    expect(familyScopeHint("all", true, true, { cloud: false, supported: null })).toContain("本地模式");
+    expect(familyScopeHint("all", true, true, { cloud: true, supported: false })).toContain("不支持家庭日历");
   });
 
   it("阅读成长范围的说明（v3.2.15）", () => {

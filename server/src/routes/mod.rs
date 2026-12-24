@@ -4,6 +4,7 @@ pub mod chat;
 pub mod chat_files;
 pub mod console;
 pub mod data;
+pub mod family;
 pub mod inventory;
 pub mod qr_login;
 pub mod reading;
@@ -352,6 +353,38 @@ pub fn build_router(state: AppState) -> Router {
         .route(
             "/inventory/files",
             post(inventory::upload_file).layer(inventory_upload_limit),
+        )
+        // 家庭日历（v3.2.27）
+        .route("/family/spaces/{id}/snapshot", get(family::snapshot))
+        .route("/family/spaces/{id}/changes", get(family::changes))
+        .route("/family/spaces/{id}/occurrences", get(family::occurrences))
+        .route("/family/spaces/{id}/trash", get(family::trash))
+        .route("/family/spaces/{id}/activities", get(family::activities))
+        .route("/family/spaces/{id}/people", post(family::create_person))
+        .route(
+            "/family/spaces/{id}/people/{person}",
+            patch(family::update_person).delete(family::delete_person),
+        )
+        .route("/family/spaces/{id}/entries", post(family::create_entry))
+        .route(
+            "/family/spaces/{id}/entries/{entry}",
+            patch(family::update_entry),
+        )
+        .route(
+            "/family/spaces/{id}/entries/{entry}/split",
+            post(family::split_entry),
+        )
+        .route(
+            "/family/spaces/{id}/entries/{entry}/delete",
+            post(family::delete_entry),
+        )
+        .route(
+            "/family/spaces/{id}/entries/{entry}/restore",
+            post(family::restore_entry),
+        )
+        .route(
+            "/family/spaces/{id}/entries/{entry}/complete",
+            post(family::complete_entry),
         )
         // 阅读成长（v3.2.14）
         .route(

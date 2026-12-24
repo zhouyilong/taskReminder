@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager};
 
+use super::family::{FamilyRemote, FamilyTools, FamilyView};
 use super::inventory::{InventoryTools, Remote, RemoteStatus, Reply};
 use super::reading::{ReadingRemote, ReadingTools};
 use super::tools::{Backend, ToolError, ToolResult};
@@ -20,6 +21,7 @@ pub struct TauriBackend {
     app: AppHandle,
     inventory: InventoryTools,
     reading: ReadingTools,
+    family: FamilyTools,
 }
 
 impl TauriBackend {
@@ -33,6 +35,7 @@ impl TauriBackend {
                 app: app.clone(),
                 health: Mutex::new(None),
             })),
+            family: FamilyTools::new(Box::new(TauriFamilyRemote(app.clone()))),
             app,
         }
     }
@@ -172,6 +175,10 @@ impl Backend for TauriBackend {
 
     fn reading(&self) -> Option<&ReadingTools> {
         Some(&self.reading)
+    }
+
+    fn family(&self) -> Option<&FamilyTools> {
+        Some(&self.family)
     }
 }
 
@@ -363,5 +370,43 @@ impl ReadingRemote for TauriReadingRemote {
             "reading-changed",
             json!({ "readerId": reader_id, "version": version, "kind": "data" }),
         );
+    }
+}
+
+/// 家庭日历工具的数据与请求（v3.2.27）：直接用桌面端镜像与界面的同一个写请求，
+/// 写入后镜像、界面与提醒由 `FamilyService` 更新。
+struct TauriFamilyRemote(AppHandle);
+
+impl FamilyRemote for TauriFamilyRemote {
+    fn view(&self) -> FamilyView {
+        let family = &self.0.state::<AppState>().family;
+        let status = family.status();
+        FamilyView {
+            cloud: status.cloud,
+            supported: status.supported,
+            online: status.online,
+            user_id: status.user_id,
+            boards: family.boards(),
+        }
+    }
+
+    fn request(&self, method: &str, path: &str, body: Value) -> Result<Reply, String> {
+        let family = self.0.state::<AppState>().family.clone();
+        let (method, path) = (method.to_string(), path.to_string());
+        let result = wait(async move {
+            tokio::time::timeout(
+                INVENTORY_TIMEOUT,
+                family.api_from(&method, &path, Some(body), Some("local-api")),
+            )
+            .await
+        });
+        match result {
+            Ok(Ok(response)) => Ok(Reply {
+                status: response.status,
+                body: response.body,
+            }),
+            Ok(Err(err)) => Err(err.to_string()),
+            Err(_) => Err("请求超时".to_string()),
+        }
     }
 }

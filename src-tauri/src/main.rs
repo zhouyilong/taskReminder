@@ -11,6 +11,7 @@ mod commands;
 mod db;
 mod diagnostics;
 mod errors;
+mod family;
 mod focus;
 mod holiday_update;
 mod holidays;
@@ -69,6 +70,7 @@ fn main() {
             windows::standalone::standalone_pinned,
             windows::standalone::set_standalone_pinned,
             windows::main_window::main_window_pong,
+            windows::main_window::show_main_window,
             tasks::list_active_tasks,
             tasks::list_completed_tasks,
             recurring::list_recurring_tasks,
@@ -140,6 +142,7 @@ fn main() {
             sticky::close_todo_sticky,
             sticky::set_todo_sticky_pinned,
             sticky::set_todo_sticky_color,
+            sticky::set_todo_sticky_family,
             settings::set_autostart,
             notification::ack_notification,
             notification::ack_all_notifications,
@@ -148,6 +151,7 @@ fn main() {
             notification::end_notification_preview,
             notification::is_notification_previewing,
             notification::complete_notification,
+            notification::complete_family_notification,
             tasks::quick_add_task,
             settings::apply_quick_add_shortcut,
             recurring::get_holiday_years,
@@ -178,6 +182,19 @@ fn main() {
             crate::commands::inventory::inventory_status,
             crate::commands::drive::drive_status,
             crate::commands::drive::drive_api,
+            crate::commands::family::family_status,
+            crate::commands::family::family_state,
+            crate::commands::family::family_occurrences,
+            crate::commands::family::family_api,
+            crate::commands::family::family_refresh,
+            crate::commands::family::family_set_muted,
+            crate::commands::family::family_sticky_todos,
+            crate::commands::family::list_family_stickies,
+            crate::commands::family::get_family_sticky,
+            crate::commands::family::open_family_sticky,
+            crate::commands::family::close_family_sticky,
+            crate::commands::family::set_family_sticky_pinned,
+            crate::commands::family::set_family_sticky_color,
             crate::commands::reading::reading_status,
             crate::commands::reading::reading_api,
             crate::commands::reading::reading_upload_cover,
@@ -354,14 +371,18 @@ fn main() {
                 let sync = CloudSyncService::new(app_handle.clone(), db.clone());
                 // 先按持久化模式切换活动库（云端模式切到 accounts/<user_id>.db），再建立调度与恢复便签。
                 sync.start()?;
+                let family =
+                    family::FamilyService::new(app_handle.clone(), db.clone(), sync.clone());
                 let scheduler = ReminderScheduler::new(
                     app_handle.clone(),
                     db.clone(),
                     sync.clone(),
+                    family.clone(),
                     NotificationQueue::new(),
                 );
                 scheduler.schedule_existing()?;
                 scheduler.start_watchdog();
+                let family_alerts = scheduler.clone();
                 maintenance::start_maintenance(db.clone());
                 let focus = focus::FocusService::new(app_handle.clone(), db.clone(), sync.clone());
                 let review = review::ReviewService::new(app_handle.clone(), db.clone());
@@ -393,6 +414,7 @@ fn main() {
                     db,
                     scheduler,
                     sync,
+                    family: family.clone(),
                     focus,
                     review,
                     updater: updater.clone(),
@@ -403,6 +425,8 @@ fn main() {
                     ui_state: Arc::new(Mutex::new(None)),
                 };
                 app.manage(state);
+                family.start();
+                family_alerts.start_family_alerts();
                 updater.start();
                 local_api.start();
                 tray::request_refresh(app_handle);
@@ -414,6 +438,7 @@ fn main() {
                 }
                 windows::sticky::restore_open_sticky_note_items(app_handle, &db_for_restore)?;
                 windows::todo_sticky::restore_todo_sticky(app_handle, &db_for_restore);
+                windows::family_sticky::restore(app_handle);
                 holiday_update::start(app_handle.clone(), data_dir.clone());
                 Ok(())
             })();

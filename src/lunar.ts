@@ -66,14 +66,14 @@ export const lunarYearOf = (value: string): number | null => {
 
 let lunarDayFormat: Intl.DateTimeFormat | null | undefined;
 
-interface LunarParts {
+export interface LunarParts {
   month: number;
   day: number;
   leap: boolean;
 }
 
 /** 公历日期对应的农历月日（浏览器内置的中国历法）；不支持时为 null。 */
-const lunarPartsOf = (date: Date): LunarParts | null => {
+export const lunarPartsOf = (date: Date): LunarParts | null => {
   if (lunarDayFormat === undefined) {
     try {
       lunarDayFormat = new Intl.DateTimeFormat("en-u-ca-chinese", { timeZone: "UTC", month: "numeric", day: "numeric" });

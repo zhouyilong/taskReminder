@@ -19,7 +19,7 @@ services:
       retries: 10
 
   server:
-    image: ${SERVER_IMAGE:-ghcr.io/zhouyilong/task-reminder-server:3.2.26}
+    image: ${SERVER_IMAGE:-ghcr.io/zhouyilong/task-reminder-server:3.2.27}
     container_name: task-reminder-server
     restart: unless-stopped
     depends_on:
@@ -68,6 +68,8 @@ services:
       # 阅读成长（v3.2.14）：书的封面存储目录（前端已压缩）。
       READING_ENABLED: ${READING_ENABLED:-true}
       READING_FILES_STORAGE_DIR: /var/lib/task-reminder/reading-files
+      # 家庭日历（v3.2.27）：沿用物品管理的家庭，INVENTORY_ENABLED=false 时一并不可用。
+      FAMILY_ENABLED: ${FAMILY_ENABLED:-true}
       RUST_LOG: ${RUST_LOG:-info,task_reminder_server=info}
     volumes:
       - updates_data:/var/lib/task-reminder/updates

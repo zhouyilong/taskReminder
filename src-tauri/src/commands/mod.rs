@@ -5,6 +5,7 @@ pub mod chat;
 pub mod cloud;
 pub mod data;
 pub mod drive;
+pub mod family;
 pub mod focus;
 pub mod inventory;
 pub mod local_api;

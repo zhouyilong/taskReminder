@@ -16,6 +16,7 @@ export const WORKBENCH_APP_LOADERS: Record<string, AppLoader> = {
   inventory: () => import("./apps/inventory/InventoryApp.vue"),
   reading: () => import("./apps/reading/ReadingApp.vue"),
   drive: () => import("./apps/drive/DriveApp.vue"),
+  family: () => import("./apps/family/FamilyApp.vue"),
 };
 
 export const REGISTERED_APP_KEYS = Object.keys(WORKBENCH_APP_LOADERS);
@@ -27,6 +28,7 @@ export const REGISTERED_APP_KEYS = Object.keys(WORKBENCH_APP_LOADERS);
 export const WORKBENCH_APP_SETTINGS: Partial<Record<string, AppLoader>> = {
   inventory: () => import("../components/workbench/AttentionSetting.vue"),
   reading: () => import("../components/workbench/AttentionSetting.vue"),
+  family: () => import("./apps/family/FamilySettings.vue"),
 };
 
 /**
@@ -36,4 +38,5 @@ export const WORKBENCH_APP_SETTINGS: Partial<Record<string, AppLoader>> = {
 export const WORKBENCH_ATTENTION: Record<string, (userId: string) => Promise<AttentionSource>> = {
   inventory: async userId => (await import("./apps/inventory/attentionSource")).createInventorySource(userId),
   reading: async userId => (await import("./apps/reading/attentionSource")).createReadingSource(userId),
+  family: async userId => (await import("./apps/family/attentionSource")).createFamilySource(userId),
 };

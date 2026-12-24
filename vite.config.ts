@@ -35,7 +35,8 @@ export default defineConfig({
         screenshot: resolve(__dirname, "screenshot.html"),
         quickAdd: resolve(__dirname, "quick-add.html"),
         stickyNoteItem: resolve(__dirname, "sticky-note-item.html"),
-        stickyTodoList: resolve(__dirname, "sticky-todo-list.html")
+        stickyTodoList: resolve(__dirname, "sticky-todo-list.html"),
+        stickyFamily: resolve(__dirname, "sticky-family.html")
       }
     }
   }

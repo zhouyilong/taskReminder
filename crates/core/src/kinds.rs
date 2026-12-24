@@ -101,6 +101,8 @@ string_enum! {
     ReminderKind {
         Task => "TASK",
         Recurring => "RECURRING",
+        /// 家庭日历的日程与待办（v3.2.27）。
+        Family => "FAMILY",
     }
 }
 

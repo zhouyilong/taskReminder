@@ -72,6 +72,28 @@ impl DbManager {
         })
     }
 
+    /// 用固定 ID 新建一条家庭提醒的记录（v3.2.27）。已有这条记录（含已删除的，或另一台电脑写入后
+    /// 同步过来的）时不改动并返回 false。
+    pub fn create_family_reminder_record(
+        &self,
+        id: &str,
+        entry_id: &str,
+        description: &str,
+    ) -> Result<bool, AppError> {
+        let conn = self.get_conn()?;
+        let now = now_string();
+        let added = conn.execute(
+            "INSERT INTO reminder_records (id, reminder_id, description, type, trigger_time, close_time, action, updated_at, deleted_at)
+             VALUES (?, ?, ?, ?, ?, NULL, 'PENDING', ?, NULL)
+             ON CONFLICT(id) DO NOTHING",
+            params![id, entry_id, description, ReminderKind::Family.as_str(), now, now],
+        )?;
+        if added > 0 {
+            self.mark_pending(&conn, "reminder_records", id)?;
+        }
+        Ok(added > 0)
+    }
+
     pub fn update_reminder_record_action(
         &self,
         record_id: &str,

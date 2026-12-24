@@ -469,6 +469,8 @@ pub async fn delete_user(
     }
 
     // 物品管理（v3.2.9）：删除个人空间，他管理的家庭转给最早加入的成员（没有成员则解散）。
+    // 家庭日历（v3.2.27）须先处理：留下名称并标为已退出，加锁顺序与日历的写操作一致。
+    crate::routes::family::handle_user_deleted(&mut tx, &target_id).await?;
     crate::routes::inventory::handle_user_deleted(&mut tx, &target_id).await?;
     crate::routes::reading::handle_user_deleted(&mut tx, &target_id).await?;
     crate::routes::chat::delete_transfer(&mut tx, &target_id).await?;

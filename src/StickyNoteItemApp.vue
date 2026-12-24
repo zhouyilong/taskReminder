@@ -1,15 +1,7 @@
 <template>
   <div class="sticky-note-item-root" :style="rootStyle">
     <article v-if="note" class="paper-note paper-note-window" :inert="preparingUpdate">
-      <!-- Invisible resize borders -->
-      <div class="resize-edge resize-top" @mousedown.stop.prevent="startResize('North')"></div>
-      <div class="resize-edge resize-right" @mousedown.stop.prevent="startResize('East')"></div>
-      <div class="resize-edge resize-bottom" @mousedown.stop.prevent="startResize('South')"></div>
-      <div class="resize-edge resize-left" @mousedown.stop.prevent="startResize('West')"></div>
-      <div class="resize-edge resize-top-left" @mousedown.stop.prevent="startResize('NorthWest')"></div>
-      <div class="resize-edge resize-top-right" @mousedown.stop.prevent="startResize('NorthEast')"></div>
-      <div class="resize-edge resize-bottom-left" @mousedown.stop.prevent="startResize('SouthWest')"></div>
-      <div class="resize-edge resize-bottom-right" @mousedown.stop.prevent="startResize('SouthEast')"></div>
+      <StickyResizeEdges />
 
       <header
         class="paper-note-header"
@@ -107,16 +99,7 @@
             @mousedown.stop.prevent
             @click.stop="handleTogglePin"
           >
-            <svg
-              viewBox="0 0 1024 1024"
-              aria-hidden="true"
-              class="pin-icon-pencil"
-            >
-              <path
-                d="M628.992 46.208a32 32 0 0 1 22.656 9.344l316.8 316.8a32 32 0 0 1 0 45.248c-30.72 30.72-68.608 37.632-96.192 37.632-11.328 0-21.44-1.152-29.44-2.496l-200.576 200.576a379.328 379.328 0 0 1 10.24 64.832c2.944 44.928-2.048 107.968-46.08 152a32 32 0 0 1-45.248 0l-181.056-180.992-203.648 203.648c-12.48 12.48-78.016 57.728-90.496 45.248-12.48-12.48 32.768-78.08 45.248-90.496l203.648-203.648-180.992-181.056a32 32 0 0 1 0-45.248c44.032-44.032 107.072-49.088 152-46.08a379.008 379.008 0 0 1 64.832 10.24l200.576-200.512a177.408 177.408 0 0 1-2.56-29.504c0-27.52 6.912-65.408 37.696-96.192a32 32 0 0 1 22.592-9.344z m7.808 135.168v-0.128 0.128z m0-0.128v0.128a32 32 0 0 1-7.808 32.64L402.752 440.192a32 32 0 0 1-32.704 7.68H369.92l-0.896-0.256a288.448 288.448 0 0 0-18.432-4.864 315.008 315.008 0 0 0-48.96-7.424c-27.008-1.792-53.504 0.512-75.2 9.6l352.64 352.576c9.024-21.76 11.328-48.192 9.536-75.2a315.136 315.136 0 0 0-12.288-67.456l-0.256-0.832v-0.064a32 32 0 0 1 7.68-32.768l226.304-226.24a32 32 0 0 1 34.048-7.36l6.144 1.408c5.568 1.088 13.312 2.176 22.016 2.176 7.296 0 14.72-0.704 21.952-2.56L635.328 129.792c-1.856 7.232-2.56 14.72-2.56 21.952a113.856 113.856 0 0 0 3.968 29.44z"
-                fill="currentColor"
-              ></path>
-            </svg>
+            <StickyPinIcon />
           </button>
           <button
             class="paper-note-action note-kind"
@@ -215,42 +198,12 @@
               </button>
             </div>
           </div>
-          <div @keydown.esc.stop="closeTextColorMenu">
-            <button
-              ref="textColorTrigger"
-              class="paper-note-color-trigger paper-note-text-color-trigger"
-              type="button"
-              title="文字颜色"
-              aria-label="文字颜色"
-              :aria-expanded="textColorMenuOpen"
-              :disabled="!hasTextSelection"
-              @mousedown.stop.prevent
-              @click.stop="toggleTextColorMenu"
-            >A</button>
-            <div
-              v-if="textColorMenuOpen"
-              ref="textColorPalette"
-              class="paper-note-color-menu"
-              role="group"
-              aria-label="文字颜色选项"
-              @mousedown.stop.prevent
-            >
-              <button class="paper-note-color-option" type="button" title="默认文字颜色" aria-label="默认文字颜色" @click="chooseTextColor(null)">
-                <span class="paper-note-text-color-swatch" aria-hidden="true">A</span>
-              </button>
-              <button
-                v-for="option in NOTE_TEXT_COLORS"
-                :key="option.value"
-                class="paper-note-color-option"
-                type="button"
-                :title="option.label"
-                :aria-label="option.label"
-                @click="chooseTextColor(option.value)"
-              >
-                <span class="paper-note-text-color-swatch" :data-note-color="option.value" aria-hidden="true">A</span>
-              </button>
-            </div>
-          </div>
+          <NoteTextColorMenu
+            v-model:open="textColorMenuOpen"
+            :enabled="hasTextSelection"
+            @toggle="colorMenuOpen = false"
+            @choose="color => editorRef?.setTextColor(color)"
+          />
         </div>
         <!-- 全部勾完时页脚放“标记完成”，创建时间让出位置。 -->
         <span v-if="!checklistDone" class="paper-note-time">{{ formattedCreatedAt }}</span>
@@ -361,27 +314,18 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue"
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import MarkdownNoteEditor from "./components/MarkdownNoteEditor.vue";
+import NoteTextColorMenu from "./components/NoteTextColorMenu.vue";
+import StickyPinIcon from "./components/StickyPinIcon.vue";
+import StickyResizeEdges from "./components/StickyResizeEdges.vue";
 import { safeStorage } from "./safeStorage";
 import { api } from "./api";
 import DateTimeInput from "./components/DateTimeInput.vue";
 import { checklistProgress, markdownToCopyText } from "./markdown";
-import { NOTE_TEXT_COLORS, type NoteTextColor } from "./noteTextColor";
 import { copyText } from "./clipboard";
 import { STICKY_PRIORITY_CHOICES, priorityLabel } from "./tasks";
 import type { AppSettings, StickyNote, UiStatePayload } from "./types";
-import { STICKY_COLOR_OPTIONS, resolveStickyColor, stickyColorClass, stickyDotClass as dotClass } from "./stickies";
-import { caretIndexAt, exceedsDragThreshold } from "./stickyTitleDrag";
-
-// @tauri-apps/api 未导出该类型，这里按 startResizeDragging 的参数定义同名联合类型。
-type ResizeDirection =
-  | "East"
-  | "North"
-  | "NorthEast"
-  | "NorthWest"
-  | "South"
-  | "SouthEast"
-  | "SouthWest"
-  | "West";
+import { STICKY_COLOR_OPTIONS, resolveStickyColor, stickyDotClass as dotClass } from "./stickies";
+import { applyStickyColorClass, settleEditorInput, useStickyTitle } from "./stickyWindow";
 
 type StickyNoteHostWindow = Window & {
   __TASKREMINDER_STICKY_NOTE?: StickyNote;
@@ -445,8 +389,6 @@ let unlistenNoteChanged: UnlistenFn | null = null;
 const colorMenuOpen = ref(false);
 const hasTextSelection = ref(false);
 const textColorMenuOpen = ref(false);
-const textColorTrigger = ref<HTMLButtonElement | null>(null);
-const textColorPalette = ref<HTMLDivElement | null>(null);
 
 // 优先级与加急（v3.2.7）：标题前的标记，点击弹出“高 / 中 / 低 / 无”与加急开关；只有待办便签显示。
 const priorityMenuOpen = ref(false);
@@ -497,38 +439,10 @@ const togglePaperColorMenu = () => {
   colorMenuOpen.value = !colorMenuOpen.value;
 };
 
-const toggleTextColorMenu = async (event: MouseEvent) => {
-  colorMenuOpen.value = false;
-  textColorMenuOpen.value = !textColorMenuOpen.value;
-  if (event.detail === 0 && textColorMenuOpen.value) {
-    await nextTick();
-    textColorPalette.value?.querySelector("button")?.focus();
-  }
-};
-
-const closeTextColorMenu = () => {
-  if (!textColorMenuOpen.value) return;
-  textColorMenuOpen.value = false;
-  textColorTrigger.value?.focus();
-};
-
-const chooseTextColor = (color: NoteTextColor | null) => {
-  textColorMenuOpen.value = false;
-  editorRef.value?.setTextColor(color);
-};
-
 watch(hasTextSelection, value => {
   if (!value) textColorMenuOpen.value = false;
 });
-const applyColorClass = (color?: string | null) => {
-  for (const element of [document.documentElement, document.body]) {
-    for (const option of STICKY_COLOR_OPTIONS) {
-      element.classList.remove(`sticky-color-${option.value}`);
-    }
-    element.classList.add(stickyColorClass(color));
-  }
-};
-watch(() => note.value?.color, color => applyColorClass(color), { immediate: true });
+watch(() => note.value?.color, color => applyStickyColorClass(color), { immediate: true });
 
 const chooseColor = async (color: string) => {
   colorMenuOpen.value = false;
@@ -964,24 +878,10 @@ const flushPendingSave = (force = false) => {
   return saveInFlight;
 };
 
-/**
- * 关闭、完成前收齐还没进入 note 的输入（v2.2.6）：失焦让输入法把正在组合的文字上屏
- * （ProseMirror 在 compositionend 后约 20ms 才读取 DOM 改动，所以稍等一下），
- * 再冲刷编辑器 200ms 的防抖。
- */
-const settleEditorInput = async () => {
-  const active = document.activeElement;
-  if (active instanceof HTMLElement && active !== document.body) {
-    active.blur();
-    await new Promise(resolve => window.setTimeout(resolve, 60));
-  }
-  editorRef.value?.flush();
-};
-
 /** 关闭、完成前立即保存；保存失败时询问是否仍然关闭，返回是否继续。 */
 const saveBeforeClose = async () => {
   clearAutoSaveTrackers();
-  await settleEditorInput();
+  await settleEditorInput(editorRef.value);
   clearAutoSaveTrackers();
   if (await flushPendingSave(true)) {
     return true;
@@ -1033,83 +933,11 @@ const handleContentInput = () => {
 };
 
 const titleInputRef = ref<HTMLInputElement | null>(null);
-let titlePress: { screenX: number; screenY: number; offsetX: number } | null = null;
-let titleMeasureContext: CanvasRenderingContext2D | null = null;
-
-const measureTitlePrefix = (input: HTMLInputElement) => {
-  titleMeasureContext ??= document.createElement("canvas").getContext("2d");
-  const context = titleMeasureContext;
-  if (!context) {
-    return null;
-  }
-  const style = getComputedStyle(input);
-  context.font = style.font;
-  if ("letterSpacing" in context) {
-    context.letterSpacing = style.letterSpacing === "normal" ? "0px" : style.letterSpacing;
-  }
-  return (prefix: string) => context.measureText(prefix).width;
-};
-
-const endTitlePress = () => {
-  titlePress = null;
-  window.removeEventListener("mousemove", handleTitlePressMove);
-  window.removeEventListener("mouseup", handleTitlePressUp);
-};
-
-const handleTitlePressMove = (event: MouseEvent) => {
-  if (!titlePress) {
-    return;
-  }
-  if (!exceedsDragThreshold(event.screenX - titlePress.screenX, event.screenY - titlePress.screenY)) {
-    return;
-  }
-  endTitlePress();
-  void windowRef.startDragging().catch((error) => {
-    console.error("[sticky-note-item] 拖动便签失败", error);
-  });
-};
-
-const handleTitlePressUp = () => {
-  const press = titlePress;
-  endTitlePress();
-  const input = titleInputRef.value;
-  if (!press || !input) {
-    return;
-  }
-  input.focus();
-  const measure = measureTitlePrefix(input);
-  const caret = measure ? caretIndexAt(input.value, press.offsetX, measure) : input.value.length;
-  input.setSelectionRange(caret, caret);
-};
-
-// 标题未聚焦时按住即可拖动窗口，原地松开才进入编辑；已在编辑时保留原生的选字行为。
-const handleTitleMouseDown = (event: MouseEvent) => {
-  const input = event.currentTarget as HTMLInputElement;
-  if (event.button !== 0 || document.activeElement === input) {
-    return;
-  }
-  event.preventDefault();
-  endTitlePress();
-  titlePress = {
-    screenX: event.screenX,
-    screenY: event.screenY,
-    offsetX: event.clientX - input.getBoundingClientRect().left + input.scrollLeft
-  };
-  window.addEventListener("mousemove", handleTitlePressMove);
-  window.addEventListener("mouseup", handleTitlePressUp);
-};
-
-const handleTitleKeydown = (event: KeyboardEvent) => {
-  if (event.isComposing || (event.key !== "Enter" && event.key !== "Escape")) {
-    return;
-  }
-  event.preventDefault();
-  (event.currentTarget as HTMLInputElement).blur();
-};
-
-const handleTitleBlur = (event: FocusEvent) => {
-  (event.currentTarget as HTMLInputElement).scrollLeft = 0;
-};
+const {
+  onMouseDown: handleTitleMouseDown,
+  onKeydown: handleTitleKeydown,
+  onBlur: handleTitleBlur
+} = useStickyTitle(titleInputRef);
 
 // 正在关闭或完成时忽略重复点击。
 let closing = false;
@@ -1138,14 +966,6 @@ const hideAndCloseNote = async () => {
     await api.closeStickyNoteByWindowLabel(windowRef.label);
   } catch (error) {
     console.error("[sticky-note-item] 关闭便签失败", error);
-  }
-};
-
-const startResize = async (edge: ResizeDirection) => {
-  try {
-    await windowRef.startResizeDragging(edge);
-  } catch (error) {
-    console.error("[sticky-note-item] 调整大小失败", error);
   }
 };
 
@@ -1342,7 +1162,7 @@ onMounted(async () => {
     unlistenPrepareQuit = await listen<string>("updater-prepare-quit", async ({ payload }) => {
       let saved = false;
       try {
-        await settleEditorInput();
+        await settleEditorInput(editorRef.value);
         preparingUpdate.value = true;
         clearAutoSaveTrackers();
         saved = await flushPendingSave(true);
@@ -1516,7 +1336,6 @@ onBeforeUnmount(() => {
   unlistenFocus?.();
   window.clearTimeout(copyStateTimer);
   window.removeEventListener("mousedown", closeColorMenu);
-  endTitlePress();
   window.removeEventListener("blur", savePendingNow);
   window.removeEventListener("pagehide", savePendingNow);
   document.removeEventListener("visibilitychange", handleVisibilityChange);

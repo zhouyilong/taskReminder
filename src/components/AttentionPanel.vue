@@ -26,7 +26,7 @@
 </template>
 
 <script setup lang="ts">
-// “今天”页“需要关注”（v3.2.26）：物品管理与阅读成长里今天该处理的事；没有内容时整块不显示。
+// “今天”页“需要关注”（v3.2.26）：物品管理、阅读成长与家庭日历里今天该处理的事；没有内容时整块不显示。
 import { computed, onBeforeUnmount, ref } from "vue";
 import AppIcon from "./workbench/AppIcon.vue";
 import { errorMessage, formatDateTime, toLocalDateTimeString } from "../format";
@@ -57,6 +57,7 @@ const staleText = computed(() => toLocalDateTimeString(new Date(staleSince.value
 const appName = (item: AttentionItem) => appMap.value.get(item.app)?.name ?? "";
 
 const open = async (item: AttentionItem) => {
+  if (item.dismissOnOpen) ignore(item);
   if ((await openApp(item.app, item.target ?? undefined)) === "tab") navigateTo("workbench");
 };
 

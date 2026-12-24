@@ -110,6 +110,13 @@ pub fn from_system_time(value: std::time::SystemTime) -> NaiveDateTime {
     DateTime::<Local>::from(value).naive_local()
 }
 
+/// 服务端的 UTC 时间（RFC 3339）转为本地时间。
+pub fn from_utc(value: &str) -> Option<NaiveDateTime> {
+    DateTime::parse_from_rfc3339(value)
+        .ok()
+        .map(|time| time.with_timezone(&Local).naive_local())
+}
+
 /// 备份文件名中的时间戳。
 pub fn format_stamp(value: &NaiveDateTime) -> String {
     value.format(STAMP_FORMAT).to_string()

@@ -10,6 +10,7 @@ use crate::attention::{self, AttentionPayload, Screen};
 use crate::cloud::CloudSyncService;
 use crate::db::DbManager;
 use crate::errors::AppError;
+use crate::family::{AlertState, FamilyReminder, FamilyService};
 use crate::kinds::{ReminderAction, ReminderKind, TaskStatus};
 use crate::models::{
     normalize_notification_scale, AppSettings, GeneratedTodo, NotificationPayload,
@@ -59,6 +60,7 @@ pub struct ReminderScheduler {
     app: AppHandle,
     db: DbManager,
     sync: CloudSyncService,
+    family: FamilyService,
     recurring_jobs: Arc<Mutex<HashMap<String, tauri::async_runtime::JoinHandle<()>>>>,
     task_jobs: Arc<Mutex<HashMap<String, tauri::async_runtime::JoinHandle<()>>>>,
     /// 循环提醒的临时提醒（v2.2.4）计时器，与常规触发分开，暂停时照常提醒。
@@ -90,12 +92,14 @@ impl ReminderScheduler {
         app: AppHandle,
         db: DbManager,
         sync: CloudSyncService,
+        family: FamilyService,
         queue: NotificationQueue,
     ) -> Self {
         Self {
             app,
             db,
             sync,
+            family,
             recurring_jobs: Arc::new(Mutex::new(HashMap::new())),
             task_jobs: Arc::new(Mutex::new(HashMap::new())),
             temp_jobs: Arc::new(Mutex::new(HashMap::new())),
@@ -131,6 +135,97 @@ impl ReminderScheduler {
                 sleep(std::time::Duration::from_secs(WATCHDOG_INTERVAL_SECONDS)).await;
             }
         });
+    }
+
+    /// 家庭日历的提醒（v3.2.27）：只为最近的一个时刻计时，镜像或本机设置变化时重新核对；
+    /// 休眠、改系统时间由巡检兜底。
+    pub fn start_family_alerts(&self) {
+        let scheduler = self.clone();
+        tauri::async_runtime::spawn(async move {
+            let signal = scheduler.family.alert_signal();
+            loop {
+                if let Err(err) = scheduler.refresh_family() {
+                    eprintln!("[scheduler] 家庭提醒失败: {}", err);
+                }
+                let delay = scheduler.family.next_alert_delay(time::now());
+                tokio::select! {
+                    _ = sleep(delay) => {}
+                    _ = signal.notified() => {}
+                }
+            }
+        });
+    }
+
+    /// 撤下已经完成或失效的家庭提醒，再弹出到点的。
+    fn refresh_family(&self) -> Result<(), AppError> {
+        let _guard = self.fire_lock.lock().unwrap_or_else(|e| e.into_inner());
+        self.withdraw_family()?;
+        let recorded = |id: &str| match self.db.get_reminder_record(id) {
+            Ok(record) => record.is_some(),
+            Err(err) => {
+                // 读不出来时先不弹，下次巡检再试。
+                eprintln!("[scheduler] 读取家庭提醒记录失败: {}", err);
+                true
+            }
+        };
+        for alert in self.family.due_alerts(time::now(), recorded)? {
+            let entry_id = alert.reminder.entry_id.clone();
+            if !self
+                .db
+                .create_family_reminder_record(&alert.record_id, &entry_id, &alert.title)?
+            {
+                continue;
+            }
+            self.sync.notify_local_change()?;
+            let settings = self.db.load_settings()?;
+            let payload = NotificationPayload {
+                record_id: alert.record_id,
+                reminder_id: entry_id,
+                reminder_type: ReminderKind::Family,
+                description: alert.title,
+                snooze_minutes: settings.snooze_minutes,
+                scheduled_time: Some(time::format_datetime(&alert.at)),
+                sound: false,
+                advance_of: None,
+                anniversary: None,
+                point_index: None,
+                point_count: None,
+                generated_todo: None,
+                family: Some(alert.reminder),
+            };
+            self.present(payload, &settings)?;
+        }
+        Ok(())
+    }
+
+    /// 有人完成了、已删除、改期或不再与本人相关的家庭提醒：从弹窗撤下并写进记录。
+    fn withdraw_family(&self) -> Result<(), AppError> {
+        let mut removed = false;
+        for item in self.queue.snapshot() {
+            let Some(reminder) = &item.family else {
+                continue;
+            };
+            let action = match self.family.alert_state(reminder)? {
+                AlertState::Pending => continue,
+                AlertState::Done => ReminderAction::Completed,
+                AlertState::Gone => ReminderAction::Dismissed,
+            };
+            let pending = self
+                .db
+                .get_reminder_record(&item.record_id)?
+                .is_some_and(|record| record.action == ReminderAction::Pending);
+            if pending {
+                self.db
+                    .update_reminder_record_action(&item.record_id, action)?;
+                self.sync.notify_local_change()?;
+            }
+            self.queue.remove_record(&item.record_id);
+            removed = true;
+        }
+        if removed {
+            publish_queue(&self.app, &self.queue.snapshot());
+        }
+        Ok(())
     }
 
     /// 触发所有已到点但尚未触发的提醒。`handle_*` 自身是幂等的，
@@ -174,7 +269,7 @@ impl ReminderScheduler {
                 }
             }
         }
-        Ok(())
+        self.refresh_family()
     }
 
     pub fn queue(&self) -> &NotificationQueue {
@@ -267,7 +362,7 @@ impl ReminderScheduler {
         settings: &AppSettings,
     ) -> Result<(), AppError> {
         let title = native_notification_title(&payload, time::now());
-        let body = payload.description.clone();
+        let body = native_notification_body(&payload, time::now());
         let quiet = quiet_hours::is_quiet_now(settings);
         payload.sound = settings.sound_enabled && !quiet;
         let queue = self.queue.push(payload);
@@ -638,6 +733,7 @@ impl ReminderScheduler {
             point_index: None,
             point_count: None,
             generated_todo,
+            family: None,
         };
         self.present(payload, &settings)?;
 
@@ -692,6 +788,7 @@ impl ReminderScheduler {
             point_index: None,
             point_count: None,
             generated_todo: None,
+            family: None,
         };
         self.present(payload, &settings)
     }
@@ -749,6 +846,7 @@ impl ReminderScheduler {
             point_index: None,
             point_count: None,
             generated_todo,
+            family: None,
         };
         self.present(payload, &settings)?;
         self.schedule_recurring(task)?;
@@ -838,6 +936,7 @@ impl ReminderScheduler {
             point_index,
             point_count: point_index.map(|_| points.len() as u32),
             generated_todo: None,
+            family: None,
         };
         self.present(payload, &settings)?;
         self.advance_task_cursor(&task)?;
@@ -892,7 +991,8 @@ fn is_still_pending(db: &DbManager, item: &NotificationPayload) -> Result<bool, 
         ReminderKind::Recurring => db
             .get_recurring_task(&item.reminder_id)?
             .is_some_and(|task| task.deleted_at.is_none()),
-        _ => true,
+        // 家庭提醒的内容不在本机业务库，由 `withdraw_family` 按镜像核对。
+        ReminderKind::Family | ReminderKind::Unknown(_) => true,
     })
 }
 
@@ -906,8 +1006,46 @@ fn native_notification_title(payload: &NotificationPayload, now: NaiveDateTime) 
         Some(time) if now - time > Duration::minutes(2) => {
             format!("错过的提醒 · 原定 {}", time::format_clock(&time.time()))
         }
-        _ => "任务提醒".to_string(),
+        _ => match &payload.family {
+            Some(family) if family.is_todo() => "家庭待办",
+            Some(_) => "家庭日程",
+            None => "任务提醒",
+        }
+        .to_string(),
     }
+}
+
+/// 系统通知正文：家庭提醒补上时间、地点与家庭名。
+fn native_notification_body(payload: &NotificationPayload, now: NaiveDateTime) -> String {
+    let Some(family) = &payload.family else {
+        return payload.description.clone();
+    };
+    let when = family_when(family, now);
+    [
+        payload.description.as_str(),
+        &when,
+        &family.location,
+        &family.space_name,
+    ]
+    .into_iter()
+    .filter(|part| !part.is_empty())
+    .collect::<Vec<_>>()
+    .join(" · ")
+}
+
+/// 这一次是什么时候：“今天 15:00”“1月9日”。
+fn family_when(family: &FamilyReminder, now: NaiveDateTime) -> String {
+    let (date, clock) = family
+        .starts_at
+        .split_once('T')
+        .unwrap_or((&family.starts_at, ""));
+    let day = match time::parse_date(date) {
+        Some(date) if date == now.date() => "今天".to_string(),
+        Some(date) if date == now.date() + Duration::days(1) => "明天".to_string(),
+        Some(date) => date.format("%-m月%-d日").to_string(),
+        None => return String::new(),
+    };
+    format!("{day} {clock}").trim_end().to_string()
 }
 
 /// 发送系统原生通知（全屏程序中也能看到）；失败只记日志，不影响应用内弹窗。
@@ -1171,6 +1309,7 @@ mod tests {
             point_index: None,
             point_count: None,
             generated_todo: None,
+            family: None,
         }
     }
 
@@ -1281,5 +1420,32 @@ mod tests {
             "错过的提醒 · 原定 08:30"
         );
         assert_eq!(native_notification_title(&payload(None), now), "任务提醒");
+    }
+
+    #[test]
+    fn family_reminders_say_when_and_where() {
+        let now = parse_datetime("2027-01-05T14:30:00").unwrap();
+        let reminder = |kind: &str, starts_at: &str, location: &str| NotificationPayload {
+            description: "看牙".to_string(),
+            family: Some(FamilyReminder {
+                space_id: "home".to_string(),
+                space_name: "我家".to_string(),
+                kind: kind.to_string(),
+                entry_id: "e".to_string(),
+                occurrence: "once".to_string(),
+                starts_at: starts_at.to_string(),
+                location: location.to_string(),
+            }),
+            ..payload(Some("2027-01-05T14:30:00"))
+        };
+        let event = reminder("event", "2027-01-05T15:00", "口腔医院");
+        assert_eq!(native_notification_title(&event, now), "家庭日程");
+        assert_eq!(
+            native_notification_body(&event, now),
+            "看牙 · 今天 15:00 · 口腔医院 · 我家"
+        );
+        let todo = reminder("todo", "2027-01-09", "");
+        assert_eq!(native_notification_title(&todo, now), "家庭待办");
+        assert_eq!(native_notification_body(&todo, now), "看牙 · 1月9日 · 我家");
     }
 }

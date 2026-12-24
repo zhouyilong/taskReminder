@@ -2,6 +2,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::cloud::CloudSyncService;
 use crate::db::DbManager;
+use crate::family::FamilyService;
 use crate::focus::FocusService;
 use crate::models::UiStatePayload;
 use crate::review::ReviewService;
@@ -12,6 +13,8 @@ pub struct AppState {
     pub db: DbManager,
     pub scheduler: ReminderScheduler,
     pub sync: CloudSyncService,
+    /// 家庭日历的本机镜像（v3.2.27）。
+    pub family: FamilyService,
     pub focus: FocusService,
     pub review: ReviewService,
     pub updater: crate::updater::UpdaterService,

@@ -352,6 +352,8 @@ pub struct TodoStickyState {
     pub pinned: bool,
     /// 清单颜色（v2.2.5），取值同便签颜色（`STICKY_COLORS`），空字符串为默认颜色。
     pub color: String,
+    /// 不显示家庭待办（v3.2.27）；缺省为显示。
+    pub hide_family: bool,
 }
 
 /// 便签窗口的默认尺寸（逻辑像素，v2.2.6 起为横向长方形，此前为 284 × 280）。
@@ -385,6 +387,7 @@ impl Default for TodoStickyState {
             height: TODO_STICKY_HEIGHT,
             pinned: false,
             color: String::new(),
+            hide_family: false,
         }
     }
 }

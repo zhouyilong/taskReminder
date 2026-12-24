@@ -39,7 +39,7 @@ test("主设置里不再有打开方式，改到工作台设置", async ({ page 
   await view.getByRole("button", { name: "工作台设置" }).click();
   const settings = page.locator(".modal", { has: page.locator(".modal-header", { hasText: "工作台设置" }) });
   // 列出全部应用，新增应用自动出现。
-  await expect(settings.locator(".wbs-app")).toHaveCount(9);
+  await expect(settings.locator(".wbs-app")).toHaveCount(10);
   await expect(settings.getByLabel("同时保留的应用")).toHaveValue("3");
   // 小工具也能设置为独立窗口打开。
   await settings.getByLabel("JSON 格式化的打开方式").selectOption("window");

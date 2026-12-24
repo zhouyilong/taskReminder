@@ -4,6 +4,8 @@ pub mod chat;
 pub mod console;
 pub mod drive;
 pub mod drive_share;
+pub mod family;
+pub mod family_rules;
 pub mod inventory;
 pub mod kinds;
 pub mod lunar;
