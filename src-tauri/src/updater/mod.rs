@@ -478,7 +478,10 @@ impl UpdaterService {
             .app
             .webview_windows()
             .into_keys()
-            .filter(|label| label.starts_with(crate::windows::sticky::STICKY_NOTE_ITEM_PREFIX))
+            .filter(|label| {
+                label.starts_with(crate::windows::sticky::STICKY_NOTE_ITEM_PREFIX)
+                    || label.starts_with(crate::windows::family_sticky::LABEL_PREFIX)
+            })
             .collect();
         if labels.is_empty() {
             return Ok(());

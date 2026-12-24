@@ -6,7 +6,7 @@ import { api } from "../api";
 import { safeStorage } from "../safeStorage";
 import type { UiStatePayload } from "../types";
 
-const STICKY_NOTE_ITEM_PREFIX = "sticky-note-item-";
+const STICKY_PREFIXES = ["sticky-note-item-", "sticky-family-"];
 
 const isLightTheme = ref(safeStorage.getItem("appTheme") === "light");
 const uiScale = ref(Number(safeStorage.getItem("uiScale") ?? "1"));
@@ -33,7 +33,7 @@ const emitCurrentUiState = async () => {
     stickyNoteOpacity: stickyNoteOpacity.value
   };
   try {
-    const stickyWindows = (await getAllWebviewWindows()).filter(window => window.label.startsWith(STICKY_NOTE_ITEM_PREFIX));
+    const stickyWindows = (await getAllWebviewWindows()).filter(window => STICKY_PREFIXES.some(prefix => window.label.startsWith(prefix)));
     await Promise.allSettled([
       emit("ui-state-changed", payload),
       emit("app-theme-updated", payload.theme),

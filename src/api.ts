@@ -75,6 +75,14 @@ import type {
 } from "./workbench/apps/inventory/types";
 import type { WorkbenchTarget } from "./workbench/attention";
 import type { DriveStatus } from "./workbench/apps/drive/types";
+import type {
+  FamilyOccurrenceRow,
+  FamilyState,
+  FamilyStatus,
+  FamilyStickyNote,
+  FamilyStickyRow,
+  FamilyStickyTodos
+} from "./workbench/apps/family/types";
 import type { ReadingStatus } from "./workbench/apps/reading/types";
 
 /** 新建循环提醒、按草稿预览时提交的字段（见 `recurring.ts` 的 `buildRecurringPayload`）。 */
@@ -323,6 +331,10 @@ export const api = {
   async setTodoStickyPinned(pinned: boolean): Promise<TodoStickyState> {
     return invoke("set_todo_sticky_pinned", { pinned });
   },
+  /** 便签集合里是否显示家庭待办（v3.2.27）。 */
+  async setTodoStickyFamily(visible: boolean): Promise<TodoStickyState> {
+    return invoke("set_todo_sticky_family", { visible });
+  },
   async setTodoStickyColor(color: string): Promise<TodoStickyState> {
     return invoke("set_todo_sticky_color", { color });
   },
@@ -419,6 +431,10 @@ export const api = {
     reminderId: string;
   }): Promise<NotificationPayload[]> {
     return invoke("complete_notification", { payload });
+  },
+  /** 在弹窗里完成家庭待办（v3.2.27）：连不上服务端时抛出原因，提醒保留。 */
+  async completeFamilyNotification(recordId: string): Promise<NotificationPayload[]> {
+    return invoke("complete_family_notification", { recordId });
   },
   async getHolidayYears(): Promise<number[]> {
     return invoke("get_holiday_years");
@@ -939,6 +955,54 @@ export const api = {
   },
   async readingCover(readerId: string, sha256: string): Promise<ArrayBuffer> {
     return invoke("reading_cover", { readerId, sha256 });
+  },
+  // ---- 家庭日历（v3.2.27）：内容在后端有本机镜像，读取不经过网络 ----
+  async familyStatus(): Promise<FamilyStatus> {
+    return invoke("family_status");
+  },
+  async familyState(): Promise<FamilyState> {
+    return invoke("family_state");
+  },
+  /** 展开 `[from, to]`（YYYY-MM-DD，含首尾）内全部家庭的每一次。 */
+  async familyOccurrences(from: string, to: string): Promise<FamilyOccurrenceRow[]> {
+    return invoke("family_occurrences", { from, to });
+  },
+  /** 转发 `/api/v1/<path>`（只允许 `family/` 开头）；写入成功后镜像已更新。 */
+  async familyApi(method: string, path: string, body?: unknown): Promise<InventoryApiResponse> {
+    return invoke("family_api", { method, path, body: body ?? null });
+  },
+  async familyRefresh(): Promise<void> {
+    return invoke("family_refresh");
+  },
+  /** 在本机开关某个家庭的提醒，返回已关闭的家庭。 */
+  async familySetMuted(spaceId: string, muted: boolean): Promise<string[]> {
+    return invoke("family_set_muted", { spaceId, muted });
+  },
+  // 家庭便签（v3.2.27）：窗口状态只存本机，标题与备注经 `familyApi` 修改。
+  async familyStickyTodos(): Promise<FamilyStickyTodos> {
+    return invoke("family_sticky_todos");
+  },
+  async listFamilyStickies(): Promise<FamilyStickyRow[]> {
+    return invoke("list_family_stickies");
+  },
+  /** 内容不存在时为 null；`occurrence` 为打开时的那一次，用来判断是否已完成。 */
+  async getFamilySticky(entryId: string, occurrence: string | null): Promise<FamilyStickyNote | null> {
+    return invoke("get_family_sticky", { entryId, occurrence });
+  },
+  async openFamilySticky(entryId: string, besideWindow: string | null = null): Promise<void> {
+    return invoke("open_family_sticky", { entryId, besideWindow });
+  },
+  async closeFamilySticky(entryId: string): Promise<void> {
+    return invoke("close_family_sticky", { entryId });
+  },
+  async setFamilyStickyPinned(entryId: string, pinned: boolean): Promise<void> {
+    return invoke("set_family_sticky_pinned", { entryId, pinned });
+  },
+  async setFamilyStickyColor(entryId: string, color: string): Promise<void> {
+    return invoke("set_family_sticky_color", { entryId, color });
+  },
+  async showMainWindow(): Promise<void> {
+    return invoke("show_main_window");
   },
   async inventoryStatus(): Promise<InventoryStatus> {
     return invoke("inventory_status");

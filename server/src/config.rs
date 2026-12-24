@@ -110,6 +110,8 @@ pub struct ServerConfig {
     pub reading_enabled: bool,
     /// 阅读封面存放目录（`READING_FILES_STORAGE_DIR`），同一内容按 SHA-256 只存一份。
     pub reading_files_storage_dir: PathBuf,
+    /// 家庭日历总开关（`FAMILY_ENABLED`，默认开启，v3.2.27）；是否可用看 [`ServerConfig::family_available`]。
+    pub family_enabled: bool,
 }
 
 impl ServerConfig {
@@ -260,6 +262,7 @@ impl ServerConfig {
             .filter(|value| !value.is_empty())
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from("/var/lib/task-reminder/reading-files"));
+        let family_enabled = env_bool("FAMILY_ENABLED", true)?;
 
         Ok(Self {
             server_addr,
@@ -298,7 +301,13 @@ impl ServerConfig {
             inventory_activity_retention_days,
             reading_enabled,
             reading_files_storage_dir,
+            family_enabled,
         })
+    }
+
+    /// 家庭日历沿用物品管理的家庭与成员接口，关闭物品管理时一并不可用。
+    pub fn family_available(&self) -> bool {
+        self.family_enabled && self.inventory_enabled
     }
 
     pub fn release_upload_body_limit(&self) -> usize {

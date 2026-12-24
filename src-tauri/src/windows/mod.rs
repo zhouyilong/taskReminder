@@ -1,5 +1,6 @@
 //! 窗口管理与窗口事件。
 
+pub mod family_sticky;
 pub mod main_window;
 pub mod placement;
 pub mod standalone;
@@ -32,6 +33,9 @@ pub fn handle_window_event(window: &Window, event: &WindowEvent) {
     }
     if window.label().starts_with(sticky::STICKY_NOTE_ITEM_PREFIX) {
         sticky::handle_window_event(window, event);
+    }
+    if window.label().starts_with(family_sticky::LABEL_PREFIX) {
+        family_sticky::handle_window_event(window, event);
     }
     if window.label() == todo_sticky::TODO_STICKY_LABEL {
         todo_sticky::handle_window_event(window, event);

@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use super::*;
 use crate::cloud::ChatPreferences;
 use crate::models::LocalApiConfig;
+use crate::windows::family_sticky::FamilyStickies;
 use crate::windows::standalone::StandaloneState;
 
 pub(super) fn normalize_sticky_note_opacity(opacity: Option<f64>) -> f64 {
@@ -71,6 +72,54 @@ impl DbManager {
         Ok(after)
     }
 
+    /// 关闭了家庭日历提醒的家庭（v3.2.27，本机设置）。
+    pub fn family_muted(&self) -> Result<std::collections::BTreeSet<String>, AppError> {
+        let value = self.settings_text("family_muted")?;
+        Ok(serde_json::from_str(&value).unwrap_or_default())
+    }
+
+    pub fn save_family_muted(
+        &self,
+        spaces: &std::collections::BTreeSet<String>,
+    ) -> Result<(), AppError> {
+        self.save_settings_json("family_muted", spaces)
+    }
+
+    /// 某个账号的家庭便签（v3.2.27，本机设置），键为内容 ID。
+    pub fn family_stickies(&self, user_id: &str) -> Result<FamilyStickies, AppError> {
+        Ok(self
+            .all_family_stickies()?
+            .remove(user_id)
+            .unwrap_or_default())
+    }
+
+    fn all_family_stickies(&self) -> Result<BTreeMap<String, FamilyStickies>, AppError> {
+        let value = self.settings_text("family_stickies")?;
+        Ok(serde_json::from_str(&value).unwrap_or_default())
+    }
+
+    /// 读取、修改并保存一个账号的家庭便签，返回修改后的结果；没有变化时不写。
+    pub fn update_family_stickies(
+        &self,
+        user_id: &str,
+        change: impl FnOnce(&mut FamilyStickies),
+    ) -> Result<FamilyStickies, AppError> {
+        // 窗口事件与命令在不同线程里读改写同一列。
+        static WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _guard = WRITE.lock().unwrap_or_else(|e| e.into_inner());
+        let mut all = self.all_family_stickies()?;
+        let mut stickies = all.remove(user_id).unwrap_or_default();
+        let before = stickies.clone();
+        change(&mut stickies);
+        if stickies != before {
+            if !stickies.is_empty() {
+                all.insert(user_id.to_string(), stickies.clone());
+            }
+            self.save_settings_json("family_stickies", &all)?;
+        }
+        Ok(stickies)
+    }
+
     fn settings_text(&self, column: &str) -> Result<String, AppError> {
         let conn = self.get_settings_conn()?;
         let value: Option<String> = conn
@@ -79,7 +128,8 @@ impl DbManager {
                 [],
                 |row| row.get(0),
             )
-            .optional()?;
+            .optional()?
+            .flatten();
         Ok(value.unwrap_or_default())
     }
 
@@ -583,7 +633,7 @@ impl DbManager {
         let conn = self.get_settings_conn()?;
         Ok(conn.query_row(
             "SELECT local_api_enabled, local_api_port, local_api_allow_write, local_api_allow_delete,
-                    local_api_inventory_scope, local_api_reading_scope
+                    local_api_inventory_scope, local_api_reading_scope, local_api_family_scope
              FROM settings WHERE id = 1",
             [],
             |row| {
@@ -594,6 +644,7 @@ impl DbManager {
                     allow_delete: row.get::<_, i64>(3)? != 0,
                     inventory_scope: crate::models::InventoryScope::parse(&row.get::<_, String>(4)?),
                     reading_scope: crate::models::ReadingScope::parse(&row.get::<_, String>(5)?),
+                    family_scope: crate::models::FamilyScope::parse(&row.get::<_, String>(6)?),
                 })
             },
         )?)
@@ -605,7 +656,7 @@ impl DbManager {
             "UPDATE settings
              SET local_api_enabled = ?, local_api_port = ?, local_api_allow_write = ?,
                  local_api_allow_delete = ?, local_api_inventory_scope = ?,
-                 local_api_reading_scope = ?
+                 local_api_reading_scope = ?, local_api_family_scope = ?
              WHERE id = 1",
             params![
                 config.enabled as i64,
@@ -613,7 +664,8 @@ impl DbManager {
                 config.allow_write as i64,
                 config.allow_delete as i64,
                 config.inventory_scope.as_str(),
-                config.reading_scope.as_str()
+                config.reading_scope.as_str(),
+                config.family_scope.as_str()
             ],
         )?;
         Ok(())

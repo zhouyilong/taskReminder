@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use task_reminder_core::chat::ChatEventPayload;
 use task_reminder_core::drive::DriveEventPayload;
+use task_reminder_core::family::FamilyEventPayload;
 use task_reminder_core::inventory::InventoryEventPayload;
 use task_reminder_core::protocol::SyncEventPayload;
 use task_reminder_core::reading::ReadingEventPayload;
@@ -30,6 +31,8 @@ pub enum ServerEvent {
     Reading(ReadingEventPayload),
     /// 微盘有改动（SSE event 名 `drive`，v3.2.18），只发给本人或该会话的成员。
     Drive(DriveEventPayload),
+    /// 家庭日历有改动（SSE event 名 `family`，v3.2.27），只发给该家庭成员。
+    Family(FamilyEventPayload),
 }
 
 type Channels = HashMap<String, broadcast::Sender<ServerEvent>>;

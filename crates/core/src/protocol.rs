@@ -109,6 +109,9 @@ pub struct HealthResponse {
     /// v3.2.14：服务端支持的阅读成长能力（[`crate::reading::READING_FEATURES`]，关闭时为空）；旧服务端不返回该字段，视为空。
     #[serde(default)]
     pub reading_features: Vec<String>,
+    /// v3.2.27：服务端支持的家庭日历能力（[`crate::family::FAMILY_FEATURES`]，关闭时为空）；旧服务端不返回该字段，视为空。
+    #[serde(default)]
+    pub family_features: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

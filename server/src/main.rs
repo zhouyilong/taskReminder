@@ -67,6 +67,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 config.clone(),
             );
             task_reminder_server::routes::reading::spawn_cleanup_task(pool.clone(), config.clone());
+            task_reminder_server::routes::family::spawn_cleanup_task(pool.clone(), config.clone());
             if config.drive_enabled {
                 task_reminder_server::routes::chat::spawn_drive_cleanup_task(
                     pool.clone(),

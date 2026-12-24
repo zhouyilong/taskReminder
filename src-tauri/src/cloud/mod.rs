@@ -5,6 +5,7 @@ mod chat;
 mod chat_files;
 pub mod downloads;
 mod drive;
+mod family;
 mod inventory;
 mod qr_login;
 mod reading;
@@ -18,6 +19,7 @@ pub use chat::{
 };
 pub use chat_files::{sha256_hex, ChatFileSource};
 pub use drive::DriveStatus;
+pub use family::FamilySession;
 pub use inventory::{inventory_todo_id, InventoryApiResponse, InventoryStatus};
 pub use qr_login::{QrLoginProgress, QrLoginTicket};
 pub use reading::ReadingStatus;
@@ -739,6 +741,7 @@ impl CloudSyncService {
         self.db.clear_cloud_account()?;
         if !user_id.trim().is_empty() {
             self.db.remove_account_cache(&user_id);
+            crate::family::remove_cache(&self.app, &user_id);
         }
 
         let was_cloud = settings.app_mode == AppMode::Cloud;
@@ -1273,10 +1276,15 @@ impl CloudSyncService {
                 }
                 if event == "inventory" {
                     self.dispatch_inventory_event(&data);
+                    self.dispatch_family_members(&data);
                     continue;
                 }
                 if event == "reading" {
                     self.dispatch_reading_event(&data);
+                    continue;
+                }
+                if event == "family" {
+                    self.dispatch_family_event(&data);
                     continue;
                 }
                 if event == "drive" {
@@ -1296,6 +1304,8 @@ impl CloudSyncService {
                     self.dispatch_reading_event("");
                     // 微盘（v3.2.18）：同理重新拉取已打开的微盘。
                     self.dispatch_drive_event("");
+                    // 家庭日历（v3.2.27）：核对全部家庭。
+                    self.dispatch_family_event("");
                 }
                 let should_pull = if event == "resync" {
                     true
@@ -1615,6 +1625,8 @@ impl CloudSyncService {
     fn refresh_after_db_switch(&self) {
         self.reset_chat_runtime();
         if let Some(state) = self.app.try_state::<AppState>() {
+            state.family.session_changed();
+            crate::windows::family_sticky::reset(&self.app);
             let _ = state.scheduler.reset_and_reschedule();
         }
         sticky::reset_sticky_windows_for_active_db(&self.app, &self.db);

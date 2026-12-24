@@ -33,7 +33,9 @@ const MCP_INSTRUCTIONS: &str = "任务提醒（桌面应用）的待办、记事
 YYYY-MM-DDTHH:mm:ss。记事便签（isNote）不是待办，list_tasks 默认不列出。回答“今天 / 这周要做什么”用 get_agenda；新建前可用 list_labels 沿用已有标签和项目；\
 修改时带上读取到的 updatedAt 作为 expectedUpdatedAt；删除前先向用户确认（删除的内容进回收站，可恢复）。\
 开放了物品管理时（inventory_ 工具）：找东西用 inventory_find；要买的东西用 inventory_add_purchase 加入采购清单（已有物品补货传 itemId），\
-买到后用 inventory_receive_purchases 入库，结果里没有位置的物品问用户放哪再用 inventory_move_items 放好。";
+买到后用 inventory_receive_purchases 入库，结果里没有位置的物品问用户放哪再用 inventory_move_items 放好。\
+开放了家庭日历时（family_ 工具）：全家共用的日程和待办用 family_ 工具，只关用户自己的用原来的工具；修改或删除重复的家庭内容前，\
+先问清是这一次还是全部；这些改动全家都能看到，并会提醒到别人。";
 
 /// 一次调用的记录（设置页“最近调用”）。
 #[derive(Clone, Debug, serde::Serialize)]
@@ -123,6 +125,8 @@ impl HttpContext {
                 inventory_target(&target_args, result.as_ref().ok())
             } else if tools::is_reading_tool(tool) {
                 super::reading::call_target(&target_args, result.as_ref().ok())
+            } else if tools::is_family_tool(tool) {
+                super::family::call_target(&target_args, result.as_ref().ok())
             } else {
                 call_target(&target_args, result.as_ref().ok())
             },
@@ -256,6 +260,20 @@ pub fn router(ctx: HttpContext) -> Router {
             patch(inventory_update_purchase).post(inventory_purchase_action),
         )
         // 阅读成长（v3.2.15）；读者 ID 可写 `me` 表示本人
+        .route("/api/v1/family/families", get(family_families))
+        .route("/api/v1/family/agenda", get(family_agenda))
+        .route(
+            "/api/v1/family/entries",
+            get(family_entries).post(family_create),
+        )
+        .route(
+            "/api/v1/family/entries/{id}",
+            patch(family_update).delete(family_delete),
+        )
+        .route(
+            "/api/v1/family/entries/{id}/complete",
+            post(family_complete),
+        )
         .route("/api/v1/reading/readers", get(reading_readers))
         .route(
             "/api/v1/reading/readers/{reader}/overview",
@@ -368,12 +386,17 @@ async fn health(State(ctx): State<HttpContext>, headers: HeaderMap) -> Response 
         body["inventoryScope"] = json!(config.inventory_scope.as_str());
         // v3.2.15：阅读成长的访问范围（none / self / all）。
         body["readingScope"] = json!(config.reading_scope.as_str());
+        // v3.2.27：家庭日历的访问范围（none / all）。
+        body["familyScope"] = json!(config.family_scope.as_str());
         let mut features = Vec::new();
         if config.inventory_scope != crate::models::InventoryScope::None {
             features.push("inventory");
         }
         if config.reading_scope != crate::models::ReadingScope::None {
             features.push("reading");
+        }
+        if config.family_scope != crate::models::FamilyScope::None {
+            features.push("family");
         }
         if !features.is_empty() {
             body["features"] = json!(features);
@@ -849,6 +872,78 @@ async fn reading_delete_log(
     .await
 }
 
+// ---- 家庭日历（v3.2.27） ----
+
+async fn family_families(State(ctx): State<HttpContext>) -> Response {
+    rest(&ctx, "family_list_families", Map::new(), false).await
+}
+
+async fn family_agenda(
+    State(ctx): State<HttpContext>,
+    Query(query): Query<HashMap<String, String>>,
+) -> Response {
+    rest(&ctx, "family_get_agenda", query_args(query), false).await
+}
+
+async fn family_entries(
+    State(ctx): State<HttpContext>,
+    Query(query): Query<HashMap<String, String>>,
+) -> Response {
+    let mut args = query_args(query);
+    if let Some(q) = args.remove("q") {
+        args.entry("query").or_insert(q);
+    }
+    rest(&ctx, "family_find", args, false).await
+}
+
+async fn family_create(
+    State(ctx): State<HttpContext>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    match body_args(&headers, &body) {
+        Ok(args) => rest(&ctx, "family_create_entry", args, true).await,
+        Err(response) => response,
+    }
+}
+
+async fn family_update(
+    State(ctx): State<HttpContext>,
+    Path(id): Path<String>,
+    body: Bytes,
+) -> Response {
+    match parse_body(&body) {
+        Ok(args) => rest(&ctx, "family_update_entry", with_id(args, id), false).await,
+        Err(response) => response,
+    }
+}
+
+async fn family_complete(
+    State(ctx): State<HttpContext>,
+    Path(id): Path<String>,
+    body: Bytes,
+) -> Response {
+    match parse_body(&body) {
+        Ok(args) => rest(&ctx, "family_complete_todo", with_id(args, id), false).await,
+        Err(response) => response,
+    }
+}
+
+/// 范围放在查询参数里：`?scope=one&occurrence=2027-01-05`。
+async fn family_delete(
+    State(ctx): State<HttpContext>,
+    Path(id): Path<String>,
+    Query(query): Query<HashMap<String, String>>,
+) -> Response {
+    rest(
+        &ctx,
+        "family_delete_entry",
+        with_id(query_args(query), id),
+        false,
+    )
+    .await
+}
+
 async fn list_tasks(
     State(ctx): State<HttpContext>,
     Query(query): Query<HashMap<String, String>>,
@@ -1198,6 +1293,7 @@ mod tests {
         let (router, _) = app(LocalApiConfig {
             inventory_scope: crate::models::InventoryScope::Personal,
             reading_scope: crate::models::ReadingScope::All,
+            family_scope: crate::models::FamilyScope::All,
             ..config()
         });
         let (_, health) = send(
@@ -1206,8 +1302,19 @@ mod tests {
         )
         .await;
         assert_eq!(health["readingScope"], "all");
-        assert_eq!(health["features"], json!(["inventory", "reading"]));
+        assert_eq!(
+            health["features"],
+            json!(["inventory", "reading", "family"])
+        );
+        assert_eq!(health["familyScope"], "all");
         for (method, uri) in [
+            ("GET", "/api/v1/family/families"),
+            ("GET", "/api/v1/family/agenda?days=3"),
+            ("GET", "/api/v1/family/entries?q=x"),
+            ("POST", "/api/v1/family/entries"),
+            ("PATCH", "/api/v1/family/entries/e1"),
+            ("POST", "/api/v1/family/entries/e1/complete"),
+            ("DELETE", "/api/v1/family/entries/e1?scope=all"),
             ("GET", "/api/v1/reading/readers"),
             ("GET", "/api/v1/reading/readers/me/overview"),
             ("GET", "/api/v1/reading/readers/r1/stats?year=2026"),

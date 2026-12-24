@@ -90,6 +90,7 @@ import { closeTopModal, hasOpenModal } from "./modalStack";
 import { isTabKey, type TabKey } from "./navigation";
 import { safeStorage } from "./safeStorage";
 import { useAttention } from "./composables/useAttention";
+import { openFamilyApp } from "./composables/useFamily";
 import { useAppData } from "./composables/useAppData";
 import { useCloud } from "./composables/useCloud";
 import { useSettings } from "./composables/useSettings";
@@ -97,6 +98,7 @@ import { useUiPrefs } from "./composables/useUiPrefs";
 import { useUpdater } from "./composables/useUpdater";
 import { useSearchPalette } from "./composables/useSearchPalette";
 import type { CloudStatus } from "./types";
+import type { WorkbenchTarget } from "./workbench/attention";
 
 const VIEWS: Record<TabKey, Component> = {
   today: TodayView,
@@ -298,6 +300,10 @@ onMounted(async () => {
     if (cloudStatus.value?.mode !== "cloud") return;
     if (activeTab.value === "chat" && !hasOpenModal()) void getCurrentWindow().hide();
     else activeTab.value = "chat";
+  });
+  // 便签集合、家庭便签里的“在家庭日历中查看”（v3.2.27）；用独立窗口打开时不必显示主窗口。
+  await listenSafely<WorkbenchTarget>("family-open-target", async target => {
+    if ((await openFamilyApp(target)) !== "window") await api.showMainWindow();
   });
   await listenSafely("tray-create-sticky-note", () => handleCreateStickyNote());
   await listenSafely("tray-check-update", async () => {

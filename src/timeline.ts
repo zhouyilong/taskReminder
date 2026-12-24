@@ -3,17 +3,18 @@
 import { dateKey, toLocalDateTimeString } from "./format";
 import type { RecurringPreview, RecurringTask, ReminderRecord, Task, UserAction } from "./types";
 import { taskAnchorTime } from "./due";
+import type { FamilyDayItem } from "./family";
 
 /** 同一循环提醒当天超过这么多次（如每 30 分钟一次）时折叠为一条。 */
 export const MAX_OCCURRENCES_PER_TASK = 3;
 
-export type TimelineState = "upcoming" | "overdue" | "done" | UserAction;
+export type TimelineState = "upcoming" | "overdue" | "done" | "past" | UserAction;
 
 export interface TimelineEntry {
   key: string;
   /** 本地时间 YYYY-MM-DDTHH:mm:ss。 */
   time: string;
-  kind: "task" | "recurring";
+  kind: "task" | "recurring" | "family";
   title: string;
   state: TimelineState;
   /** 是否早于当前时间。 */
@@ -21,6 +22,7 @@ export interface TimelineEntry {
   task?: Task;
   recurring?: RecurringTask;
   record?: ReminderRecord;
+  family?: FamilyDayItem;
   /** 折叠掉的同一任务的其他次数。 */
   collapsedCount: number;
 }
@@ -44,6 +46,8 @@ export interface TodayInput {
   recurringTasks: RecurringTask[];
   records: ReminderRecord[];
   previews: RecurringPreview[];
+  /** 今天与自己有关的家庭内容（v3.2.27）：只列在时间线里，不计入统计卡的数字。 */
+  family?: readonly FamilyDayItem[];
 }
 
 const byTime = (a: { time: string }, b: { time: string }) => a.time.localeCompare(b.time);
@@ -175,7 +179,25 @@ export const buildTodayData = (input: TodayInput): TodayData => {
     }
   }
 
-  entries.sort((a, b) => byTime(a, b) || (a.kind === b.kind ? 0 : a.kind === "task" ? -1 : 1));
+  const own = [...entries];
+  for (const item of input.family ?? []) {
+    if (item.day !== day) continue;
+    entries.push({
+      key: item.key,
+      time: item.time,
+      kind: "family",
+      title: item.entry.title,
+      state: item.state,
+      isPast: !item.allDay && item.time <= now,
+      family: item,
+      collapsedCount: 0,
+    });
+  }
+
+  // 同一时刻：家庭全天的在最前，其次待办、循环提醒、家庭内容。
+  const rank = (entry: TimelineEntry) =>
+    entry.family ? (entry.family.allDay ? 0 : 3) : entry.kind === "task" ? 1 : 2;
+  entries.sort((a, b) => byTime(a, b) || rank(a) - rank(b));
 
   const overdueTasks = input.tasks
     .filter(task => {
@@ -189,9 +211,9 @@ export const buildTodayData = (input: TodayInput): TodayData => {
     entries,
     overdueTasks,
     summary: {
-      total: entries.reduce((sum, entry) => sum + count(entry), 0),
-      upcoming: entries.filter(entry => entry.state === "upcoming").reduce((sum, entry) => sum + count(entry), 0),
-      overdue: overdueTasks.length + entries.filter(entry => entry.state === "overdue").length,
+      total: own.reduce((sum, entry) => sum + count(entry), 0),
+      upcoming: own.filter(entry => entry.state === "upcoming").reduce((sum, entry) => sum + count(entry), 0),
+      overdue: overdueTasks.length + own.filter(entry => entry.state === "overdue").length,
       completedToday: input.completedTasks.filter(task => isToday(task.completedAt)).length,
     },
   };

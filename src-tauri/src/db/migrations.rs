@@ -292,6 +292,11 @@ pub(super) fn migration_scripts() -> Vec<MigrationScript> {
             description: "add chat open target and standalone window state".to_string(),
             sql: include_str!("../../migrations/V3.2.21__add_chat_open_and_standalone_windows.sql"),
         },
+        MigrationScript {
+            version: "3.2.27".to_string(),
+            description: "add family calendar local settings".to_string(),
+            sql: include_str!("../../migrations/V3.2.27__add_family_settings.sql"),
+        },
     ]
 }
 

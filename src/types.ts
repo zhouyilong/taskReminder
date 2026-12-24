@@ -1,6 +1,6 @@
 export type TaskStatus = "PENDING" | "COMPLETED";
 export type TaskType = "ONE_TIME" | "RECURRING";
-export type ReminderType = "TASK" | "RECURRING";
+export type ReminderType = "TASK" | "RECURRING" | "FAMILY";
 export type UserAction = "DISMISSED" | "SNOOZED" | "COMPLETED" | "PENDING";
 export type RecurringMode =
   | "INTERVAL_RANGE"
@@ -160,6 +160,8 @@ export interface StickyNote {
 /** 便签管理列表的一行：便签加上窗口此刻是否可见。 */
 export interface StickyNoteSummary extends StickyNote {
   visible: boolean;
+  /** 家庭便签（v3.2.27）：`taskId` 为家庭日历的内容 ID，不是待办。 */
+  family?: { spaceId: string; spaceName: string; occurrence: string | null; date: string | null };
 }
 
 export interface AppSettings {
@@ -390,6 +392,16 @@ export interface NotificationPayload {
   pointCount?: number | null;
   /** 循环提醒到点生成的便签待办（v3.2.8）。 */
   generatedTodo?: { taskId: string; dueAt: string } | null;
+  /** 家庭日历的提醒（v3.2.27）。`startsAt` 为 `YYYY-MM-DDTHH:mm`，全天为 `YYYY-MM-DD`。 */
+  family?: {
+    spaceId: string;
+    spaceName: string;
+    kind: "event" | "todo";
+    entryId: string;
+    occurrence: string;
+    startsAt: string;
+    location: string;
+  } | null;
 }
 
 export interface TrashPayload {
@@ -420,6 +432,8 @@ export interface TodoStickyState {
   pinned: boolean;
   /** 清单颜色（v2.2.5），取值同便签颜色，空为默认颜色。 */
   color?: string;
+  /** 不显示家庭待办（v3.2.27）。 */
+  hideFamily?: boolean;
 }
 
 export interface ExportResult {
@@ -880,9 +894,12 @@ export interface LocalApiConfig {
   inventoryScope: LocalApiInventoryScope;
   /** 阅读成长的访问范围（v3.2.15）：none 不允许、self 仅我自己、all 我管理的全部读者。 */
   readingScope: LocalApiReadingScope;
+  /** 家庭日历的访问范围（v3.2.27）：none 不允许、all 所在的全部家庭。 */
+  familyScope: LocalApiFamilyScope;
 }
 
 export type LocalApiInventoryScope = "none" | "personal" | "all";
+export type LocalApiFamilyScope = "none" | "all";
 export type LocalApiReadingScope = "none" | "self" | "all";
 
 export interface LocalApiStatus extends LocalApiConfig {

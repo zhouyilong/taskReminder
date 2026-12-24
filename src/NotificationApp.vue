@@ -15,6 +15,7 @@
           <span v-if="payload?.pointIndex && payload?.pointCount" class="notification-advance">
             第 {{ payload.pointIndex }}/{{ payload.pointCount }} 次
           </span>
+          <span v-if="payload?.family && !missedLabel" class="notification-advance">{{ payload.family.spaceName }}</span>
           <span v-if="advanceLabel" class="notification-advance">{{ advanceLabel }}</span>
           <span v-else-if="missedLabel" class="notification-missed">{{ missedLabel }}</span>
           <span v-if="queue.length > 1" class="notification-queue-count" :title="`还有 ${queue.length - 1} 条待处理`">
@@ -38,7 +39,8 @@
           </button>
         </div>
       </div>
-      <div class="notification-body" :class="{ 'is-compact': snoozePickerOpen }" :title="notificationDescription">{{ notificationDescription }}</div>
+      <div class="notification-body" :class="{ 'is-compact': snoozePickerOpen || familyDetail }" :title="notificationDescription">{{ notificationDescription }}</div>
+      <div v-if="familyDetail && !snoozePickerOpen" class="notification-family" :title="familyDetail">{{ familyDetail }}</div>
       <div v-if="snoozePickerOpen" class="notification-custom-snooze">
         <input
           ref="customSnoozeInput"
@@ -51,7 +53,8 @@
         <span class="notification-custom-hint" :class="{ 'is-error': customSnooze.error }">{{ customSnoozeHint }}</span>
       </div>
       <div v-else class="notification-meta">
-        <span class="notification-meta-text">
+        <span v-if="actionError" class="notification-custom-hint is-error" role="alert" :title="actionError">{{ actionError }}</span>
+        <span v-else class="notification-meta-text">
           <svg class="notification-meta-icon" viewBox="0 0 24 24" aria-hidden="true">
             <circle cx="12" cy="12" r="8" />
             <path d="M12 8v4l2.5 2" />
@@ -100,9 +103,10 @@
       </div>
       <div v-else class="notification-actions">
         <button
-          v-if="payload?.reminderType === 'TASK'"
+          v-if="payload?.reminderType === 'TASK' || payload?.family?.kind === 'todo'"
           class="button secondary notification-complete"
-          title="将该待办标记为已完成"
+          :title="payload?.family ? '标记为已完成，家人的提醒也会消失' : '将该待办标记为已完成'"
+          :disabled="completing"
           @click="handleComplete"
         >
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
@@ -373,7 +377,9 @@ const snoozeOptions = computed<SnoozeOption[]>(() => {
   ];
 });
 const reminderTitle = computed(() =>
-  payload.value?.advanceOf ? "提前提醒" : payload.value?.reminderType === "RECURRING" ? "循环提醒" : "任务提醒"
+  payload.value?.family
+    ? payload.value.family.kind === "todo" ? "家庭待办" : "家庭日程"
+    : payload.value?.advanceOf ? "提前提醒" : payload.value?.reminderType === "RECURRING" ? "循环提醒" : "任务提醒"
 );
 const advanceLabel = computed(() =>
   payload.value?.advanceOf ? formatAdvanceLabel(payload.value.advanceOf, new Date(nowTick.value)) : ""
@@ -410,6 +416,18 @@ const missedLabel = computed(() => {
     return "";
   }
   return `原定 ${formatScheduledTime(scheduled)}`;
+});
+
+// 家庭日历的提醒（v3.2.27）：正文下面一行写时间与地点；错过的提醒占了标题里的位置，家庭名也写在这里。
+const familyDetail = computed(() => {
+  const family = payload.value?.family;
+  if (!family) return "";
+  const allDay = !family.startsAt.includes("T");
+  const start = parseLocalDateTime(allDay ? `${family.startsAt}T00:00` : family.startsAt);
+  const today = new Date(nowTick.value).toDateString() === start?.toDateString();
+  const day = !start ? "" : today ? "今天" : `${start.getMonth() + 1}月${start.getDate()}日`;
+  const when = allDay ? day : `${day} ${family.startsAt.slice(11, 16)}`;
+  return [when, family.location, missedLabel.value ? family.spaceName : ""].filter(Boolean).join(" · ");
 });
 
 const progressPercent = computed(() => Math.min(100, (countedMs.value / AUTO_CLOSE_MS) * 100));
@@ -825,9 +843,30 @@ const handleCustomSnooze = async () => {
   await handleSnooze({ label: "自定义", minutes: 1, until: () => formatLocalDateTime(time) });
 };
 
+// 没有办成时留在弹窗里的说明（v3.2.27）；换了一条提醒就清掉。
+const actionError = ref("");
+const completing = ref(false);
+watch(() => payload.value?.recordId, () => (actionError.value = ""));
+
+const completeFamily = async (recordId: string) => {
+  completing.value = true;
+  actionError.value = "";
+  try {
+    await applyQueue(await api.completeFamilyNotification(recordId));
+  } catch (error) {
+    actionError.value = error instanceof Error ? error.message : String(error);
+  } finally {
+    completing.value = false;
+  }
+};
+
 const handleComplete = async () => {
   const current = payload.value;
   if (!current) {
+    return;
+  }
+  if (current.family) {
+    await completeFamily(current.recordId);
     return;
   }
   await runAction(() =>

@@ -1327,6 +1327,9 @@ fn to_sse_event(event: ServerEvent) -> Event {
         ServerEvent::Drive(payload) => Event::default()
             .event("drive")
             .data(serde_json::to_string(&payload).unwrap_or_else(|_| "{}".to_string())),
+        ServerEvent::Family(payload) => Event::default()
+            .event("family")
+            .data(serde_json::to_string(&payload).unwrap_or_else(|_| "{}".to_string())),
     }
 }
 

@@ -81,6 +81,22 @@
       </div>
       <p class="field-hint">{{ readingHint }}</p>
       <div class="form-row compact">
+        <label>家庭日历</label>
+        <label v-for="option in FAMILY_SCOPE_OPTIONS" :key="option.value">
+          <input
+            type="radio"
+            name="local-api-family-scope"
+            :aria-label="`家庭日历：${option.label}`"
+            :value="option.value"
+            :checked="status.familyScope === option.value"
+            :disabled="busy"
+            @change="setFamilyScope(option.value, $event)"
+          />
+          {{ option.label }}
+        </label>
+      </div>
+      <p class="field-hint">{{ familyHint }}</p>
+      <div class="form-row compact">
         <label>访问令牌</label>
         <code class="local-api-token">{{ token ? (tokenVisible ? token : maskToken(token)) : "••••••••••••" }}</code>
         <button type="button" class="button secondary" :disabled="busy" @click="toggleTokenVisible">
@@ -122,6 +138,8 @@ import { copyText } from "../clipboard";
 import { errorMessage } from "../format";
 import {
   claudeCodeCommand,
+  FAMILY_SCOPE_OPTIONS,
+  familyScopeHint,
   INVENTORY_SCOPE_OPTIONS,
   inventoryScopeHint,
   READING_SCOPE_OPTIONS,
@@ -133,7 +151,8 @@ import {
   mcpJsonConfig
 } from "../localApi";
 import { useDialogs } from "../composables/useDialogs";
-import type { LocalApiCall, LocalApiConfig, LocalApiInventoryScope, LocalApiReadingScope, LocalApiStatus } from "../types";
+import type { LocalApiCall, LocalApiConfig, LocalApiFamilyScope, LocalApiInventoryScope, LocalApiReadingScope, LocalApiStatus } from "../types";
+import type { FamilyStatus } from "../workbench/apps/family/types";
 import type { InventoryStatus } from "../workbench/apps/inventory/types";
 import type { ReadingStatus } from "../workbench/apps/reading/types";
 
@@ -163,6 +182,15 @@ const readingHint = computed(() =>
     readingAvailability.value
   )
 );
+const familyAvailability = ref<FamilyStatus | null>(null);
+const familyHint = computed(() =>
+  familyScopeHint(
+    status.value?.familyScope ?? "none",
+    status.value?.allowWrite ?? false,
+    status.value?.allowDelete ?? false,
+    familyAvailability.value
+  )
+);
 const permissionHint = computed(() => {
   if (!status.value?.allowWrite) return "只读：AI 只能查询";
   return status.value.allowDelete ? "可新建、修改、完成与删除" : "可新建、修改与完成，不能删除";
@@ -179,7 +207,8 @@ const configOf = (current: LocalApiStatus): LocalApiConfig => ({
   allowWrite: current.allowWrite,
   allowDelete: current.allowDelete,
   inventoryScope: current.inventoryScope ?? "none",
-  readingScope: current.readingScope ?? "none"
+  readingScope: current.readingScope ?? "none",
+  familyScope: current.familyScope ?? "none"
 });
 
 const save = async (patch: Partial<LocalApiConfig>) => {
@@ -258,6 +287,24 @@ const setReadingScope = (scope: LocalApiReadingScope, event?: Event) => {
   });
 };
 
+/** 家庭日历（v3.2.27）：打开前先确认（家人的安排也会被 AI 读取，AI 的改动会提醒到家人）。 */
+const setFamilyScope = (scope: LocalApiFamilyScope, event?: Event) => {
+  if (!status.value || status.value.familyScope === scope) return;
+  if (scope !== "all") {
+    void save({ familyScope: scope });
+    return;
+  }
+  revertRadio(event, "local-api-family-scope", status.value.familyScope ?? "none");
+  confirmAction({
+    title: "允许 AI 访问家庭日历",
+    message:
+      "家人添加的日程、待办与备注，本机连接的 AI 客户端也能读取，并可能发送给 AI 服务提供方。允许修改时，AI 的改动会记在你的名下，家人能看到、到点会收到提醒，动态中会标注“经本地 AI”。继续吗？",
+    action: async () => {
+      await save({ familyScope: "all" });
+    }
+  });
+};
+
 const applyPort = () => {
   if (isValidLocalApiPort(portDraft.value)) void save({ port: portDraft.value });
 };
@@ -331,6 +378,11 @@ onMounted(async () => {
     readingAvailability.value = await api.readingStatus();
   } catch {
     readingAvailability.value = null;
+  }
+  try {
+    familyAvailability.value = await api.familyStatus();
+  } catch {
+    familyAvailability.value = null;
   }
   try {
     calls.value = await api.listLocalApiCalls();

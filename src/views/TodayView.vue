@@ -65,7 +65,7 @@
               @dblclick="openEntry(entry)"
               @contextmenu.prevent.stop="openEntryMenu($event, entry)"
             >
-              <span class="timeline-time">{{ formatClock(entry.time) }}</span>
+              <span class="timeline-time">{{ entry.family?.allDay ? "全天" : formatClock(entry.time) }}</span>
               <span class="timeline-dot" aria-hidden="true"></span>
               <div class="timeline-body">
                 <input
@@ -76,12 +76,20 @@
                   :checked="entry.state === 'done'"
                   @change="toggleTask(entry.task)"
                 />
-                <span class="chip" :class="entry.kind === 'task' ? 'is-task' : 'is-recurring'">
-                  {{ entry.kind === "task" ? "待办" : "循环" }}
-                </span>
+                <input
+                  v-else-if="entry.family?.entry.kind === 'todo'"
+                  type="checkbox"
+                  class="check-round"
+                  :title="familyOnline ? (entry.state === 'done' ? '取消完成' : '标记完成') : '离线时不能修改家庭内容'"
+                  :checked="entry.state === 'done'"
+                  :disabled="!familyOnline"
+                  @change="toggleFamily(entry.family)"
+                />
+                <span class="chip" :class="`is-${entry.kind}`">{{ KIND_LABEL[entry.kind] }}</span>
                 <span class="timeline-title" :class="{ 'is-done': entry.state === 'done' }" :title="entry.title">
-                  {{ entry.kind === "task" ? entry.title : recordDescription(entry.title) }}
+                  {{ entry.kind === "recurring" ? recordDescription(entry.title) : entry.title }}
                 </span>
+                <span v-if="entry.family" class="timeline-note is-family">{{ familyNote(entry.family) }}</span>
                 <ChecklistProgress v-if="entry.task" :content="entry.task.stickyContent" />
                 <span v-if="entry.collapsedCount" class="timeline-note">
                   {{ entry.isPast ? `今日已提醒 ${entry.collapsedCount + 1} 次` : `今日还有 ${entry.collapsedCount + 1} 次` }}
@@ -120,9 +128,13 @@ import { formatAction, formatClock, formatMonthDay, recordDescription, toLocalDa
 import { buildTodayData, nowMarkerIndex, type TimelineEntry } from "../timeline";
 import type { TabKey } from "../navigation";
 import type { RecurringPreview } from "../types";
+import type { FamilyDayItem } from "../family";
 import { useAppData } from "../composables/useAppData";
+import { useFamily } from "../composables/useFamily";
 import { useItemActions } from "../composables/useItemActions";
 import { useNow } from "../composables/useNow";
+
+const KIND_LABEL: Record<TimelineEntry["kind"], string> = { task: "待办", recurring: "循环", family: "家庭" };
 
 const emit = defineEmits<{ (e: "navigate", tab: TabKey): void }>();
 
@@ -152,6 +164,20 @@ const loadPreviews = async () => {
 // 数据变化或跨天时重新预估；循环提醒触发后 next_trigger 会前移，也会带来 data 刷新。
 watch([dataVersion, () => dateKey(now.value)], loadPreviews, { immediate: true });
 
+// 今天与自己有关的家庭内容（v3.2.27）。
+const {
+  boards,
+  online: familyOnline,
+  useFamilyDays,
+  toggleItem: toggleFamily,
+  openItem: openFamilyItem,
+  openItemMenu: openFamilyMenu
+} = useFamily();
+const todayKey = computed(() => dateKey(now.value));
+const familyItems = useFamilyDays(todayKey, todayKey, now);
+const familyNote = (item: FamilyDayItem) =>
+  [item.entry.location, item.who, boards.value.length > 1 ? item.spaceName : ""].filter(Boolean).join(" · ");
+
 const today = computed(() =>
   buildTodayData({
     now: now.value,
@@ -160,6 +186,7 @@ const today = computed(() =>
     recurringTasks: recurringTasks.value,
     records: reminderRecords.value,
     previews: previews.value,
+    family: familyItems.value.filter(item => item.mine),
   })
 );
 
@@ -174,7 +201,10 @@ const markerIndex = computed(() => nowMarkerIndex(today.value.entries, now.value
 const formatShortDate = (value?: string | null) => (value ? `${Number(value.slice(5, 7))}/${Number(value.slice(8, 10))}` : "");
 
 const stateLabel = (entry: TimelineEntry) => {
+  if (entry.family && entry.state === "upcoming") return entry.family.entry.kind === "todo" ? "待完成" : "日程";
   switch (entry.state) {
+    case "past":
+      return "已结束";
     case "upcoming":
       return "待提醒";
     case "overdue":
@@ -194,6 +224,8 @@ const stateClass = (entry: TimelineEntry) => {
       return "action-overdue";
     case "done":
       return "action-completed";
+    case "past":
+      return "action-dismissed";
     default:
       return `action-${entry.state.toLowerCase()}`;
   }
@@ -206,6 +238,8 @@ const openEntry = (entry: TimelineEntry) => {
     openRecurringEditor(entry.recurring);
   } else if (entry.record) {
     openRecordDetail(entry.record);
+  } else if (entry.family) {
+    void openFamilyItem(entry.family);
   }
 };
 
@@ -216,6 +250,8 @@ const openEntryMenu = (event: MouseEvent, entry: TimelineEntry) => {
     openRecurringMenu(event, entry.recurring);
   } else if (entry.record) {
     openRecordMenu(event, entry.record);
+  } else if (entry.family) {
+    openFamilyMenu(event, entry.family);
   }
 };
 </script>

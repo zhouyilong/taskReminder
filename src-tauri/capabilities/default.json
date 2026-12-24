@@ -13,7 +13,8 @@
     "quick-add",
     "sticky-note",
     "sticky-note-item-*",
-    "sticky-todo-list"
+    "sticky-todo-list",
+    "sticky-family-*"
   ],
   "remote": {
     "urls": [

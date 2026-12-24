@@ -5,6 +5,7 @@ use chrono::Utc;
 use task_reminder_core::chat::{CHAT_FEATURES, CHAT_FEATURE_CALLS};
 use task_reminder_core::drive::CHAT_FEATURE_DRIVE;
 use task_reminder_core::drive_share::CHAT_FEATURE_DRIVE_SHARE;
+use task_reminder_core::family::FAMILY_FEATURES;
 use task_reminder_core::inventory::INVENTORY_FEATURES;
 use task_reminder_core::protocol::{
     HealthResponse, ServerTimeResponse, SCHEMA_VERSION, SYNC_FEATURES,
@@ -52,6 +53,11 @@ pub async fn health(State(state): State<AppState>) -> Json<HealthResponse> {
             .then_some(state.config.inventory_photo_max_bytes),
         reading_features: if state.config.reading_enabled {
             READING_FEATURES.iter().map(|f| f.to_string()).collect()
+        } else {
+            Vec::new()
+        },
+        family_features: if state.config.family_available() {
+            FAMILY_FEATURES.iter().map(|f| f.to_string()).collect()
         } else {
             Vec::new()
         },

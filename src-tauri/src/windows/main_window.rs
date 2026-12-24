@@ -150,6 +150,12 @@ fn probe(app: AppHandle) {
     });
 }
 
+/// 页面在后台处理完一次“到主窗口查看”后显示主窗口（v3.2.27）。
+#[tauri::command]
+pub async fn show_main_window(app: AppHandle) {
+    show(&app);
+}
+
 /// 主窗口页面回应心跳。
 #[tauri::command]
 pub fn main_window_pong(seq: u64) {

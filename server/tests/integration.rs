@@ -5,6 +5,7 @@
 
 mod chat;
 mod console;
+mod family;
 mod inventory;
 mod qr_login;
 mod reading;
@@ -151,6 +152,7 @@ async fn setup_test_app() -> Option<TestApp> {
         inventory_activity_retention_days: 365,
         reading_enabled: true,
         reading_files_storage_dir: storage.path().join("reading-files"),
+        family_enabled: true,
     };
     ensure_initial_admin(&pool, &config)
         .await

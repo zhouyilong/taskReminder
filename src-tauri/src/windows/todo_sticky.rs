@@ -155,6 +155,17 @@ pub fn set_todo_sticky_color(
     Ok(state)
 }
 
+/// 是否显示家庭待办（v3.2.27）。
+pub fn set_todo_sticky_family(
+    app: &tauri::AppHandle,
+    db: &DbManager,
+    visible: bool,
+) -> Result<TodoStickyState, AppError> {
+    let state = db.update_todo_sticky_state(|state| state.hide_family = !visible)?;
+    emit_changed(app, &state);
+    Ok(state)
+}
+
 /// 启动时恢复：上次退出时打开着的清单便签重新显示。
 pub fn restore_todo_sticky(app: &tauri::AppHandle, db: &DbManager) {
     match db.todo_sticky_state() {

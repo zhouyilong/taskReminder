@@ -327,6 +327,9 @@ pub struct NotificationPayload {
     /// 循环提醒到点生成的便签待办（v3.2.8）；弹窗中显示“已生成便签待办 · 打开”。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub generated_todo: Option<GeneratedTodo>,
+    /// 家庭日历的提醒（v3.2.27）：是哪个家庭的哪一条、哪一次。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub family: Option<crate::family::FamilyReminder>,
 }
 
 /// 循环提醒到点生成的便签待办（v3.2.8）。
@@ -410,6 +413,37 @@ pub struct LocalApiConfig {
     /// 能访问的阅读成长范围（v3.2.15，默认不允许）。
     #[serde(default)]
     pub reading_scope: ReadingScope,
+    /// 能否访问家庭日历（v3.2.27，默认不允许）。
+    #[serde(default)]
+    pub family_scope: FamilyScope,
+}
+
+/// 本地接口能访问的家庭日历范围（v3.2.27）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FamilyScope {
+    /// 不允许（默认）：不列出、不执行任何家庭工具，`get_agenda` 也不带家庭内容。
+    #[default]
+    None,
+    /// 所在的全部家庭。
+    All,
+}
+
+impl FamilyScope {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::All => "all",
+        }
+    }
+
+    /// 不认识的值按“不允许”处理。
+    pub fn parse(value: &str) -> Self {
+        match value {
+            "all" => Self::All,
+            _ => Self::None,
+        }
+    }
 }
 
 /// 本地接口能访问的阅读成长范围（v3.2.15）。
@@ -490,6 +524,7 @@ impl Default for LocalApiConfig {
             allow_delete: true,
             inventory_scope: InventoryScope::None,
             reading_scope: ReadingScope::None,
+            family_scope: FamilyScope::None,
         }
     }
 }

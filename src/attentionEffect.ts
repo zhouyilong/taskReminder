@@ -215,14 +215,14 @@ export const missedLabel = (scheduledTime: string | null | undefined, now: Date)
   return `原定 ${formatScheduledClock(scheduled, now)}`;
 };
 
-/** 横幅的小标题：预览 / 再次提醒 / 错过的提醒 / 任务提醒 / 循环提醒。 */
+/** 横幅的小标题：预览 / 再次提醒 / 错过的提醒 / 任务提醒 / 循环提醒 / 家庭提醒。 */
 export const attentionEyebrow = (
   payload: Pick<AttentionPayload, "preview" | "repeat" | "reminderType" | "scheduledTime">,
   now: Date
 ): string => {
   if (payload.preview) return "效果预览";
   if (payload.reminderType === FOCUS_REMINDER_TYPE) return "专注";
-  const kind = payload.reminderType === "RECURRING" ? "循环提醒" : "任务提醒";
+  const kind = payload.reminderType === "FAMILY" ? "家庭提醒" : payload.reminderType === "RECURRING" ? "循环提醒" : "任务提醒";
   const missed = missedLabel(payload.scheduledTime, now);
   if (payload.repeat) return `${kind} · 还没有处理`;
   if (missed) return `错过的提醒 · ${missed}`;

@@ -173,7 +173,8 @@ export const computeStats = (input: {
   const bucketKey = (value: string) =>
     granularity === "week" ? dateKey(weekStart(new Date(`${value.slice(0, 10)}T00:00:00`))) : value.slice(0, 10);
 
-  const records = input.records.filter(record => inRange(record.triggerTime));
+  // 家庭日历的提醒（v3.2.27）是全家的事，不计入自己的统计。
+  const records = input.records.filter(record => record.type !== "FAMILY" && inRange(record.triggerTime));
   const counts = emptyCounts();
   const buckets = new Map<string, StatsBucket>(
     starts.map((date, index) => {

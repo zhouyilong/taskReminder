@@ -26,6 +26,7 @@
         <option value="all">全部</option>
         <option value="TASK">任务</option>
         <option value="RECURRING">循环</option>
+        <option value="FAMILY">家庭</option>
       </select>
       <button class="button secondary" @click="applyRecordFilter">应用过滤</button>
       <button class="button secondary" @click="clearRecordFilter">清除过滤</button>
@@ -89,8 +90,8 @@
                 />
               </td>
               <td class="col-desc cell-title" :title="recordDescription(record.description)">{{ recordDescription(record.description) }}</td>
-              <td class="col-type" :title="record.type === 'TASK' ? '任务' : '循环'">
-                <span class="chip" :class="record.type === 'TASK' ? 'is-task' : 'is-recurring'">{{ record.type === 'TASK' ? '任务' : '循环' }}</span>
+              <td class="col-type" :title="recordTypeLabel(record.type)">
+                <span class="chip" :class="`is-${record.type.toLowerCase()}`">{{ recordTypeLabel(record.type) }}</span>
               </td>
               <td class="col-datetime cell-time" :title="formatDateTime(record.triggerTime)">{{ formatDateTime(record.triggerTime) }}</td>
               <td class="col-datetime cell-time" :title="formatDateTime(record.closeTime)">
@@ -124,7 +125,7 @@ import ListBatchBar from "../components/ListBatchBar.vue";
 import Pagination from "../components/Pagination.vue";
 import { formatAction, formatDateTime, isLinuxPlatform, recordDescription } from "../format";
 import { VIEW_SHORTCUT_EVENT, type ShortcutAction } from "../keyboard";
-import { monthsAgoCutoff, recordsBefore } from "../records";
+import { monthsAgoCutoff, recordsBefore, recordTypeLabel } from "../records";
 import { matchesKeyword, parseQuery } from "../search";
 import { useAppData } from "../composables/useAppData";
 import { useDialogs } from "../composables/useDialogs";

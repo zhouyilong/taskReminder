@@ -62,9 +62,9 @@ test("工作台：常用、分类、搜索，打开子应用后在应用栏切�
   await openTab(app, "工作台");
   const view = app.locator(".workbench");
   // 本地模式：内置清单，推荐应用作为初始常用。
-  // v3.2.9 起内置清单多了推荐应用“物品管理”，v3.2.14 起多了“阅读成长”，v3.2.18 起多了“微盘”。
-  await expect(view.locator(".wb-fav-tile:not(.is-add)")).toHaveText(["微盘", "物品管理", "阅读成长", "工作日计算", "时间戳转换", "JSON 格式化", "二维码生成"]);
-  await expect(view.locator(".wb-card")).toHaveCount(9);
+  // v3.2.9 起内置清单多了推荐应用“物品管理”，v3.2.14 起多了“阅读成长”，v3.2.18 起多了“微盘”，v3.2.27 起多了“家庭日历”。
+  await expect(view.locator(".wb-fav-tile:not(.is-add)")).toHaveText(["家庭日历", "微盘", "物品管理", "阅读成长", "工作日计算", "时间戳转换", "JSON 格式化", "二维码生成"]);
+  await expect(view.locator(".wb-card")).toHaveCount(10);
 
   await view.getByRole("tab", { name: /开发工具/ }).click();
   await expect(view.locator(".wb-card-name")).toHaveText(["时间戳转换", "JSON 格式化", "密码生成"]);
@@ -112,16 +112,16 @@ test("工作台：星标加入常用、管理常用；后台下架后刷新目�
   await openTab(app, "工作台");
   const view = app.locator(".workbench");
   await view.getByRole("button", { name: "把 随机抽签 加入常用" }).click();
-  await expect(view.locator(".wb-fav-tile:not(.is-add)")).toHaveCount(8);
+  await expect(view.locator(".wb-fav-tile:not(.is-add)")).toHaveCount(9);
   // 本地模式只存本机，不调服务端。
   expect(await invokeCalls(app, "workbench_save_prefs")).toHaveLength(0);
 
   await view.getByRole("button", { name: "管理常用" }).click();
   const modal = app.locator(".modal", { hasText: "管理常用" });
-  await expect(modal).toContainText("已添加 8 / 16");
+  await expect(modal).toContainText("已添加 9 / 16");
   await modal.getByRole("button", { name: "移出常用" }).first().click();
   await modal.getByRole("button", { name: "确认" }).click();
-  await expect(view.locator(".wb-fav-tile:not(.is-add)")).toHaveText(["物品管理", "阅读成长", "工作日计算", "时间戳转换", "JSON 格式化", "二维码生成", "随机抽签"]);
+  await expect(view.locator(".wb-fav-tile:not(.is-add)")).toHaveText(["微盘", "物品管理", "阅读成长", "工作日计算", "时间戳转换", "JSON 格式化", "二维码生成", "随机抽签"]);
 
   // 后台下架随机抽签：收到 workbench-changed 后重新拉取目录。
   await app.evaluate(() => {
@@ -130,8 +130,8 @@ test("工作台：星标加入常用、管理常用；后台下架后刷新目�
     mock.workbench.catalog.apps = mock.workbench.catalog.apps.filter(item => item.key !== "random-pick");
     mock.emit("workbench-changed", { catalogVersion: 2 });
   });
-  await expect(view.locator(".wb-card")).toHaveCount(8);
-  await expect(view.locator(".wb-fav-tile:not(.is-add)")).toHaveCount(6);
+  await expect(view.locator(".wb-card")).toHaveCount(9);
+  await expect(view.locator(".wb-fav-tile:not(.is-add)")).toHaveCount(7);
 });
 
 test("工作台子应用：工作日计算与密码生成", async ({ app }) => {

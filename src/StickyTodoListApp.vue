@@ -1,14 +1,7 @@
 <template>
   <div class="sticky-note-item-root todo-sticky-root" :style="rootStyle">
     <article class="paper-note paper-note-window todo-sticky">
-      <div class="resize-edge resize-top" @mousedown.stop.prevent="startResize('North')"></div>
-      <div class="resize-edge resize-right" @mousedown.stop.prevent="startResize('East')"></div>
-      <div class="resize-edge resize-bottom" @mousedown.stop.prevent="startResize('South')"></div>
-      <div class="resize-edge resize-left" @mousedown.stop.prevent="startResize('West')"></div>
-      <div class="resize-edge resize-top-left" @mousedown.stop.prevent="startResize('NorthWest')"></div>
-      <div class="resize-edge resize-top-right" @mousedown.stop.prevent="startResize('NorthEast')"></div>
-      <div class="resize-edge resize-bottom-left" @mousedown.stop.prevent="startResize('SouthWest')"></div>
-      <div class="resize-edge resize-bottom-right" @mousedown.stop.prevent="startResize('SouthEast')"></div>
+      <StickyResizeEdges />
 
       <header
         class="paper-note-header todo-sticky-header"
@@ -55,16 +48,7 @@
             @mousedown.stop.prevent
             @click.stop="togglePin"
           >
-            <svg
-              viewBox="0 0 1024 1024"
-              aria-hidden="true"
-              class="pin-icon-pencil"
-            >
-              <path
-                d="M628.992 46.208a32 32 0 0 1 22.656 9.344l316.8 316.8a32 32 0 0 1 0 45.248c-30.72 30.72-68.608 37.632-96.192 37.632-11.328 0-21.44-1.152-29.44-2.496l-200.576 200.576a379.328 379.328 0 0 1 10.24 64.832c2.944 44.928-2.048 107.968-46.08 152a32 32 0 0 1-45.248 0l-181.056-180.992-203.648 203.648c-12.48 12.48-78.016 57.728-90.496 45.248-12.48-12.48 32.768-78.08 45.248-90.496l203.648-203.648-180.992-181.056a32 32 0 0 1 0-45.248c44.032-44.032 107.072-49.088 152-46.08a379.008 379.008 0 0 1 64.832 10.24l200.576-200.512a177.408 177.408 0 0 1-2.56-29.504c0-27.52 6.912-65.408 37.696-96.192a32 32 0 0 1 22.592-9.344z m7.808 135.168v-0.128 0.128z m0-0.128v0.128a32 32 0 0 1-7.808 32.64L402.752 440.192a32 32 0 0 1-32.704 7.68H369.92l-0.896-0.256a288.448 288.448 0 0 0-18.432-4.864 315.008 315.008 0 0 0-48.96-7.424c-27.008-1.792-53.504 0.512-75.2 9.6l352.64 352.576c9.024-21.76 11.328-48.192 9.536-75.2a315.136 315.136 0 0 0-12.288-67.456l-0.256-0.832v-0.064a32 32 0 0 1 7.68-32.768l226.304-226.24a32 32 0 0 1 34.048-7.36l6.144 1.408c5.568 1.088 13.312 2.176 22.016 2.176 7.296 0 14.72-0.704 21.952-2.56L635.328 129.792c-1.856 7.232-2.56 14.72-2.56 21.952a113.856 113.856 0 0 0 3.968 29.44z"
-                fill="currentColor"
-              ></path>
-            </svg>
+            <StickyPinIcon />
           </button>
           <button
             class="paper-note-action"
@@ -188,6 +172,63 @@
           <span>没有待办</span>
           <span class="todo-sticky-empty-hint">在下方输入后回车添加</span>
         </li>
+        <!-- 家庭待办（v3.2.27）：排在自己的待办后面，不能拖动、没有优先级与加急。 -->
+        <template v-if="showFamily">
+          <li
+            key="family-head"
+            class="todo-sticky-group"
+            title="家庭日历里与我有关的待办（右键可以隐藏）"
+            @contextmenu.prevent.stop="openFamilyMenu($event, null)"
+          >
+            <button
+              class="todo-sticky-group-toggle"
+              type="button"
+              :aria-expanded="!familyCollapsed"
+              @click="toggleFamilyCollapsed"
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true" stroke="currentColor" fill="none" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="9 6 15 12 9 18"></polyline>
+              </svg>
+              家庭
+              <span class="todo-sticky-count">{{ familyItems.length }} 项</span>
+            </button>
+            <button class="paper-note-action todo-sticky-group-add" type="button" title="新增家庭待办" aria-label="新增家庭待办" @click="addFamilyTodo">
+              <svg viewBox="0 0 24 24" aria-hidden="true" stroke="currentColor" fill="none" stroke-width="1.8" stroke-linecap="round">
+                <line x1="12" y1="5" x2="12" y2="19"></line>
+                <line x1="5" y1="12" x2="19" y2="12"></line>
+              </svg>
+            </button>
+          </li>
+          <li
+            v-for="item in familyCollapsed ? [] : familyItems"
+            :key="familyTodoKey(item)"
+            class="todo-sticky-row is-family"
+            :class="[`is-${familyStickyTone(item, now)}`, { 'is-checked': familyChecked.has(familyTodoKey(item)) }]"
+            :title="`${item.title}\n${item.who} · ${item.spaceName}\n双击打开便签`"
+            @dblclick="openFamilyNote(item)"
+            @contextmenu.prevent.stop="openFamilyMenu($event, item)"
+          >
+            <button
+              class="todo-sticky-check"
+              type="button"
+              role="checkbox"
+              :aria-checked="familyChecked.has(familyTodoKey(item))"
+              :aria-label="`完成：${item.title}`"
+              :title="familyOnline ? (familyChecked.has(familyTodoKey(item)) ? '撤销完成' : '标记完成') : '离线时不能完成'"
+              :disabled="!familyOnline"
+              @dblclick.stop
+              @click.stop="toggleFamily(item)"
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true" stroke="currentColor" fill="none" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="20 6 9 17 4 12"></polyline>
+              </svg>
+            </button>
+            <span class="todo-sticky-person" :class="`tone-${item.color}`" :title="item.who"></span>
+            <span class="todo-sticky-text">{{ item.title }}</span>
+            <span v-if="familyMultiple" class="todo-sticky-space">{{ item.spaceName }}</span>
+            <span v-if="item.date" class="todo-sticky-when">{{ familyStickyWhen(item, now) }}</span>
+          </li>
+        </template>
       </TransitionGroup>
 
       <footer class="paper-note-footer todo-sticky-footer">
@@ -242,6 +283,22 @@
           >移出便签集合</button>
         </template>
       </div>
+      <div
+        v-if="familyMenu.open"
+        ref="familyMenuRef"
+        class="todo-sticky-menu"
+        role="menu"
+        :style="{ left: `${familyMenu.x}px`, top: `${familyMenu.y}px` }"
+        @mousedown.stop
+        @contextmenu.prevent.stop
+      >
+        <template v-if="familyMenu.item">
+          <button class="todo-sticky-menu-item" type="button" role="menuitem" @click="runFamilyMenu(openFamilyNote)">打开便签</button>
+          <button class="todo-sticky-menu-item" type="button" role="menuitem" @click="runFamilyMenu(showInFamilyCalendar)">在家庭日历中查看</button>
+          <button class="todo-sticky-menu-item" type="button" role="menuitem" @click="runFamilyMenu(copyFamilyTitle)">复制标题</button>
+        </template>
+        <button v-else class="todo-sticky-menu-item" type="button" role="menuitem" title="之后可以在主界面“便签”页恢复" @click="hideFamily">隐藏家庭待办</button>
+      </div>
       <div v-if="message" class="todo-sticky-toast" :class="{ 'is-error': messageIsError }" role="status">{{ message }}</div>
     </article>
   </div>
@@ -250,13 +307,17 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { api } from "./api";
 import { copyText } from "./clipboard";
+import { useFamilyStickyTodos } from "./composables/useFamilyStickyTodos";
+import { familyStickyTone, familyStickyWhen, familyTodoKey } from "./familySticky";
 import { errorMessage } from "./format";
 import { safeStorage } from "./safeStorage";
 import { planReorder } from "./reorder";
-import { STICKY_COLOR_OPTIONS, resolveStickyColor, stickyColorClass, stickyDotClass as dotClass } from "./stickies";
+import StickyPinIcon from "./components/StickyPinIcon.vue";
+import StickyResizeEdges from "./components/StickyResizeEdges.vue";
+import { STICKY_COLOR_OPTIONS, resolveStickyColor, stickyDotClass as dotClass } from "./stickies";
+import { applyStickyColorClass, openFamilyCalendar, useStickyUi } from "./stickyWindow";
 import { STICKY_PRIORITY_CHOICES, priorityLabel } from "./tasks";
 import {
   dropIndexAt,
@@ -265,10 +326,8 @@ import {
   todoStickySummary,
   type TodoStickyItem
 } from "./todoSticky";
-import type { AppSettings, Task, TodoStickyState, UiStatePayload } from "./types";
-
-// @tauri-apps/api 未导出该类型，这里按 startResizeDragging 的参数定义同名联合类型。
-type ResizeDirection = "East" | "North" | "NorthEast" | "NorthWest" | "South" | "SouthEast" | "SouthWest" | "West";
+import type { Task, TodoStickyState } from "./types";
+import type { FamilyTodoCard } from "./workbench/apps/family/types";
 
 /** 清单的窗口标签（与后端 TODO_STICKY_LABEL 一致）：打开便签时后端据此把便签放在清单旁边。 */
 const TODO_STICKY_LABEL = "sticky-todo-list";
@@ -278,6 +337,7 @@ const COMPLETE_DELAY_MS = 900;
 const LEAVE_MS = 360;
 /** 指针移动超过这个距离才算拖动（否则是点击、双击）。 */
 const DRAG_THRESHOLD = 5;
+const FAMILY_COLLAPSED_KEY = "todoStickyFamilyCollapsed";
 /** 拖到列表上下边缘这个范围内时自动滚动。 */
 const AUTO_SCROLL_EDGE = 24;
 
@@ -296,36 +356,12 @@ const submitting = new Set<string>();
 const color = ref("");
 const colorMenuOpen = ref(false);
 const now = ref(new Date());
-const uiScale = ref(1);
-const stickyOpacity = ref(1);
+const { rootStyle, start: startUi, listenSafely } = useStickyUi();
 let messageTimer = 0;
 let clockTimer = 0;
-const unlisteners: UnlistenFn[] = [];
 
 const items = computed(() => todoStickyItems(tasks.value, now.value));
 const summary = computed(() => (loaded.value ? todoStickySummary(items.value) : "载入中…"));
-const rootStyle = computed(() => ({
-  width: "100%",
-  height: "100%",
-  "--sticky-ui-scale": `${uiScale.value}`,
-  opacity: stickyOpacity.value,
-}));
-
-const clamp = (value: number, min: number, max: number, fallback: number) =>
-  Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : fallback;
-
-const applyTheme = (light: boolean) => {
-  document.documentElement.classList.toggle("light-theme", light);
-  document.body.classList.toggle("light-theme", light);
-};
-
-const applyUiState = (payload: Partial<UiStatePayload> | null | undefined) => {
-  if (!payload) return;
-  if (payload.theme) applyTheme(payload.theme === "light");
-  if (payload.uiScale !== undefined) uiScale.value = clamp(Number(payload.uiScale), 0.8, 1.2, 1);
-  if (payload.stickyNoteOpacity !== undefined) stickyOpacity.value = clamp(Number(payload.stickyNoteOpacity), 0.3, 1, 1);
-};
-
 const showMessage = (text: string, isError = false) => {
   message.value = text;
   messageIsError.value = isError;
@@ -344,22 +380,87 @@ const loadTasks = async () => {
   }
 };
 
+const {
+  items: familyItems,
+  online: familyOnline,
+  multiple: familyMultiple,
+  checked: familyChecked,
+  load: loadFamily,
+  toggle: toggleFamily
+} = useFamilyStickyTodos(text => showMessage(text, true));
+const familyHidden = ref(false);
+const familyCollapsed = ref(safeStorage.getItem(FAMILY_COLLAPSED_KEY) === "1");
+const showFamily = computed(() => loaded.value && !familyHidden.value && familyItems.value.length > 0);
+
+const toggleFamilyCollapsed = () => {
+  familyCollapsed.value = !familyCollapsed.value;
+  safeStorage.setItem(FAMILY_COLLAPSED_KEY, familyCollapsed.value ? "1" : "0");
+};
+
+const openFamilyNote = async (item: FamilyTodoCard) => {
+  try {
+    await api.openFamilySticky(item.entryId, TODO_STICKY_LABEL);
+  } catch (error) {
+    showMessage(`打开便签失败：${errorMessage(error)}`, true);
+  }
+};
+
+const openFamily = async (target: Parameters<typeof openFamilyCalendar>[0]) => {
+  try {
+    await openFamilyCalendar(target);
+  } catch (error) {
+    showMessage(`打开家庭日历失败：${errorMessage(error)}`, true);
+  }
+};
+const showInFamilyCalendar = (item: FamilyTodoCard) =>
+  openFamily({
+    spaceId: item.spaceId,
+    page: "todos",
+    entryId: item.entryId,
+    occurrence: item.occurrence ?? undefined
+  });
+const addFamilyTodo = () => openFamily({ page: "todos", add: true });
+
+const copyFamilyTitle = async (item: FamilyTodoCard) => {
+  if (await copyText(item.title)) showMessage("已复制标题");
+  else showMessage("复制失败", true);
+};
+
+const familyMenu = reactive({ open: false, x: 0, y: 0, item: null as FamilyTodoCard | null });
+const familyMenuRef = ref<HTMLElement | null>(null);
+
+const openFamilyMenu = async (event: MouseEvent, item: FamilyTodoCard | null) => {
+  colorMenuOpen.value = false;
+  closeRowMenu();
+  Object.assign(familyMenu, { open: true, x: event.clientX, y: event.clientY, item });
+  await nextTick();
+  if (familyMenuRef.value) Object.assign(familyMenu, menuPosition(familyMenuRef.value, familyMenu));
+};
+
+const runFamilyMenu = (action: (item: FamilyTodoCard) => unknown) => {
+  const { item } = familyMenu;
+  familyMenu.open = false;
+  if (item) void action(item);
+};
+
+const hideFamily = async () => {
+  familyMenu.open = false;
+  try {
+    applyState(await api.setTodoStickyFamily(false));
+    showMessage("已隐藏，可在主界面“便签”页恢复");
+  } catch (error) {
+    showMessage(`隐藏失败：${errorMessage(error)}`, true);
+  }
+};
+
 const applyState = (state: TodoStickyState | null | undefined) => {
   if (!state) return;
   pinned.value = Boolean(state.pinned);
   color.value = state.color ?? "";
+  familyHidden.value = Boolean(state.hideFamily);
 };
 
-// 清单颜色（v2.2.5）：与便签相同，在 html/body 上加 sticky-color-<颜色> 覆盖纸面颜色令牌。
-const applyColorClass = (value: string) => {
-  for (const element of [document.documentElement, document.body]) {
-    for (const option of STICKY_COLOR_OPTIONS) {
-      element.classList.remove(`sticky-color-${option.value}`);
-    }
-    element.classList.add(stickyColorClass(value));
-  }
-};
-watch(color, value => applyColorClass(value), { immediate: true });
+watch(color, value => applyStickyColorClass(value), { immediate: true });
 
 const chooseColor = async (value: string) => {
   colorMenuOpen.value = false;
@@ -403,14 +504,6 @@ const focusInput = () => {
   inputRef.value?.focus();
 };
 
-const startResize = async (edge: ResizeDirection) => {
-  try {
-    await windowRef.startResizeDragging(edge);
-  } catch (error) {
-    console.error("[todo-sticky] 调整大小失败", error);
-  }
-};
-
 /**
  * 打开待办的便签；focus 为真时取得焦点并把光标放进正文（添加后补充内容）。
  * 便签总是放在清单旁边（v2.2.7，后端按右、左、下、上找有空间的一侧），清单锚定时便签也锚定。
@@ -440,6 +533,16 @@ const rowMenuRef = ref<HTMLElement | null>(null);
 
 const closeRowMenu = () => {
   rowMenu.item = null;
+  familyMenu.open = false;
+};
+
+/** 靠近窗口右边、下边时向左、向上展开，不超出窗口。 */
+const menuPosition = (menu: HTMLElement, at: { x: number; y: number }) => {
+  const margin = 4;
+  return {
+    x: Math.max(margin, Math.min(at.x, window.innerWidth - menu.offsetWidth - margin)),
+    y: Math.max(margin, Math.min(at.y, window.innerHeight - menu.offsetHeight - margin))
+  };
 };
 
 const openPriorityMenu = (event: MouseEvent, item: TodoStickyItem) => {
@@ -473,17 +576,13 @@ const openRowMenu = async (
   at: { x: number; y: number } = { x: event.clientX, y: event.clientY }
 ) => {
   colorMenuOpen.value = false;
+  familyMenu.open = false;
   rowMenu.item = item;
   rowMenu.mode = mode;
   rowMenu.x = at.x;
   rowMenu.y = at.y;
-  // 靠近窗口右边、下边时向左、向上展开，不超出窗口。
   await nextTick();
-  const menu = rowMenuRef.value;
-  if (!menu) return;
-  const margin = 4;
-  rowMenu.x = Math.max(margin, Math.min(at.x, window.innerWidth - menu.offsetWidth - margin));
-  rowMenu.y = Math.max(margin, Math.min(at.y, window.innerHeight - menu.offsetHeight - margin));
+  if (rowMenuRef.value) Object.assign(rowMenu, menuPosition(rowMenuRef.value, at));
 };
 
 const copyRowTitle = async () => {
@@ -519,7 +618,7 @@ const moveRowToNotes = async () => {
 };
 
 const handleMenuKeydown = (event: KeyboardEvent) => {
-  if (event.key === "Escape" && rowMenu.item) {
+  if (event.key === "Escape" && (rowMenu.item || familyMenu.open)) {
     event.preventDefault();
     closeRowMenu();
   }
@@ -596,7 +695,7 @@ const dropMarker = computed(() => {
 const listElement = () => document.querySelector<HTMLElement>(".todo-sticky-list");
 
 const rowRects = () =>
-  Array.from(listElement()?.querySelectorAll<HTMLElement>(".todo-sticky-row:not(.todo-row-leave-active)") ?? []).map(row => {
+  Array.from(listElement()?.querySelectorAll<HTMLElement>(".todo-sticky-row:not(.is-family):not(.todo-row-leave-active)") ?? []).map(row => {
     const rect = row.getBoundingClientRect();
     return { top: rect.top, height: rect.height };
   });
@@ -696,27 +795,16 @@ const submit = async () => {
   }
 };
 
-const listenSafely = async <T,>(event: string, handler: (payload: T) => void) => {
-  try {
-    unlisteners.push(await listen<T>(event, item => handler(item.payload)));
-  } catch (error) {
-    console.warn(`[todo-sticky] 监听 ${event} 失败`, error);
-  }
-};
-
 onMounted(async () => {
   window.addEventListener("mousedown", closeColorMenu);
   window.addEventListener("mousedown", closeRowMenu);
   window.addEventListener("keydown", handleMenuKeydown);
   window.addEventListener("blur", closeRowMenu);
   listElement()?.addEventListener("scroll", closeRowMenu, { passive: true });
-  applyTheme(safeStorage.getItem("appTheme") === "light");
-  applyUiState({
-    uiScale: Number(safeStorage.getItem("uiScale") ?? 1),
-    stickyNoteOpacity: Number(safeStorage.getItem("stickyNoteOpacity") ?? 1),
-  });
+  const uiReady = startUi();
   clockTimer = window.setInterval(() => {
     now.value = new Date();
+    void loadFamily();
   }, 30000);
   await loadTasks();
   try {
@@ -724,28 +812,15 @@ onMounted(async () => {
   } catch (error) {
     console.warn("[todo-sticky] 读取清单状态失败", error);
   }
-  try {
-    applyUiState(await api.getUiState());
-  } catch (error) {
-    console.warn("[todo-sticky] 读取界面状态失败", error);
-  }
-  try {
-    const settings = await api.getSettings();
-    applyUiState({ stickyNoteOpacity: settings.stickyNoteOpacity ?? 1 });
-  } catch (error) {
-    console.warn("[todo-sticky] 读取设置失败", error);
-  }
+  await loadFamily();
+  await uiReady;
   // 任何窗口改动数据（含同步合并）后都会广播 data-updated。
   await listenSafely("data-updated", () => void loadTasks());
+  await listenSafely("family-changed", () => void loadFamily());
   await listenSafely<TodoStickyState>("todo-sticky-changed", applyState);
-  await listenSafely<UiStatePayload>("ui-state-changed", applyUiState);
-  await listenSafely<AppSettings>("settings-updated", settings =>
-    applyUiState({ stickyNoteOpacity: settings.stickyNoteOpacity ?? 1 })
-  );
 });
 
 onBeforeUnmount(() => {
-  unlisteners.forEach(unlisten => unlisten());
   window.removeEventListener("mousedown", closeColorMenu);
   window.removeEventListener("mousedown", closeRowMenu);
   window.removeEventListener("keydown", handleMenuKeydown);
@@ -1207,6 +1282,77 @@ onBeforeUnmount(() => {
   color: var(--sticky-text-faint);
   font-size: calc(11px * var(--sticky-ui-scale));
   font-weight: 500;
+}
+
+/* 家庭待办（v3.2.27） */
+.todo-sticky-group {
+  position: relative;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: calc(6px * var(--sticky-ui-scale));
+  padding: calc(4px * var(--sticky-ui-scale)) calc(6px * var(--sticky-ui-scale)) 0;
+  border-top: 1px solid var(--sticky-divider);
+  user-select: none;
+}
+
+.todo-sticky-group-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(6px * var(--sticky-ui-scale));
+  height: calc(24px * var(--sticky-ui-scale));
+  padding: 0 calc(6px * var(--sticky-ui-scale)) 0 calc(2px * var(--sticky-ui-scale));
+  border: none;
+  border-radius: calc(6px * var(--sticky-ui-scale));
+  background: transparent;
+  color: var(--sticky-text-muted);
+  font: inherit;
+  font-size: calc(12px * var(--sticky-ui-scale));
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.todo-sticky-group-toggle:hover,
+.todo-sticky-group-toggle:focus-visible {
+  background: var(--sticky-control-hover);
+  color: var(--sticky-title);
+  outline: none;
+}
+
+.todo-sticky-group-toggle svg {
+  width: calc(12px * var(--sticky-ui-scale));
+  height: calc(12px * var(--sticky-ui-scale));
+  transition: transform 0.15s ease;
+}
+
+.todo-sticky-group-toggle[aria-expanded="true"] svg {
+  transform: rotate(90deg);
+}
+
+.todo-sticky-person {
+  flex-shrink: 0;
+  width: calc(8px * var(--sticky-ui-scale));
+  height: calc(8px * var(--sticky-ui-scale));
+  border-radius: 50%;
+  background: var(--tone);
+}
+
+.todo-sticky-space {
+  flex-shrink: 1;
+  min-width: calc(24px * var(--sticky-ui-scale));
+  max-width: calc(84px * var(--sticky-ui-scale));
+  margin-left: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--sticky-text-faint);
+  font-size: calc(11px * var(--sticky-ui-scale));
+}
+
+.todo-sticky-check:disabled {
+  cursor: default;
+  opacity: 0.5;
 }
 
 .todo-sticky-footer {

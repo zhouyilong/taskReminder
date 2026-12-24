@@ -150,11 +150,12 @@ const apiPaths = async (page: Page, cmd = "inventory_api") => (await invokeCalls
 /** 让启动后的等待与合并等待立即到点。 */
 const settle = (page: Page) => page.clock.fastForward(6000);
 
+/** 这里只验证物品与阅读；家庭日历的条目见 v3227.spec.ts。 */
 const openToday = async (page: Page, seed: Record<string, unknown> = { cloud: member }, script = "") => {
   // 固定在中午，避免 UTC 与本地日期不同。
   await page.clock.install({ time: new Date("2026-12-22T12:00:00") });
   await page.addInitScript({
-    content: `${seeded(seed)}\nif (!sessionStorage.getItem("e2e")) { localStorage.setItem("activeTab", "today"); sessionStorage.setItem("e2e", "1"); }\n${script}`
+    content: `${seeded({ family: { entries: [] }, ...seed })}\nif (!sessionStorage.getItem("e2e")) { localStorage.setItem("activeTab", "today"); sessionStorage.setItem("e2e", "1"); }\n${script}`
   });
   await page.goto("/");
   await expect(page.locator(".section-title")).toHaveText("今天");
