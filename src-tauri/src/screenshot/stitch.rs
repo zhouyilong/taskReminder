@@ -125,7 +125,7 @@ fn find_shift(prev: &Signature, next: &Signature, header: usize, footer: usize) 
                 );
             }
         }
-        (total >= enough).then(|| matched as f64 / total as f64)
+        (total >= enough).then_some(matched as f64 / total as f64)
     };
     let mut best: Option<(isize, f64)> = None;
     // 从小到大试：重复的内容（如空表格）取最近的一个位移。
