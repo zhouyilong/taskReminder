@@ -4,8 +4,15 @@
       <h1 class="inv-title">采购</h1>
       <span class="inv-faint">要买的东西家人一起看，买到后入库，自动加到物品里</span>
       <span class="inv-spacer"></span>
-      <button type="button" class="button secondary" :disabled="!pending.length" @click="sendNote">
-        <Ico :d="UI_ICONS.todo" :size="14" />发到便签
+      <button
+        v-if="familyTodo"
+        type="button"
+        class="button secondary"
+        :disabled="readonly || !sendable.length"
+        :title="sendable.length ? '合成一条家庭待办，家人都能看到' : toBuy.length ? '要买的东西都已经在家庭待办里' : ''"
+        @click="openSender(sendable.map(p => p.id))"
+      >
+        <Ico :d="UI_ICONS.todo" :size="14" />发到家庭待办
       </button>
       <button type="button" class="button" :disabled="readonly" @click="openPurchaseEditor(null)">
         <Ico :d="UI_ICONS.plus" :size="14" />添加采购
@@ -55,7 +62,7 @@
     <div class="inv-toolbar">
       <div class="segmented" role="radiogroup" aria-label="采购状态">
         <button type="button" role="radio" class="segmented-item" :class="{ active: ui.purchaseTab === 'pending' }" :aria-checked="ui.purchaseTab === 'pending'" @click="ui.purchaseTab = 'pending'">
-          待购买 {{ pending.length }}
+          待购买 {{ toBuy.length }}
         </button>
         <button type="button" role="radio" class="segmented-item" :class="{ active: ui.purchaseTab === 'received' }" :aria-checked="ui.purchaseTab === 'received'" @click="ui.purchaseTab = 'received'">
           已入库
@@ -81,13 +88,47 @@
     <div v-if="ui.purchaseTab === 'pending' && selection.length" class="inv-batch">
       <span>已选 {{ selection.length }} 项</span>
       <button type="button" class="button inv-sm" :disabled="readonly" @click="openReceiver(selection)">入库</button>
-      <button type="button" class="button secondary inv-sm" @click="sendNote">发到便签</button>
+      <button
+        v-if="familyTodo"
+        type="button"
+        class="button secondary inv-sm"
+        :disabled="readonly || !selectedSendable.length"
+        :title="selectedSendable.length ? '' : '已经在家庭待办里'"
+        @click="openSender(selectedSendable.map(p => p.id))"
+      >
+        发到家庭待办
+      </button>
       <button type="button" class="button ghost is-danger inv-sm" :disabled="readonly" @click="remove(selection)">删除</button>
       <span class="inv-spacer"></span>
       <button type="button" class="inv-link" @click="ui.purchaseSelection = []">取消选择</button>
     </div>
 
     <template v-if="ui.purchaseTab === 'pending'">
+      <section v-if="bought.length" class="inv-section">
+        <div class="inv-section-head">
+          <h2>已买到，待入库</h2>
+          <span class="chip is-success">{{ bought.length }}</span>
+          <span class="inv-spacer"></span>
+          <button type="button" class="button inv-sm" :disabled="readonly" @click="openReceiver(bought.map(p => p.id))">全部入库</button>
+        </div>
+        <div v-for="p in bought" :key="p.id" class="inv-buy-row">
+          <span class="inv-tile tone-green"><Ico :d="UI_ICONS.check" :size="16" /></span>
+          <button type="button" class="inv-buy-main" :title="`编辑 ${p.name}`" @click="openPurchaseEditor(p)">
+            <span class="inv-buy-name">
+              <strong>{{ p.name }}</strong>
+              <span class="inv-faint">×{{ formatQuantity(p.quantity) }}{{ p.unit }}</span>
+            </span>
+            <span class="inv-buy-tags">
+              <span class="inv-faint">{{ boughtText(p) }}</span>
+              <span v-if="p.channel" class="chip">{{ p.channel }}</span>
+              <span v-if="placeText(p)" class="inv-faint">→ {{ placeText(p) }}</span>
+            </span>
+          </button>
+          <button v-if="p.familyEntryId" type="button" class="chip is-family inv-chip-btn" title="打开这条家庭待办" @click="openFamilyTodo(p.familyEntryId)">家庭待办</button>
+          <button type="button" class="button ghost inv-sm" :aria-label="`没买到 ${p.name}`" title="恢复为待购买，之后可以重新发送" :disabled="readonly" @click="notBought(p)">没买到</button>
+          <button type="button" class="button inv-sm" :aria-label="`入库 ${p.name}`" :disabled="readonly" @click="openReceiver([p.id])">入库</button>
+        </div>
+      </section>
       <section v-for="group in groups" :key="group.key" class="inv-section">
         <div class="inv-section-head">
           <input
@@ -119,6 +160,7 @@
               <span v-if="p.note" class="inv-faint inv-ellipsis">{{ p.note }}</span>
             </span>
           </button>
+          <button v-if="p.familyEntryId" type="button" class="chip is-family inv-chip-btn" title="打开这条家庭待办" @click="openFamilyTodo(p.familyEntryId)">家庭待办</button>
           <span v-if="estimatedTotal(p) !== null" class="inv-buy-money">≈{{ moneyText(estimatedTotal(p)!) }}</span>
           <button v-if="p.link" type="button" class="button ghost inv-icon-btn" title="打开商品链接" aria-label="打开商品链接" @click="openLink(p.link)">
             <Ico :d="UI_ICONS.link" :size="15" />
@@ -185,7 +227,7 @@
 
 <script setup lang="ts">
 import { computed, ref } from "vue";
-import { inventory, openStickyNote } from "../../../sdk";
+import { inventory } from "../../../sdk";
 import { UI_ICONS } from "../icons";
 import { formatQuantity, newId, parseNameQuantity, quantityText, todayString, UNPLACED } from "../logic";
 import {
@@ -196,10 +238,10 @@ import {
   matchItem,
   moneyText,
   needByText,
-  purchaseNote,
   purchaseStats,
   quickDraft,
   receivedOf,
+  sendableOf,
   type PurchaseGroupBy
 } from "../purchase";
 import { errorText, useInventoryStore } from "../store";
@@ -210,9 +252,11 @@ import {
   derived,
   locationPath,
   openDetail,
+  openFamilyTodo,
   openMover,
   openPurchaseEditor,
   openReceiver,
+  openSender,
   ownerName,
   persistUi,
   run,
@@ -227,15 +271,21 @@ const today = todayString();
 const quick = ref("");
 
 const pending = derived.pendingPurchases;
+/** 还没买到的；已买到待入库的在最上面单独一组（v3.2.28）。 */
+const toBuy = derived.toBuy;
+const bought = derived.bought;
+const familyTodo = derived.familyTodoEnabled;
+const sendable = computed(() => sendableOf(toBuy.value));
+const selectedSendable = computed(() => sendable.value.filter(p => selection.value.includes(p.id)));
 const stats = computed(() => purchaseStats(store.purchases.value, today));
-const priced = computed(() => pending.value.filter(p => p.estPrice !== null).length);
-const late = computed(() => pending.value.filter(p => p.needBy && p.needBy < today).length);
-const autoCount = computed(() => pending.value.filter(p => p.source === "lowstock").length);
+const priced = computed(() => toBuy.value.filter(p => p.estPrice !== null).length);
+const late = computed(() => toBuy.value.filter(p => p.needBy && p.needBy < today).length);
+const autoCount = computed(() => toBuy.value.filter(p => p.source === "lowstock").length);
 const monthCount = computed(() => store.purchases.value.filter(p => p.status === "received" && p.purchaseDate?.startsWith(today.slice(0, 7))).length);
-const selection = computed(() => ui.purchaseSelection.filter(id => pending.value.some(p => p.id === id)));
+const selection = computed(() => ui.purchaseSelection.filter(id => toBuy.value.some(p => p.id === id)));
 
 const categoryOrder = (id: string | null) => (id ? (derived.categoriesById.value.get(id)?.sortOrder ?? 9998) : 9999);
-const groups = computed(() => groupPending(pending.value, ui.purchaseGroup, id => categoryName(id), categoryOrder));
+const groups = computed(() => groupPending(toBuy.value, ui.purchaseGroup, id => categoryName(id), categoryOrder));
 const months = computed(() => groupByMonth(store.purchases.value));
 const groupTotal = (list: InventoryPurchase[]) => list.reduce((sum, p) => sum + (estimatedTotal(p) ?? 0), 0);
 
@@ -332,24 +382,13 @@ const remove = async (ids: string[]) => {
   );
 };
 
-const sendNote = async () => {
-  const list = selection.value.length ? pending.value.filter(p => selection.value.includes(p.id)) : pending.value;
-  if (!list.length) return;
-  const note = purchaseNote(list, today, id => categoryName(id), categoryOrder);
-  try {
-    const result = await inventory.createTodo({
-      itemId: list.map(p => p.id).sort().join(",").slice(0, 400),
-      kind: "shopping",
-      date: today,
-      title: note.title,
-      content: note.content
-    });
-    toast(result.created ? `已发到便签（${list.length} 项）` : "今天已经发过同样的采购清单", "ok", {
-      label: "打开便签",
-      run: () => void openStickyNote(result.taskId)
-    });
-  } catch (error) {
-    toast(errorText(error), "error");
-  }
+/** 谁在什么时候买到的，如“小红 12/24 18:05 买到”。 */
+const boughtText = (p: InventoryPurchase) => {
+  const at = new Date(p.boughtAt ?? "");
+  const pad = (value: number) => String(value).padStart(2, "0");
+  const when = Number.isNaN(at.getTime()) ? "" : ` ${pad(at.getMonth() + 1)}/${pad(at.getDate())} ${pad(at.getHours())}:${pad(at.getMinutes())}`;
+  return `${p.boughtBy ? ownerName(p.boughtBy) : "家人"}${when} 买到`;
 };
+
+const notBought = (p: InventoryPurchase) => void run(() => store.markNotBought([p.id]), `“${p.name}”已恢复为待购买`);
 </script>

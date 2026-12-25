@@ -33,6 +33,7 @@ const MCP_INSTRUCTIONS: &str = "任务提醒（桌面应用）的待办、记事
 YYYY-MM-DDTHH:mm:ss。记事便签（isNote）不是待办，list_tasks 默认不列出。回答“今天 / 这周要做什么”用 get_agenda；新建前可用 list_labels 沿用已有标签和项目；\
 修改时带上读取到的 updatedAt 作为 expectedUpdatedAt；删除前先向用户确认（删除的内容进回收站，可恢复）。\
 开放了物品管理时（inventory_ 工具）：找东西用 inventory_find；要买的东西用 inventory_add_purchase 加入采购清单（已有物品补货传 itemId），\
+要让家人去买时用 inventory_send_purchases 合成一条家庭待办；\
 买到后用 inventory_receive_purchases 入库，结果里没有位置的物品问用户放哪再用 inventory_move_items 放好。\
 开放了家庭日历时（family_ 工具）：全家共用的日程和待办用 family_ 工具，只关用户自己的用原来的工具；修改或删除重复的家庭内容前，\
 先问清是这一次还是全部；这些改动全家都能看到，并会提醒到别人。";
@@ -685,18 +686,20 @@ async fn inventory_update_purchase(
     .await
 }
 
-/// `POST …/purchases/receive` 与 `POST …/purchases/delete`（与 `…/purchases/{id}` 共用一条路由）。
+/// `POST …/purchases/receive`、`…/purchases/delete` 与 `…/purchases/family-todo`（v3.2.28；与 `…/purchases/{id}` 共用一条路由）。
 async fn inventory_purchase_action(
     State(ctx): State<HttpContext>,
     Path((space, action)): Path<(String, String)>,
+    headers: HeaderMap,
     body: Bytes,
 ) -> Response {
     let tool = match action.as_str() {
         "receive" => "inventory_receive_purchases",
         "delete" => "inventory_delete_purchases",
+        "family-todo" => "inventory_send_purchases",
         _ => return not_found().await,
     };
-    let args = match parse_body(&body) {
+    let args = match body_args(&headers, &body) {
         Ok(args) => args,
         Err(response) => return response,
     };

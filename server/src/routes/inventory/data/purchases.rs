@@ -20,18 +20,22 @@ use task_reminder_core::inventory::{
 use task_reminder_core::presence::Presence;
 use uuid::Uuid;
 
+use super::family_todo::{linked_before, sync_linked};
 use super::{
     existing_space_of, fetch_items_by_ids, insert_item, normalize_ids, notify_data, now_utc,
     opt_date, parse_date, presence_date, presence_id, push_in_list, qty, update_item_row,
     InventoryUser, WriteCtx,
 };
 use crate::error::{ServerError, ServerResult};
+use crate::routes::family::purchases::{begin_linked, notify_todos};
 use crate::routes::inventory::{bad, format_date, format_time};
 use crate::state::AppState;
 
 pub(crate) const PURCHASE_COLUMNS: &str = "id, item_id, name, category_id, quantity, unit, est_price, channel, link,
      location_id, assignee_user_id, need_by, note, source, status, received_quantity, paid_amount, purchase_date,
-     received_at, received_by, received_item_id, seq, created_by, updated_by, created_at, updated_at, deleted_at";
+     received_at, received_by, received_item_id, bought_at, bought_by,
+     (SELECT fe.id FROM family_entries fe
+      WHERE fe.id = inventory_purchases.family_entry_id AND fe.deleted_at IS NULL) AS family_entry_id, seq, created_by, updated_by, created_at, updated_at, deleted_at";
 
 pub(crate) fn purchase_from_row(row: &MySqlRow) -> ServerResult<InventoryPurchase> {
     Ok(InventoryPurchase {
@@ -58,6 +62,11 @@ pub(crate) fn purchase_from_row(row: &MySqlRow) -> ServerResult<InventoryPurchas
             .map(format_time),
         received_by: row.try_get("received_by")?,
         received_item_id: row.try_get("received_item_id")?,
+        family_entry_id: row.try_get("family_entry_id")?,
+        bought_at: row
+            .try_get::<Option<NaiveDateTime>, _>("bought_at")?
+            .map(format_time),
+        bought_by: row.try_get("bought_by")?,
         seq: row.try_get("seq")?,
         created_by: row.try_get("created_by")?,
         updated_by: row.try_get("updated_by")?,
@@ -239,6 +248,9 @@ fn purchase_from_input(input: &PurchaseInput, actor: &str) -> ServerResult<Inven
         received_at: None,
         received_by: None,
         received_item_id: None,
+        family_entry_id: None,
+        bought_at: None,
+        bought_by: None,
         seq: 0,
         created_by: Some(actor.to_string()),
         updated_by: Some(actor.to_string()),
@@ -415,6 +427,9 @@ pub(super) async fn auto_restock(
         received_at: None,
         received_by: None,
         received_item_id: None,
+        family_entry_id: None,
+        bought_at: None,
+        bought_by: None,
         seq: ctx.seq,
         created_by: Some(ctx.actor_id.clone()),
         updated_by: Some(ctx.actor_id.clone()),
@@ -549,7 +564,7 @@ pub async fn update_purchase(
     Path((space_id, purchase_id)): Path<(String, String)>,
     Json(patch): Json<PurchasePatch>,
 ) -> ServerResult<Json<InventoryMutation>> {
-    let mut tx = state.pool.begin().await?;
+    let (mut tx, board_seq) = begin_linked(&state, &space_id).await?;
     let ctx = WriteCtx::begin(&mut tx, &auth.user_id, &space_id).await?;
     let current = fetch_purchases_by_ids(&mut tx, &space_id, std::slice::from_ref(&purchase_id))
         .await?
@@ -587,6 +602,7 @@ pub async fn update_purchase(
             next.assignee_user_id = check.assignee_user_id;
         }
     }
+    let linked = linked_before(&mut tx, &space_id, std::slice::from_ref(&current)).await?;
     update_purchase_row(&mut tx, &space_id, &next, ctx.seq, &auth.user_id).await?;
     ctx.activity(
         &mut tx,
@@ -598,8 +614,10 @@ pub async fn update_purchase(
     )
     .await?;
     let purchases = fetch_purchases_by_ids(&mut tx, &space_id, &[purchase_id]).await?;
+    let (tx, todo_seq) = sync_linked(tx, board_seq, &auth.user_id, &space_id, linked).await?;
     tx.commit().await?;
     notify_data(&state, &space_id, ctx.seq).await;
+    notify_todos(&state, &space_id, todo_seq).await;
     Ok(Json(InventoryMutation {
         seq: ctx.seq,
         purchases,
@@ -615,13 +633,14 @@ pub async fn delete_purchases(
     Json(body): Json<IdsRequest>,
 ) -> ServerResult<Json<InventoryMutation>> {
     let ids = normalize_ids(&body.ids, MAX_BATCH_ITEMS)?;
-    let mut tx = state.pool.begin().await?;
+    let (mut tx, board_seq) = begin_linked(&state, &space_id).await?;
     let ctx = WriteCtx::begin(&mut tx, &auth.user_id, &space_id).await?;
     let purchases: Vec<InventoryPurchase> = fetch_purchases_by_ids(&mut tx, &space_id, &ids)
         .await?
         .into_iter()
         .filter(|p| p.deleted_at.is_none())
         .collect();
+    let linked = linked_before(&mut tx, &space_id, &purchases).await?;
     let now = now_utc();
     for purchase in &purchases {
         sqlx::query(
@@ -653,8 +672,10 @@ pub async fn delete_purchases(
     }
     let changed: Vec<String> = purchases.into_iter().map(|p| p.id).collect();
     let purchases = fetch_purchases_by_ids(&mut tx, &space_id, &changed).await?;
+    let (tx, todo_seq) = sync_linked(tx, board_seq, &auth.user_id, &space_id, linked).await?;
     tx.commit().await?;
     notify_data(&state, &space_id, ctx.seq).await;
+    notify_todos(&state, &space_id, todo_seq).await;
     Ok(Json(InventoryMutation {
         seq: ctx.seq,
         purchases,
@@ -693,9 +714,10 @@ pub async fn receive_purchases(
         Some(date) => date,
         None => business_today(&state),
     };
-    let mut tx = state.pool.begin().await?;
+    let (mut tx, board_seq) = begin_linked(&state, &space_id).await?;
     let ctx = WriteCtx::begin(&mut tx, &auth.user_id, &space_id).await?;
     let purchases = fetch_purchases_by_ids(&mut tx, &space_id, &ids).await?;
+    let linked = linked_before(&mut tx, &space_id, &purchases).await?;
     let now = now_utc();
     let mut item_ids: Vec<String> = Vec::new();
     let mut changed: Vec<String> = Vec::new();
@@ -871,8 +893,10 @@ pub async fn receive_purchases(
     }
     let items = fetch_items_by_ids(&mut tx, &space_id, &item_ids).await?;
     let purchases = fetch_purchases_by_ids(&mut tx, &space_id, &changed).await?;
+    let (tx, todo_seq) = sync_linked(tx, board_seq, &auth.user_id, &space_id, linked).await?;
     tx.commit().await?;
     notify_data(&state, &space_id, ctx.seq).await;
+    notify_todos(&state, &space_id, todo_seq).await;
     Ok(Json(InventoryMutation {
         seq: ctx.seq,
         items,

@@ -57,6 +57,7 @@ const TOOL_LABELS: Record<string, string> = {
   inventory_list_purchases: "物品：采购清单",
   inventory_add_purchase: "物品：加入采购",
   inventory_update_purchase: "物品：修改采购",
+  inventory_send_purchases: "物品：采购发到家庭待办",
   inventory_receive_purchases: "物品：采购入库",
   inventory_delete_purchases: "物品：删除采购",
   reading_list_readers: "阅读：查看读者",

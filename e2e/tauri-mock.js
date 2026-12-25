@@ -125,7 +125,7 @@
     // 网络代理（v3.2.5）。
     network: { proxyMode: "none", effectiveProxy: null, serverUrl: "https://cloud.example.test", ...(seed.network ?? {}) },
     updater: {
-      revision: 0, phase: "idle", release: null, currentVersion: "3.2.27",
+      revision: 0, phase: "idle", release: null, currentVersion: "3.2.28",
       serverUrl: "https://updates.example.test", secureTransport: true, platformSupported: true,
       lastCheckAt: null, downloadedBytes: 0, error: null, ...(seed.updater ?? {})
     },
@@ -714,7 +714,7 @@
       items: [],
       activities: [],
       purchases: [],
-      features: ["inventory.core", "inventory.purchase"],
+      features: ["inventory.core", "inventory.purchase", "inventory.purchase_family"],
       files: new Map(),
       todos: []
     };
@@ -755,7 +755,7 @@
         id: id("buy"), spaceId, itemId: null, name, categoryId: null, quantity: 1, unit: "", estPrice: null, channel: "",
         link: "", locationId: null, assigneeUserId: null, needBy: null, note: "", source: "manual", status: "pending",
         receivedQuantity: null, paidAmount: null, purchaseDate: null, receivedAt: null, receivedBy: null, receivedItemId: null,
-        seq: 1, createdBy: "u-me", updatedBy: "u-me", createdAt: iso(-1), updatedAt: iso(-1), deletedAt: null, purgedAt: null,
+        familyEntryId: null, boughtAt: null, boughtBy: null, seq: 1, createdBy: "u-me", updatedBy: "u-me", createdAt: iso(-1), updatedAt: iso(-1), deletedAt: null, purgedAt: null,
         ...patch
       };
       db.purchases.push(row);
@@ -1098,6 +1098,29 @@
         rows.forEach(row => Object.assign(row, { deletedAt: iso(0), purgedAt: iso(0), seq: v }));
         return mutation(v, { purchases: rows });
       }
+      // 发到家庭待办与没买到（v3.2.28）；待办勾完成后由下面的 `familyDone` 标为已买到。
+      if (sub === "purchases/family-todo") {
+        const rows = db.purchases.filter(
+          p => p.spaceId === s && body.ids.includes(p.id) && !p.deletedAt && p.status === "pending" && !p.boughtAt && !p.familyEntryId
+        );
+        if (!rows.length) return fail(400, "选中的东西已买到，或已经在家庭待办里");
+        const names = rows.slice(0, 3).map(p => p.name).join("、");
+        family.addTodo({
+          id: body.id, title: `采购：${names}${rows.length > 3 ? ` 等 ${rows.length} 项` : ""}`,
+          note: rows.map(p => `- [ ] ${p.name} ×${p.quantity}${p.unit}`).join("\n"),
+          startDate: body.startDate, startTime: body.startTime, userIds: body.userIds
+        });
+        const v = nextSeq(space);
+        rows.forEach(row => Object.assign(row, { familyEntryId: body.id, seq: v, updatedAt: iso(0) }));
+        log(s, "purchase.family", "purchase", body.id, `采购：${names}`, `${rows.length} 项发到家庭待办`);
+        return mutation(v, { purchases: rows });
+      }
+      if (sub === "purchases/not-bought") {
+        const v = nextSeq(space);
+        const rows = db.purchases.filter(p => p.spaceId === s && body.ids.includes(p.id) && p.status === "pending" && p.boughtAt);
+        rows.forEach(row => Object.assign(row, { familyEntryId: null, boughtAt: null, boughtBy: null, seq: v, updatedAt: iso(0) }));
+        return mutation(v, { purchases: rows });
+      }
       if (sub === "purchases/receive") {
         const v = nextSeq(space);
         const date = body.purchaseDate ?? day(0);
@@ -1167,6 +1190,15 @@
         if (db.offline) throw new Error("网络请求失败");
         // 与真实 invoke 一样按 JSON 传参（请求体里可能是 Vue 的响应式对象）。
         return handle(method, path, JSON.parse(JSON.stringify(body ?? {})));
+      },
+      /** 家庭待办勾完成 / 取消完成（v3.2.28）：清单里还没入库的标为已买到 / 恢复待购买。 */
+      familyDone: (entryId, done, userId) => {
+        const rows = db.purchases.filter(p => p.familyEntryId === entryId && p.status === "pending" && !p.deletedAt);
+        if (!rows.length) return;
+        const space = liveSpace(rows[0].spaceId);
+        const v = nextSeq(space);
+        rows.forEach(row => Object.assign(row, { boughtAt: done ? iso(0) : null, boughtBy: done ? userId : null, seq: v }));
+        emit("inventory-changed", { spaceId: space.id, seq: v, kind: "data" });
       },
       emitChange: (spaceId, kind = "data") => emit("inventory-changed", { spaceId, seq: (liveSpace(spaceId)?.seq ?? 0) + 1, kind })
     };
@@ -1372,6 +1404,7 @@
       let row = db.completions.find(value => value.entryId === item.id && value.occurrence === body.occurrence);
       if (!row) db.completions.push((row = { entryId: item.id, occurrence: body.occurrence, doneBy: null, doneAt: null, seq: db.seq }));
       Object.assign(row, body.done ? { doneBy: "p-me", doneAt: iso() } : { doneBy: null, doneAt: null });
+      inventory.familyDone(item.id, body.done, "u-me");
       act(body.done ? "entry.complete" : "entry.reopen", item, body.done ? "完成了" : "取消了完成");
       return commit({ completions: [row] });
     };
@@ -1414,6 +1447,16 @@
     };
     return {
       db, status, state: stateOf, occurrences, api, day, notes, stickies,
+      /** 由采购生成的待办（v3.2.28）。 */
+      addTodo: ({ userIds, ...todo }) => {
+        const added = entry(todo.id, "todo", todo.title, {
+          ...todo, people: db.people.filter(p => userIds.includes(p.userId)).map(p => p.id), createdBy: "p-me", updatedBy: "p-me", createdAt: iso(), updatedAt: iso()
+        });
+        db.entries.push(added);
+        act("entry.create", added, "从采购清单添加了待办");
+        db.seq += 1;
+        emit("family-changed", spaceId);
+      },
       setMuted: (id, muted) => (db.muted = muted ? [...new Set([...db.muted, id])] : db.muted.filter(item => item !== id)),
       /** 模拟别人的改动：改完 `db` 后调用。 */
       changed: () => {
@@ -2044,7 +2087,7 @@
     }),
     cloud_test_connection: () => ({
       status: "ok",
-      version: "3.2.27",
+      version: "3.2.28",
       schemaVersion: "3.0.0",
       syncFeatures: ["task.reminderOffsets", "recurring.repeatOptions", "time.sessions", "task.note"],
       authFeatures: ["auth.qr"]
@@ -2354,7 +2397,7 @@
     list_backups: () => ({ backups: [], dir: "" }),
     create_backup_now: () => null,
     open_backup_dir: () => null,
-    "plugin:app|version": () => "3.2.27",
+    "plugin:app|version": () => "3.2.28",
     "plugin:app|name": () => "任务提醒",
     "plugin:event|listen": ({ event, handler }) => {
       const list = listeners.get(event) ?? [];
@@ -2383,7 +2426,7 @@
     admin_list_releases: () => state.releases,
     admin_pick_release_file: () => ({
       path: "/mock/任务提醒_3.2.5_x64_zh-CN.msi",
-      fileName: "任务提醒_3.2.27_x64_zh-CN.msi", fileSize: 2048, guessedVersion: "3.2.27"
+      fileName: "任务提醒_3.2.28_x64_zh-CN.msi", fileSize: 2048, guessedVersion: "3.2.28"
     }),
     admin_upload_release: ({ upload }) => {
       const release = {

@@ -395,12 +395,6 @@ export const todoTitle = (entry: ReminderEntry) => {
   }
 };
 
-/** 购物清单便签：标题 + 带复选框的 Markdown 正文。 */
-export const shoppingList = (items: InventoryItem[], today: string) => ({
-  title: `[物品] 购物清单（${today.slice(5).replace("-", "/")}）`,
-  content: items.map(item => `- [ ] ${item.name}${item.unit ? `（${item.unit}）` : ""}`).join("\n")
-});
-
 // ---------- 导出 ----------
 
 const csvCell = (value: unknown) => {

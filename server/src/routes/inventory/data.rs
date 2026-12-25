@@ -1,7 +1,10 @@
 //! 物品数据：快照与增量、位置、分类、物品（增改删、批量、回收站、跨空间移动）、采购（v3.2.24）与动态。
 
+mod family_todo;
 mod purchases;
 
+pub(crate) use family_todo::{family_todo_changed, notify_family_todo, FamilyTodoChange};
+pub use family_todo::{mark_not_bought, send_to_family};
 use purchases::{auto_restock, changed_purchases, fetch_purchases_by_ids, snapshot_purchases};
 pub use purchases::{create_purchase, delete_purchases, receive_purchases, update_purchase};
 

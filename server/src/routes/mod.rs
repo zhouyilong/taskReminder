@@ -337,6 +337,14 @@ pub fn build_router(state: AppState) -> Router {
             post(inventory::receive_purchases),
         )
         .route(
+            "/inventory/spaces/{id}/purchases/family-todo",
+            post(inventory::send_to_family),
+        )
+        .route(
+            "/inventory/spaces/{id}/purchases/not-bought",
+            post(inventory::mark_not_bought),
+        )
+        .route(
             "/inventory/spaces/{id}/purchases/{purchase}",
             patch(inventory::update_purchase),
         )

@@ -262,8 +262,8 @@ export const lunarPreference = {
 /** 当前是否浅色主题（Markdown 编辑器需要）。 */
 export const isLightTheme = useUiPrefs().isLightTheme;
 
-/** 在独立窗口打开另一个应用（本应用可能就在独立窗口里，不能依赖主窗口的标签）。 */
-export const openAppWindow = (key: string) => useWorkbench().openStandalone(key);
+/** 在独立窗口打开另一个应用（本应用可能就在独立窗口里，不能依赖主窗口的标签）；`target` 为要到达的位置。 */
+export const openAppWindow = (key: string, target?: WorkbenchTarget) => useWorkbench().openStandalone(key, target);
 
 /** 打开（并聚焦）某条待办的便签。 */
 export const openStickyNote = (taskId: string) => api.openStickyNote({ taskId, focus: true });

@@ -93,9 +93,8 @@ test("添加物品：名称 ×数量 与连续添加", async ({ page }) => {
   await expect(view.locator(".inv-card-name strong", { hasText: "5 号电池" })).toBeVisible();
 });
 
-test("提醒中心：加入待办与生成购物清单", async ({ page }) => {
-  // 不支持采购的服务端（v3.2.24 之前）仍是“生成购物清单”。
-  const view = await openInventory(page, { ...CLOUD_SEED, inventory: { features: ["inventory.core"] } });
+test("提醒中心：加入待办与归还", async ({ page }) => {
+  const view = await openInventory(page);
   await view.locator(".inv-nav-item", { hasText: "提醒" }).click();
   const expired = view.locator(".inv-section", { hasText: "已过期" });
   await expect(expired.locator(".inv-reminder")).toContainText("布洛芬缓释胶囊");
@@ -105,11 +104,6 @@ test("提醒中心：加入待办与生成购物清单", async ({ page }) => {
   expect(todos.at(-1)!.args).toMatchObject({ kind: "expire", title: "[物品] 布洛芬缓释胶囊 已过期" });
   await expect(expired.getByRole("button", { name: "已在待办" })).toBeVisible();
   await expect(view.locator(".inv-toast")).toContainText("已加入待办");
-
-  const low = view.locator(".inv-section", { hasText: "库存不足" });
-  await low.getByRole("button", { name: /生成购物清单/ }).click();
-  const list = await invokeCalls(page, "inventory_create_todo");
-  expect(list.at(-1)!.args).toMatchObject({ kind: "shopping", content: "- [ ] 抽纸（包）" });
 
   // 借出：已归还。
   const lent = view.locator(".inv-section", { hasText: "借出未还" });

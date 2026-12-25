@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  boughtOf,
   defaultReceiveLocation,
+  defaultTodoDate,
+  defaultTodoUsers,
   estimatedTotal,
   groupByMonth,
   groupPending,
@@ -8,10 +11,12 @@ import {
   matchItem,
   needByText,
   pendingItemIds,
-  purchaseNote,
+  purchaseNames,
   purchaseStats,
   quickDraft,
   restockCandidates,
+  sendableOf,
+  toBuyOf,
   unitPrice
 } from "./purchase";
 import type { InventoryItem, InventoryPurchase } from "./types";
@@ -169,19 +174,36 @@ describe("采购（v3.2.24）", () => {
     expect(needByText("2026-12-25", "2026-12-18")?.text).toBe("12/25 前");
   });
 
-  it("采购清单便签按分类分组", () => {
-    const note = purchaseNote(
-      [
-        purchase("a", { name: "牛奶", quantity: 2, unit: "盒", categoryId: "food", channel: "盒马" }),
-        purchase("b", { name: "纸巾", quantity: 1, unit: "提", categoryId: "daily" })
-      ],
-      "2026-12-18",
-      categoryName,
-      categoryOrder
-    );
-    expect(note.title).toBe("[物品] 采购清单（12/18）");
-    expect(note.content).toBe("**食品饮料**\n- [ ] 牛奶 ×2盒（盒马）\n\n**日用品**\n- [ ] 纸巾 ×1提");
-    const single = purchaseNote([purchase("a", { name: "牛奶", quantity: 2, unit: "盒" })], "2026-12-18", categoryName, categoryOrder);
-    expect(single.content).toBe("- [ ] 牛奶 ×2盒");
+  it("已买到待入库的不算待购买，按买到的先后排（v3.2.28）", () => {
+    const list = [
+      purchase("a", { estPrice: 10, boughtAt: "2026-12-18T10:00:00Z", familyEntryId: "e" }),
+      purchase("bb", { estPrice: 5, boughtAt: "2026-12-18T09:00:00Z" }),
+      purchase("ccc", { estPrice: 3 }),
+      purchase("d", { status: "received", boughtAt: "2026-12-18T08:00:00Z" })
+    ];
+    expect(toBuyOf(list).map(p => p.id)).toEqual(["ccc"]);
+    expect(boughtOf(list).map(p => p.id)).toEqual(["bb", "a"]);
+    expect(purchaseStats(list, "2026-12-18")).toEqual({ pending: 1, estimated: 3, monthSpent: 0 });
+    // 旧服务端没有这些字段。
+    expect(toBuyOf([purchase("x")])).toHaveLength(1);
+  });
+
+  it("发到家庭待办：能发的、默认日期与谁去买（v3.2.28）", () => {
+    const list = [
+      purchase("a", { needBy: "2026-12-10" }),
+      purchase("b", { needBy: "2026-12-25", assigneeUserId: "u2" }),
+      purchase("c", { needBy: "2026-12-20", assigneeUserId: "u1" }),
+      purchase("d", { familyEntryId: "e" }),
+      purchase("e", { boughtAt: "2026-12-18T10:00:00Z" })
+    ];
+    expect(sendableOf(list).map(p => p.id)).toEqual(["a", "b", "c"]);
+    expect(defaultTodoDate(sendableOf(list), "2026-12-18")).toBe("2026-12-20");
+    expect(defaultTodoDate([list[0]], "2026-12-18")).toBe("");
+    // 有一项没指定人：谁都可以；已退出家庭的人不带上。
+    expect(defaultTodoUsers(sendableOf(list), ["u1", "u2"])).toEqual([]);
+    expect(defaultTodoUsers([list[1], list[2]], ["u1", "u2"])).toEqual(["u1", "u2"]);
+    expect(defaultTodoUsers([list[1], list[2]], ["u1"])).toEqual(["u1"]);
+    expect(purchaseNames(list)).toBe("a、b、c 等 5 项");
+    expect(purchaseNames(list.slice(0, 2))).toBe("a、b");
   });
 });

@@ -15,6 +15,7 @@ use task_reminder_core::protocol::{AdminCreateUserRequest, HealthResponse};
 
 use super::*;
 
+mod family_todo;
 mod purchase;
 
 const BOUNDARY: &str = "inventory-test-boundary";

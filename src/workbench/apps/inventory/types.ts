@@ -141,6 +141,11 @@ export interface InventoryPurchase {
   receivedAt: string | null;
   receivedBy: string | null;
   receivedItemId: string | null;
+  /** 所在的家庭待办（v3.2.28）；待办删除后为空。旧服务端没有这三个字段。 */
+  familyEntryId?: string | null;
+  /** 家庭待办勾完成的时间与账号：已买到、待入库（状态仍是待购买）。 */
+  boughtAt?: string | null;
+  boughtBy?: string | null;
   seq: number;
   createdBy: string | null;
   updatedBy: string | null;
@@ -170,6 +175,16 @@ export type PurchaseDraft = Partial<
     | "purchaseDate"
   >
 >;
+
+/** 发到家庭待办（v3.2.28）：`id` 为新待办的 ID，重复提交返回已有结果。 */
+export interface PurchaseFamilyTodo {
+  id: string;
+  ids: string[];
+  startDate: string | null;
+  startTime: string | null;
+  /** 谁去买（账号 ID），空为谁都可以。 */
+  userIds: string[];
+}
 
 /** 入库的一项：`locationId` 省略为默认位置，`null` 为未放置。 */
 export interface ReceiveEntry {
@@ -263,4 +278,4 @@ export interface InventoryTodoResult {
 export type ItemDraft = Partial<Omit<InventoryItem, "seq" | "createdBy" | "updatedBy" | "createdAt" | "updatedAt" | "deletedAt">>;
 
 /** 生成待办的类型（与后端 `TODO_KINDS` 一致）。 */
-export type TodoKind = "expire" | "warranty" | "lent" | "lowstock" | "shopping";
+export type TodoKind = "expire" | "warranty" | "lent" | "lowstock";

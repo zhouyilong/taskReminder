@@ -159,19 +159,6 @@ test("提醒页与物品详情：已在采购清单、加入采购", async ({ pa
   await expect(detail.locator(".inv-buy-mini").first()).toContainText("¥36");
 });
 
-test("发到便签：按分类生成采购清单", async ({ page }) => {
-  const view = await openPurchases(page);
-  await view.locator(".inv-pane-head").getByRole("button", { name: "发到便签" }).click();
-  const todos = await invokeCalls(page, "inventory_create_todo");
-  const md = today().slice(5).replace("-", "/");
-  expect(todos.at(-1)!.args).toMatchObject({
-    kind: "shopping",
-    title: `[物品] 采购清单（${md}）`,
-    content: "- [ ] 洗衣液 ×1瓶（京东）\n- [ ] 抽纸 ×3包"
-  });
-  await expect(view.locator(".inv-toast")).toContainText("已发到便签（2 项）");
-});
-
 test("编辑采购：已入库的只能改实付等字段；不支持采购的服务端不显示入口", async ({ page }) => {
   const view = await openPurchases(page);
   await view.getByRole("radio", { name: "已入库" }).click();
@@ -185,12 +172,15 @@ test("编辑采购：已入库的只能改实付等字段；不支持采购的�
   expect(patches.at(-1)!.body).toEqual({ paidAmount: 33 });
 });
 
-test("旧服务端：没有采购入口，提醒页仍是生成购物清单", async ({ page }) => {
+test("旧服务端：没有采购入口，提醒页只能看库存不足", async ({ page }) => {
   const view = await openInventory(page, { ...CLOUD_SEED, inventory: { features: ["inventory.core"] } });
   await expect(view.locator(".inv-nav-item", { hasText: "采购" })).toHaveCount(0);
   await view.locator(".inv-nav-item", { hasText: "概览" }).click();
   await expect(view.locator(".inv-stat", { hasText: "位置" })).toBeVisible();
   await expect(view.locator(".inv-stat", { hasText: "待采购" })).toHaveCount(0);
   await view.locator(".inv-nav-item", { hasText: "提醒" }).click();
-  await expect(view.locator(".inv-section", { hasText: "库存不足" }).getByRole("button", { name: /生成购物清单/ })).toBeVisible();
+  const low = view.locator(".inv-section", { hasText: "库存不足" });
+  await expect(low.locator(".inv-reminder")).toContainText("抽纸");
+  await expect(low.getByRole("checkbox")).toHaveCount(0);
+  await expect(low.getByRole("button", { name: /清单/ })).toHaveCount(0);
 });

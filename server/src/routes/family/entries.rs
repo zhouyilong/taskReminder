@@ -27,6 +27,7 @@ use super::{
     COMPLETION_COLUMNS, ENTRY_COLUMNS,
 };
 use crate::error::{ServerError, ServerResult};
+use crate::routes::inventory::{family_todo_changed, notify_family_todo, FamilyTodoChange};
 use crate::state::AppState;
 
 /// 相关的人最多几位（成员与没有账号的家人合计的上限）。
@@ -219,7 +220,7 @@ fn date_text(value: &str) -> String {
 }
 
 /// 如“1月9日 周六 15:00–16:00”；没有日期时为“没有日期”。
-fn when_text(entry: &FamilyEntry) -> String {
+pub(super) fn when_text(entry: &FamilyEntry) -> String {
     let Some(start) = entry.start_date.as_deref() else {
         return "没有日期".to_string();
     };
@@ -311,7 +312,7 @@ fn utc_column(value: Option<&String>) -> Option<NaiveDateTime> {
 }
 
 /// 整行写入（不存在则新建，存在则覆盖可变字段）。
-async fn save_entry(write: &mut Write, entry: &FamilyEntry) -> ServerResult<()> {
+pub(super) async fn save_entry(write: &mut Write, entry: &FamilyEntry) -> ServerResult<()> {
     let rule = entry.rule.as_ref().map(json_text).transpose()?;
     sqlx::query(
         "INSERT INTO family_entries
@@ -356,7 +357,7 @@ async fn save_entry(write: &mut Write, entry: &FamilyEntry) -> ServerResult<()> 
     Ok(())
 }
 
-async fn save_completion(
+pub(super) async fn save_completion(
     write: &mut Write,
     entry_id: &str,
     occurrence: &str,
@@ -402,7 +403,7 @@ fn normalize_people(
     Ok(())
 }
 
-async fn check_entry_limit(write: &mut Write) -> ServerResult<()> {
+pub(super) async fn check_entry_limit(write: &mut Write) -> ServerResult<()> {
     let count: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM family_entries WHERE space_id = ? AND deleted_at IS NULL",
     )
@@ -437,23 +438,16 @@ async fn existing_entry(write: &mut Write, id: &str) -> ServerResult<Option<Fami
     }
 }
 
-/// `POST /family/spaces/{id}/entries`
-pub async fn create_entry(
-    State(state): State<AppState>,
-    FamilyUser(auth): FamilyUser,
-    Path(space_id): Path<String>,
-    Json(body): Json<FamilyEntryInput>,
-) -> ServerResult<(StatusCode, Json<FamilyMutation>)> {
-    let id = validate_id(&body.id).map_err(bad)?;
-    let mut write = Write::begin(&state, &auth.user_id, &space_id).await?;
-    if let Some(existing) = existing_entry(&mut write, &id).await? {
-        return Ok((StatusCode::OK, Json(write.unchanged(existing).await?)));
-    }
-    check_entry_limit(&mut write).await?;
+/// 由输入得到一条校验过的新内容（还没写入）。
+pub(super) fn new_entry(
+    write: &Write,
+    id: String,
+    body: FamilyEntryInput,
+) -> ServerResult<FamilyEntry> {
     let now = format_time(write.now);
     let me = write.me.id.clone();
     let mut entry = FamilyEntry {
-        id: id.clone(),
+        id,
         kind: body.kind,
         title: body.title,
         location: body.location,
@@ -484,6 +478,23 @@ pub async fn create_entry(
         entry.people_changed_at = Some(now);
         entry.people_changed_by = Some(me);
     }
+    Ok(entry)
+}
+
+/// `POST /family/spaces/{id}/entries`
+pub async fn create_entry(
+    State(state): State<AppState>,
+    FamilyUser(auth): FamilyUser,
+    Path(space_id): Path<String>,
+    Json(body): Json<FamilyEntryInput>,
+) -> ServerResult<(StatusCode, Json<FamilyMutation>)> {
+    let id = validate_id(&body.id).map_err(bad)?;
+    let mut write = Write::begin(&state, &auth.user_id, &space_id).await?;
+    if let Some(existing) = existing_entry(&mut write, &id).await? {
+        return Ok((StatusCode::OK, Json(write.unchanged(existing).await?)));
+    }
+    check_entry_limit(&mut write).await?;
+    let entry = new_entry(&write, id.clone(), body)?;
     save_entry(&mut write, &entry).await?;
     let summary = format!("添加了{} · {}", kind_text(&entry.kind), when_text(&entry));
     write
@@ -734,8 +745,17 @@ pub async fn delete_entry(
     write
         .activity("entry.delete", &entry_id, &entry.title, summary)
         .await?;
+    // 整条删除后，清单里的采购项回到待购买，可以重新发送。
+    let linked = if entry.deleted_at.is_some() {
+        let change = FamilyTodoChange::Visibility;
+        family_todo_changed(&mut write.tx, &auth.user_id, &space_id, &entry, change).await?
+    } else {
+        None
+    };
     let mutation = mutation_of(&mut write, &[&entry_id]).await?;
-    Ok(Json(write.finish(&state, mutation).await?))
+    let mutation = write.finish(&state, mutation).await?;
+    notify_family_todo(&state, &space_id, linked).await;
+    Ok(Json(mutation))
 }
 
 /// `POST …/entries/{eid}/restore`：恢复整条，或（带 `occurrence`）恢复单独删掉的那一次。
@@ -789,7 +809,15 @@ pub async fn restore_entry(
     .iter()
     .map(completion_from_row)
     .collect::<ServerResult<Vec<_>>>()?;
-    Ok(Json(write.finish(&state, mutation).await?))
+    let linked = if body.occurrence.is_none() {
+        let change = FamilyTodoChange::Visibility;
+        family_todo_changed(&mut write.tx, &auth.user_id, &space_id, &entry, change).await?
+    } else {
+        None
+    };
+    let mutation = write.finish(&state, mutation).await?;
+    notify_family_todo(&state, &space_id, linked).await;
+    Ok(Json(mutation))
 }
 
 /// `POST …/entries/{eid}/complete`：完成或取消完成。已被别人完成时返回已有结果，不报错。
@@ -836,8 +864,18 @@ pub async fn complete_entry(
     write
         .activity(action, &entry_id, &entry.title, summary)
         .await?;
+    // 从采购清单发来的：东西已买到、待入库；取消完成时恢复为待购买（v3.2.28）。
+    let change = if body.done {
+        FamilyTodoChange::Bought
+    } else {
+        FamilyTodoChange::Reopened
+    };
+    let linked =
+        family_todo_changed(&mut write.tx, &auth.user_id, &space_id, &entry, change).await?;
     let mutation = with(fetch_completion(&mut write.tx, &entry_id, &body.occurrence).await?);
-    Ok(Json(write.finish(&state, mutation).await?))
+    let mutation = write.finish(&state, mutation).await?;
+    notify_family_todo(&state, &space_id, linked).await;
+    Ok(Json(mutation))
 }
 
 /// `GET /family/spaces/{id}/trash`：30 天内删除的整条内容。
