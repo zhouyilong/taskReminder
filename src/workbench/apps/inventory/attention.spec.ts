@@ -77,6 +77,16 @@ describe("物品：需要关注的条目", () => {
     expect(entry).toMatchObject({ title: "2 件东西该买了：盐、鸡蛋", status: "已过 2 天", tone: "danger", date: "2026-12-22", target: { view: "purchases" } });
   });
 
+  it("已在家庭待办里或已买到的采购不再提醒（v3.2.28）", () => {
+    expect(
+      names([], [
+        purchase("鸡蛋", { needBy: TODAY, familyEntryId: "e" }),
+        purchase("盐", { needBy: TODAY, boughtAt: "2026-12-22T01:00:00Z" }),
+        purchase("米", { needBy: TODAY })
+      ])
+    ).toEqual(["该买 米 了"]);
+  });
+
   it("增量：清除到期日、用完、删除、入库后不再显示", () => {
     const base = attentionSpace(snapshot([item("a", { expireDate: TODAY }), item("b", { expireDate: TODAY }), item("c", { expireDate: TODAY }), item("无关")], [purchase("p", { needBy: TODAY })]));
     expect(base.items).toHaveLength(3);

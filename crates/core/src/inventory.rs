@@ -13,6 +13,8 @@ use crate::presence::Presence;
 pub const INVENTORY_FEATURE_CORE: &str = "inventory.core";
 /// 服务端支持采购（v3.2.24）。
 pub const INVENTORY_FEATURE_PURCHASE: &str = "inventory.purchase";
+/// 服务端支持把采购发到家庭待办（v3.2.28）；家庭日历关闭时不声明。
+pub const INVENTORY_FEATURE_PURCHASE_FAMILY: &str = "inventory.purchase_family";
 pub const INVENTORY_FEATURES: &[&str] = &[INVENTORY_FEATURE_CORE, INVENTORY_FEATURE_PURCHASE];
 
 /// 一人最多加入的家庭空间数。
@@ -51,6 +53,8 @@ pub const DEFAULT_ACTIVITY_RETENTION_DAYS: i64 = 365;
 pub const ACTIVITY_PAGE_SIZE: i64 = 50;
 /// 每个空间最多几项待购买（v3.2.24）。
 pub const MAX_PENDING_PURCHASES: i64 = 500;
+/// 一条家庭待办最多带几项采购（v3.2.28）。
+pub const MAX_FAMILY_TODO_PURCHASES: usize = 100;
 /// 快照只带近多少天入库的采购记录。
 pub const PURCHASE_HISTORY_DAYS: i64 = 400;
 pub const MAX_CHANNEL_CHARS: usize = 20;
@@ -376,6 +380,14 @@ pub struct InventoryPurchase {
     pub received_by: Option<String>,
     /// 入库到的物品。
     pub received_item_id: Option<String>,
+    /// 所在的家庭待办（v3.2.28）；待办已删除时为空。
+    #[serde(default)]
+    pub family_entry_id: Option<String>,
+    /// 家庭待办勾了完成：已买到、还没入库（状态仍为 `pending`）。
+    #[serde(default)]
+    pub bought_at: Option<String>,
+    #[serde(default)]
+    pub bought_by: Option<String>,
     pub seq: i64,
     pub created_by: Option<String>,
     pub updated_by: Option<String>,
@@ -737,6 +749,23 @@ pub struct ReceivePurchasesRequest {
     #[serde(default)]
     pub purchase_date: Option<String>,
     pub entries: Vec<ReceiveEntry>,
+}
+
+/// 把采购发到家庭待办（v3.2.28）。
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PurchaseFamilyTodoRequest {
+    /// 待办 ID，由客户端生成；重复提交返回已有的结果。
+    pub id: String,
+    /// 要发送的采购项；已买到、已入库或已在别的待办里的会跳过。
+    pub ids: Vec<String>,
+    #[serde(default)]
+    pub start_date: Option<String>,
+    #[serde(default)]
+    pub start_time: Option<String>,
+    /// 谁去买（成员的账号 ID）；为空表示谁都可以。
+    #[serde(default)]
+    pub user_ids: Vec<String>,
 }
 
 /// 删除位置时里面的东西怎么办。

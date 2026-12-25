@@ -12,8 +12,8 @@
       </div>
       <button v-if="derived.purchaseEnabled.value" type="button" class="inv-stat" @click="goto('purchases')">
         <span class="inv-faint">待采购</span>
-        <b>{{ derived.pendingPurchases.value.length }}</b>
-        <span class="inv-stat-sub">本月已花 {{ moneyText(purchase.monthSpent) }}</span>
+        <b>{{ purchase.pending }}</b>
+        <span class="inv-stat-sub">{{ derived.bought.value.length ? `${derived.bought.value.length} 项已买到，待入库` : `本月已花 ${moneyText(purchase.monthSpent)}` }}</span>
       </button>
       <div v-else class="inv-stat">
         <span class="inv-faint">位置</span>

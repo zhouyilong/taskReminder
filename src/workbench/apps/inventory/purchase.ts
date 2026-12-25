@@ -1,4 +1,4 @@
-// 采购（v3.2.24）纯函数：快速添加解析与关联已有物品、统计、分组、入库默认值、采购清单便签。
+// 采购（v3.2.24）纯函数：快速添加解析与关联已有物品、统计、分组、入库默认值、发到家庭待办（v3.2.28）。
 import { daysBetween, formatQuantity, INACTIVE_STATUSES, isLowStock, parseNameQuantity } from "./logic";
 import type { InventoryItem, InventoryPurchase, PurchaseDraft } from "./types";
 
@@ -39,7 +39,17 @@ export const quickDraft = (text: string, items: InventoryItem[]): PurchaseDraft 
   return { name, quantity: quantity ?? 1, unit: "" };
 };
 
+/** 还没入库的：没买到的与已买到待入库的。 */
 export const pendingOf = (purchases: InventoryPurchase[]) => purchases.filter(p => p.status === "pending");
+
+/** 还没买到的。 */
+export const toBuyOf = (purchases: InventoryPurchase[]) => pendingOf(purchases).filter(p => !p.boughtAt);
+
+/** 家庭待办勾了完成、待入库的（v3.2.28），先买到的在前。 */
+export const boughtOf = (purchases: InventoryPurchase[]) =>
+  pendingOf(purchases)
+    .filter(p => p.boughtAt)
+    .sort((a, b) => a.boughtAt!.localeCompare(b.boughtAt!) || a.createdAt.localeCompare(b.createdAt));
 
 export const receivedOf = (purchases: InventoryPurchase[]) =>
   purchases
@@ -62,6 +72,7 @@ export const estimatedTotal = (p: Pick<InventoryPurchase, "estPrice" | "quantity
 export const moneyText = (value: number) => `¥${formatQuantity(round2(value))}`;
 
 export interface PurchaseStats {
+  /** 还没买到的项数。 */
   pending: number;
   /** 待购买的预计合计（没填单价的不计）。 */
   estimated: number;
@@ -76,6 +87,7 @@ export const purchaseStats = (purchases: InventoryPurchase[], today: string): Pu
   let monthSpent = 0;
   for (const p of purchases) {
     if (p.status === "pending") {
+      if (p.boughtAt) continue;
       pending += 1;
       estimated += estimatedTotal(p) ?? 0;
     } else if (p.purchaseDate?.startsWith(month)) {
@@ -180,21 +192,24 @@ export const restockCandidates = (items: InventoryItem[], purchases: InventoryPu
   return items.filter(item => !INACTIVE_STATUSES.includes(item.status) && isLowStock(item) && !pending.has(item.id));
 };
 
-/** 采购清单便签：按分类分组的带复选框的 Markdown，写上数量与渠道。 */
-export const purchaseNote = (
-  pending: InventoryPurchase[],
-  today: string,
-  categoryName: (id: string | null) => string,
-  categoryOrder: (id: string | null) => number
-) => {
-  const groups = groupPending(pending, "category", categoryName, categoryOrder);
-  const line = (p: InventoryPurchase) => {
-    const extras = [p.channel.trim(), p.note.trim()].filter(Boolean).join("，");
-    return `- [ ] ${p.name} ×${formatQuantity(p.quantity)}${p.unit}${extras ? `（${extras}）` : ""}`;
-  };
-  const content =
-    groups.length === 1
-      ? groups[0].purchases.map(line).join("\n")
-      : groups.map(group => `**${group.label}**\n${group.purchases.map(line).join("\n")}`).join("\n\n");
-  return { title: `[物品] 采购清单（${today.slice(5).replace("-", "/")}）`, content };
+// ---------- 发到家庭待办（v3.2.28） ----------
+
+/** 可以发到家庭待办的：还没买到、也不在别的家庭待办里。 */
+export const sendableOf = (purchases: InventoryPurchase[]) => toBuyOf(purchases).filter(p => !p.familyEntryId);
+
+/** 发送时默认的日期：最早的希望日期，已经过去的不算。 */
+export const defaultTodoDate = (purchases: InventoryPurchase[], today: string) =>
+  purchases.flatMap(p => (p.needBy && p.needBy >= today ? [p.needBy] : [])).sort()[0] ?? "";
+
+/** 发送时默认由谁去买：每一项都指定了人时为这些人，否则为谁都可以。 */
+export const defaultTodoUsers = (purchases: InventoryPurchase[], members: readonly string[]) => {
+  if (!purchases.length || purchases.some(p => !p.assigneeUserId)) return [];
+  const chosen = new Set(purchases.map(p => p.assigneeUserId));
+  return members.filter(id => chosen.has(id));
+};
+
+/** 名称摘要，如“牛奶、鸡蛋 等 5 项”。 */
+export const purchaseNames = (purchases: InventoryPurchase[], limit = 3) => {
+  const names = purchases.slice(0, limit).map(p => p.name).join("、");
+  return purchases.length > limit ? `${names} 等 ${purchases.length} 项` : names;
 };

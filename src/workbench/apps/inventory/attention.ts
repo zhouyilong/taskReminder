@@ -103,6 +103,8 @@ const spaceItems = (data: AttentionSpace, userId: string, today: string): Attent
   }
 
   const due = data.purchases
+    // 已发到家庭待办的由家庭日历提醒，已买到的等入库（v3.2.28）。
+    .filter(purchase => !purchase.familyEntryId && !purchase.boughtAt)
     .filter(purchase => purchase.needBy && purchase.needBy <= today && mine(purchase.assigneeUserId, userId))
     .sort((a, b) => a.needBy!.localeCompare(b.needBy!));
   if (due.length) {

@@ -6,7 +6,7 @@ use task_reminder_core::chat::{CHAT_FEATURES, CHAT_FEATURE_CALLS};
 use task_reminder_core::drive::CHAT_FEATURE_DRIVE;
 use task_reminder_core::drive_share::CHAT_FEATURE_DRIVE_SHARE;
 use task_reminder_core::family::FAMILY_FEATURES;
-use task_reminder_core::inventory::INVENTORY_FEATURES;
+use task_reminder_core::inventory::{INVENTORY_FEATURES, INVENTORY_FEATURE_PURCHASE_FAMILY};
 use task_reminder_core::protocol::{
     HealthResponse, ServerTimeResponse, SCHEMA_VERSION, SYNC_FEATURES,
 };
@@ -43,7 +43,17 @@ pub async fn health(State(state): State<AppState>) -> Json<HealthResponse> {
         auth_features: AUTH_FEATURES.iter().map(|f| f.to_string()).collect(),
         workbench_features: WORKBENCH_FEATURES.iter().map(|f| f.to_string()).collect(),
         inventory_features: if state.config.inventory_enabled {
-            INVENTORY_FEATURES.iter().map(|f| f.to_string()).collect()
+            INVENTORY_FEATURES
+                .iter()
+                .copied()
+                .chain(
+                    state
+                        .config
+                        .family_available()
+                        .then_some(INVENTORY_FEATURE_PURCHASE_FAMILY),
+                )
+                .map(str::to_string)
+                .collect()
         } else {
             Vec::new()
         },

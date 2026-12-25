@@ -6,7 +6,7 @@
 //!   游标过期（410）时重新拉快照；连不上服务端时用镜像里已有的数据回答并标 `stale`。
 //! - 写入走与界面相同的服务端接口，带 `X-Client-Source: local-api`（服务端在动态里标“经本地 AI”）。
 //! - 照片（v3.2.12）：读取本机图片文件或 base64，按界面同样的规格重新编码后秒传 / 上传，再写进物品。
-//! - 采购（v3.2.24）：采购清单的查看、添加、修改、入库与删除，见子模块 `purchase`。
+//! - 采购（v3.2.24）：采购清单的查看、添加、修改、入库、删除与发到家庭待办（v3.2.28），见子模块 `purchase`。
 
 mod purchase;
 
@@ -50,6 +50,8 @@ pub struct RemoteStatus {
     pub supported: bool,
     /// 服务端支持采购（v3.2.24）。
     pub purchase: bool,
+    /// 服务端支持把采购发到家庭待办（v3.2.28）。
+    pub purchase_family: bool,
     pub user_id: String,
 }
 
@@ -423,6 +425,11 @@ impl InventoryTools {
                 "当前服务端版本不支持采购（需要 3.2.24 或更高）".to_string(),
             ));
         }
+        if name == "inventory_send_purchases" && !status.purchase_family {
+            return Err(ToolError::Unavailable(
+                "服务端不支持把采购发到家庭待办（需要 3.2.28 或更高，并开启家庭日历）".to_string(),
+            ));
+        }
         match name {
             "inventory_list_spaces" => self.list_spaces(scope),
             "inventory_find" => self.find(scope, &user_id, args),
@@ -440,6 +447,7 @@ impl InventoryTools {
             "inventory_add_purchase" => self.add_purchase(scope, &user_id, args),
             "inventory_update_purchase" => self.update_purchase(scope, &user_id, args),
             "inventory_receive_purchases" => self.receive_purchases(scope, args),
+            "inventory_send_purchases" => self.send_purchases(scope, &user_id, args),
             "inventory_delete_purchases" => self.delete_purchases(scope, args),
             _ => Err(ToolError::NotFound(format!("没有这个工具：{}", name))),
         }
@@ -1524,6 +1532,7 @@ mod tests {
         offline: Mutex<bool>,
         supported: bool,
         purchase: bool,
+        purchase_family: bool,
         replies: Mutex<HashMap<String, Reply>>,
         calls: Calls,
         uploads: Mutex<Vec<Vec<u8>>>,
@@ -1535,6 +1544,7 @@ mod tests {
                 cloud: true,
                 supported: self.supported,
                 purchase: self.purchase,
+                purchase_family: self.purchase_family,
                 user_id: "u-me".into(),
             }
         }
@@ -1594,6 +1604,7 @@ mod tests {
         let remote = Arc::new(FakeRemote {
             supported: true,
             purchase: true,
+            purchase_family: true,
             ..FakeRemote::default()
         });
         let mut replies = remote.replies.lock().unwrap();
@@ -2087,6 +2098,78 @@ mod tests {
     }
 
     #[test]
+    fn purchases_go_to_one_family_todo() {
+        let (tools, calls, remote) = fixture();
+        let run = |name: &str, value: Value| tools.run(InventoryScope::All, name, &args(value));
+        // 镜像里放三项：没发过的、已在待办里的、已买到的。
+        remote.replies.lock().unwrap().insert(
+            "POST inventory/spaces/f/purchases".into(),
+            Reply { status: 201, body: json!({ "seq": 4, "purchases": [
+                row_purchase("p1", "电池", None, json!({})),
+                row_purchase("p2", "鸡蛋", None, json!({ "familyEntryId": "todo-0" })),
+                row_purchase("p3", "肥皂", None, json!({ "familyEntryId": "todo-0", "boughtAt": "2026-12-18T10:00:00Z", "boughtBy": "u-mom" })),
+                row_purchase(&stable_uuid("f:purchase:r0"), "纸巾", None, json!({ "status": "received" })),
+            ] }) },
+        );
+        run(
+            "inventory_add_purchase",
+            json!({ "spaceId": "f", "name": "纸巾", "requestId": "r0" }),
+        )
+        .unwrap();
+        let listed = run("inventory_list_purchases", json!({ "spaceId": "f" })).unwrap();
+        assert_eq!(listed["summary"]["pending"], 2);
+        assert_eq!(listed["summary"]["boughtNotReceived"], 1);
+        let row = |id: &str| {
+            listed["purchases"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|p| p["id"] == id)
+                .unwrap()
+                .clone()
+        };
+        assert!(row("p1").get("inFamilyTodo").is_none());
+        assert_eq!(row("p2")["familyTodoId"], "todo-0");
+        assert_eq!(row("p3")["status"], "已买到，待入库");
+        assert_eq!(row("p3")["boughtBy"], "妈妈");
+
+        let todo = stable_uuid("f:purchase-family:send-1");
+        remote.replies.lock().unwrap().insert(
+            "POST inventory/spaces/f/purchases/family-todo".into(),
+            Reply {
+                status: 200,
+                body: json!({ "seq": 5, "purchases": [
+                row_purchase("p1", "电池", None, json!({ "seq": 5, "familyEntryId": todo }))] }),
+            },
+        );
+        let send = json!({ "spaceId": "f", "ids": ["p1", "p2", "p3"], "date": "2026-12-26", "time": "10:00",
+            "assignees": ["我", "妈妈"], "requestId": "send-1" });
+        let sent = run("inventory_send_purchases", send.clone()).unwrap();
+        let body = last_body(&calls, "POST");
+        assert_eq!(body["id"], todo);
+        assert_eq!(body["ids"], json!(["p1"]));
+        assert_eq!(body["startDate"], "2026-12-26");
+        assert_eq!(body["startTime"], "10:00");
+        assert_eq!(body["userIds"], json!(["u-me", "u-mom"]));
+        assert_eq!(sent["sent"], 1);
+        assert_eq!(sent["skipped"][0]["reason"], "已经在家庭待办里");
+        assert_eq!(sent["skipped"][1]["reason"], "已买到，待入库");
+        // 同一个 requestId 重试：不再请求。
+        let count = calls.lock().unwrap().len();
+        let again = run("inventory_send_purchases", send).unwrap();
+        assert_eq!(again["alreadySent"], true);
+        assert!(calls.lock().unwrap()[count..].iter().all(|c| c.0 != "POST"));
+
+        for (value, text) in [
+            (json!({ "spaceId": "f" }), "没有可以发送的"),
+            (json!({ "spaceId": "p" }), "个人空间"),
+        ] {
+            let err = run("inventory_send_purchases", value).unwrap_err();
+            assert!(err.message().contains(text), "{}", err.message());
+        }
+    }
+
+    #[test]
     fn purchase_tools_need_a_new_server() {
         let remote = FakeRemote {
             supported: true,
@@ -2098,5 +2181,18 @@ mod tests {
             .run(InventoryScope::All, "inventory_list_purchases", &Map::new())
             .unwrap_err();
         assert!(err.message().contains("不支持采购"));
+        let tools = InventoryTools::new(Box::new(FakeRemote {
+            supported: true,
+            purchase: true,
+            ..FakeRemote::default()
+        }));
+        let err = tools
+            .run(
+                InventoryScope::All,
+                "inventory_send_purchases",
+                &args(json!({ "spaceId": "f" })),
+            )
+            .unwrap_err();
+        assert!(err.message().contains("3.2.28"));
     }
 }

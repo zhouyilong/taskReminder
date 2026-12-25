@@ -16,6 +16,9 @@ use crate::models::{RecurringTask, Task};
 use crate::state::AppState;
 use crate::tray;
 use crate::windows::sticky::sticky_note_item_label;
+use task_reminder_core::inventory::{
+    INVENTORY_FEATURE_PURCHASE, INVENTORY_FEATURE_PURCHASE_FAMILY,
+};
 
 pub struct TauriBackend {
     app: AppHandle,
@@ -197,12 +200,20 @@ const PHOTO_TIMEOUT: Duration = Duration::from_secs(90);
 /// 服务端是否支持收纳的检查结果缓存多久。
 const HEALTH_TTL: Duration = Duration::from_secs(5 * 60);
 
+/// 服务端支持的物品管理能力。
+#[derive(Clone, Copy)]
+struct InventorySupport {
+    core: bool,
+    purchase: bool,
+    purchase_family: bool,
+}
+
 /// 物品管理工具访问云端的方式：与界面同一条通道（`CloudSyncService::inventory_api`），
 /// 带 `X-Client-Source: local-api`（v3.2.10）。
 struct TauriRemote {
     app: AppHandle,
-    /// (账号, 服务端是否支持, 是否支持采购, 检查时间)
-    health: Mutex<Option<(String, bool, bool, Instant)>>,
+    /// (账号, 能力, 检查时间)
+    health: Mutex<Option<(String, InventorySupport, Instant)>>,
 }
 
 impl Remote for TauriRemote {
@@ -222,9 +233,9 @@ impl Remote for TauriRemote {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone()
-            .filter(|(user, _, _, at)| *user == user_id && at.elapsed() < HEALTH_TTL);
-        let (supported, purchase) = match cached {
-            Some((_, supported, purchase, _)) => (supported, purchase),
+            .filter(|(user, _, at)| *user == user_id && at.elapsed() < HEALTH_TTL);
+        let support = match cached {
+            Some((_, support, _)) => support,
             None => {
                 let sync = state.sync.clone();
                 let result = wait(async move {
@@ -232,22 +243,30 @@ impl Remote for TauriRemote {
                 });
                 match result {
                     Ok(Ok(status)) if status.online => {
-                        let purchase = status.features.iter().any(|f| {
-                            f == task_reminder_core::inventory::INVENTORY_FEATURE_PURCHASE
-                        });
+                        let has = |feature: &str| status.features.iter().any(|f| f == feature);
+                        let support = InventorySupport {
+                            core: status.supported,
+                            purchase: has(INVENTORY_FEATURE_PURCHASE),
+                            purchase_family: has(INVENTORY_FEATURE_PURCHASE_FAMILY),
+                        };
                         *self.health.lock().unwrap_or_else(|e| e.into_inner()) =
-                            Some((user_id.clone(), status.supported, purchase, Instant::now()));
-                        (status.supported, purchase)
+                            Some((user_id.clone(), support, Instant::now()));
+                        support
                     }
                     // 连不上时先按支持处理，由后续请求报“离线”并用镜像回答。
-                    _ => (true, true),
+                    _ => InventorySupport {
+                        core: true,
+                        purchase: true,
+                        purchase_family: true,
+                    },
                 }
             }
         };
         RemoteStatus {
             cloud,
-            supported,
-            purchase,
+            supported: support.core,
+            purchase: support.purchase,
+            purchase_family: support.purchase_family,
             user_id,
         }
     }
@@ -341,6 +360,7 @@ impl ReadingRemote for TauriReadingRemote {
             supported,
             // 阅读不用这一项。
             purchase: false,
+            purchase_family: false,
             user_id,
         }
     }

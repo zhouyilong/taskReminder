@@ -15,7 +15,7 @@ use crate::time;
 /// 拖入的图片读入内存的上限（之后在前端压缩）。
 const MAX_DROPPED_IMAGE_BYTES: u64 = 40 * 1024 * 1024;
 const IMAGE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "webp", "bmp", "gif", "heic"];
-const TODO_KINDS: &[&str] = &["expire", "warranty", "lent", "lowstock", "shopping"];
+const TODO_KINDS: &[&str] = &["expire", "warranty", "lent", "lowstock"];
 /// 生成待办统一打上的标签。
 const TODO_TAG: &str = "物品";
 
@@ -207,11 +207,7 @@ pub fn inventory_create_todo(
     }
     let date_key = date.clone().unwrap_or_else(time::now_string);
     let id = inventory_todo_id(&item_id, &kind, &date_key);
-    let due_at = todo_due(if kind == "shopping" {
-        None
-    } else {
-        date.as_deref()
-    });
+    let due_at = todo_due(date.as_deref());
     let content = content.unwrap_or_default();
     let created = into_api(state.db.create_generated_todo(
         &id,

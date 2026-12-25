@@ -1,6 +1,6 @@
 // 物品管理的界面状态（v3.2.9）：当前视图、选中、筛选、弹窗与提示，以及由数据派生的查找表。
 import { computed, reactive } from "vue";
-import { appStorage, inventory, openStickyNote } from "../../sdk";
+import { appStorage, inventory, openAppWindow, openStickyNote } from "../../sdk";
 import {
   childrenMap,
   locationCounts,
@@ -15,7 +15,7 @@ import {
   type ReminderEntry,
   type SortKey
 } from "./logic";
-import { pendingItemIds, pendingOf, restockDraft, type PurchaseGroupBy } from "./purchase";
+import { boughtOf, pendingItemIds, pendingOf, restockDraft, toBuyOf, type PurchaseGroupBy } from "./purchase";
 import { errorText, useInventoryStore } from "./store";
 import type { InventoryItem, InventoryLocation, InventoryPhoto, InventoryPurchase, PurchaseDraft } from "./types";
 
@@ -54,7 +54,9 @@ export const ui = reactive({
   purchaseGroup: storage.get<PurchaseGroupBy>("purchaseGroup", "category"),
   purchaseSelection: [] as string[],
   purchaseEditor: { open: false, purchase: null as InventoryPurchase | null, draft: null as PurchaseDraft | null },
-  receiver: { open: false, ids: [] as string[] }
+  receiver: { open: false, ids: [] as string[] },
+  /** 发到家庭待办（v3.2.28）。 */
+  sender: { open: false, ids: [] as string[] }
 });
 
 export const persistUi = () => {
@@ -89,10 +91,15 @@ export const derived = {
   isOwner: computed(() => store.space.value?.myRole === "owner"),
   itemsById: computed(() => new Map(store.items.value.map(i => [i.id, i]))),
   pendingPurchases: computed(() => pendingOf(store.purchases.value)),
+  /** 还没买到的、已买到待入库的（v3.2.28）。 */
+  toBuy: computed(() => toBuyOf(store.purchases.value)),
+  bought: computed(() => boughtOf(store.purchases.value)),
   /** 有待购买采购项的物品。 */
   pendingItems: computed(() => pendingItemIds(store.purchases.value)),
   /** 显示采购入口：服务端支持，或本机缓存里已经有采购数据。 */
-  purchaseEnabled: computed(() => store.state.purchase || store.purchases.value.length > 0)
+  purchaseEnabled: computed(() => store.state.purchase || store.purchases.value.length > 0),
+  /** 可以把采购发到家庭待办（v3.2.28）：个人空间没有家庭待办。 */
+  familyTodoEnabled: computed(() => store.state.purchaseFamily && store.space.value?.kind === "family")
 };
 
 export const ownerName = (id: string | null | undefined) => {
@@ -204,6 +211,16 @@ export const openPurchaseEditor = (purchase: InventoryPurchase | null, draft: Pu
 
 export const openReceiver = (ids: string[]) => {
   if (ids.length) ui.receiver = { open: true, ids: [...ids] };
+};
+
+export const openSender = (ids: string[]) => {
+  if (ids.length) ui.sender = { open: true, ids: [...ids] };
+};
+
+/** 打开家庭日历里的那条待办（v3.2.28）。 */
+export const openFamilyTodo = (entryId: string) => {
+  const spaceId = store.space.value?.id;
+  if (spaceId) void openAppWindow("family", { app: "family", spaceId, page: "todos", entryId });
 };
 
 /** 把物品加入采购清单（补货）；已有待购买的跳过。返回加入的件数。 */

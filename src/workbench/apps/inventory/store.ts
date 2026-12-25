@@ -22,11 +22,14 @@ import type {
   InventoryUserHit,
   ItemDraft,
   PurchaseDraft,
+  PurchaseFamilyTodo,
   ReceiveEntry
 } from "./types";
 
 /** 服务端支持采购（v3.2.24）。 */
 export const PURCHASE_FEATURE = "inventory.purchase";
+/** 服务端支持把采购发到家庭待办（v3.2.28）。 */
+export const PURCHASE_FAMILY_FEATURE = "inventory.purchase_family";
 
 export type Phase = "loading" | "local" | "unsupported" | "ready" | "error";
 
@@ -97,7 +100,9 @@ const state = reactive({
   /** 最后一次成功同步的时间（离线时显示）。 */
   syncedAt: "",
   /** 服务端支持采购（v3.2.24）；离线时用上次的结果。 */
-  purchase: false
+  purchase: false,
+  /** 服务端支持把采购发到家庭待办（v3.2.28）；离线时用上次的结果。 */
+  purchaseFamily: false
 });
 
 /** 当前空间的数据；`version` 每次合并都加一，驱动计算属性重新计算。 */
@@ -285,11 +290,15 @@ const init = async () => {
     }
     state.online = status.online;
     const purchaseKey = `purchase:${status.userId}`;
+    const purchaseFamilyKey = `purchaseFamily:${status.userId}`;
     if (status.online) {
       state.purchase = (status.features ?? []).includes(PURCHASE_FEATURE);
+      state.purchaseFamily = (status.features ?? []).includes(PURCHASE_FAMILY_FEATURE);
       storage.set(purchaseKey, state.purchase);
+      storage.set(purchaseFamilyKey, state.purchaseFamily);
     } else {
       state.purchase = storage.get(purchaseKey, false);
+      state.purchaseFamily = storage.get(purchaseFamilyKey, false);
     }
     if (status.online) await loadSpaces();
     else {
@@ -358,6 +367,9 @@ const actions = {
   deletePurchases: (ids: string[]) => mutate("POST", "purchases/delete", { ids }),
   receivePurchases: (entries: ReceiveEntry[], purchaseDate: string) =>
     mutate("POST", "purchases/receive", { purchaseDate, entries }),
+  /** 发到家庭待办、没买到（v3.2.28）。 */
+  sendPurchasesToFamily: (body: PurchaseFamilyTodo) => mutate("POST", "purchases/family-todo", body),
+  markNotBought: (ids: string[]) => mutate("POST", "purchases/not-bought", { ids }),
   transferItems: async (ids: string[], targetSpaceId: string, targetLocationId: string | null) => {
     const result = await mutate("POST", "items/transfer", { ids, targetSpaceId, targetLocationId });
     void loadSpaces();

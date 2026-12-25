@@ -1,13 +1,14 @@
-//! 物品管理的采购工具（v3.2.24）：查看采购清单、加入采购（可关联已有物品补货）、修改、入库与删除。
+//! 物品管理的采购工具（v3.2.24）：查看采购清单、加入采购（可关联已有物品补货）、修改、入库与删除；
+//! 发到家庭待办（v3.2.28）。
 //!
 //! 入库后补货的数量加到原物品上，其余新建物品；没有位置的列在 `unplaced` 里，
 //! 提示调用方用 `inventory_move_items` 补上位置。
 
-use chrono::{Datelike, NaiveDate};
+use chrono::{Datelike, NaiveDate, NaiveTime};
 use serde_json::{json, Map, Value};
 use task_reminder_core::inventory::{
-    format_quantity, InventoryItem, InventoryPurchase, MAX_BATCH_ITEMS, PURCHASE_PENDING,
-    PURCHASE_RECEIVED, PURCHASE_SOURCE_LOWSTOCK, SPACE_PERSONAL,
+    format_quantity, InventoryItem, InventoryPurchase, MAX_BATCH_ITEMS, MAX_FAMILY_TODO_PURCHASES,
+    PURCHASE_PENDING, PURCHASE_RECEIVED, PURCHASE_SOURCE_LOWSTOCK, SPACE_PERSONAL,
 };
 
 use super::{
@@ -73,6 +74,23 @@ fn find_purchase<'a>(view: &'a SpaceView, id: &str) -> ToolResult<&'a InventoryP
         .ok_or_else(|| ToolError::NotFound(format!("没有这个采购项或已删除：{id}")))
 }
 
+fn status_text(purchase: &InventoryPurchase) -> &'static str {
+    if purchase.status == PURCHASE_RECEIVED {
+        "已入库"
+    } else if purchase.bought_at.is_some() {
+        "已买到，待入库"
+    } else {
+        "待购买"
+    }
+}
+
+/// 可以发到家庭待办的：还没买到，也不在别的家庭待办里（v3.2.28）。
+fn sendable(purchase: &InventoryPurchase) -> bool {
+    purchase.status == PURCHASE_PENDING
+        && purchase.bought_at.is_none()
+        && purchase.family_entry_id.is_none()
+}
+
 /// 一条采购项的说明。
 fn purchase_json(
     view: &SpaceView,
@@ -93,7 +111,7 @@ fn purchase_json(
         "space": view.space.name,
         "id": purchase.id,
         "name": purchase.name,
-        "status": if purchase.status == PURCHASE_RECEIVED { "已入库" } else { "待购买" },
+        "status": status_text(purchase),
         "quantity": format!("{}{}", format_quantity(quantity), purchase.unit),
         "quantityValue": quantity,
         "unit": purchase.unit,
@@ -158,6 +176,17 @@ fn purchase_json(
                 "quantity": format!("{}{}", format_quantity(item.quantity), item.unit),
             });
         }
+        // 发到家庭待办（v3.2.28）：ID 可用于 family_ 工具。
+        if let Some(entry) = &purchase.family_entry_id {
+            out["inFamilyTodo"] = json!(true);
+            out["familyTodoId"] = json!(entry);
+        }
+        if let Some(at) = &purchase.bought_at {
+            out["boughtAt"] = json!(at);
+            if let Some(by) = purchase.bought_by.as_deref() {
+                out["boughtBy"] = json!(person(by));
+            }
+        }
         // 入库默认放到：补货为物品现在的位置，否则为计划位置。
         let place = match linked {
             Some(item) => item.location_id.as_deref(),
@@ -169,6 +198,18 @@ fn purchase_json(
 }
 
 impl InventoryTools {
+    /// 家庭成员：me（我）或成员的 ID / 账号 / 昵称。
+    fn member_id(view: &SpaceView, user_id: &str, name: &str) -> ToolResult<String> {
+        if name == "me" || name == "我" {
+            return Ok(user_id.to_string());
+        }
+        view.members
+            .iter()
+            .find(|m| m.user_id == name || m.username == name || m.nickname.trim() == name)
+            .map(|m| m.user_id.clone())
+            .ok_or_else(|| ToolError::Invalid(format!("“{name}”不是这个家庭的成员")))
+    }
+
     fn assignee_arg(
         view: &SpaceView,
         user_id: &str,
@@ -183,15 +224,7 @@ impl InventoryTools {
                 }
                 match value.trim() {
                     "" | "none" | "不指定" => Ok(Some(None)),
-                    "me" | "我" => Ok(Some(Some(user_id.to_string()))),
-                    other => view
-                        .members
-                        .iter()
-                        .find(|m| {
-                            m.user_id == other || m.username == other || m.nickname.trim() == other
-                        })
-                        .map(|m| Some(Some(m.user_id.clone())))
-                        .ok_or_else(|| ToolError::Invalid(format!("“{other}”不是这个家庭的成员"))),
+                    other => Self::member_id(view, user_id, other).map(|id| Some(Some(id))),
                 }
             }
             Some(_) => Err(ToolError::Invalid("assignee 必须是字符串".to_string())),
@@ -254,6 +287,7 @@ impl InventoryTools {
         let month = crate::time::now().date().format("%Y-%m").to_string();
         let mut rows: Vec<(String, Value)> = Vec::new();
         let mut pending = 0usize;
+        let mut bought = 0usize;
         let mut estimated = 0.0;
         let mut month_spent = 0.0;
         let mut stale = false;
@@ -267,7 +301,9 @@ impl InventoryTools {
             let places = Places::new(&view.locations);
             for purchase in &view.purchases {
                 let is_pending = purchase.status == PURCHASE_PENDING;
-                if is_pending {
+                if is_pending && purchase.bought_at.is_some() {
+                    bought += 1;
+                } else if is_pending {
                     pending += 1;
                     estimated += purchase.est_price.unwrap_or(0.0) * purchase.quantity;
                 } else if purchase
@@ -318,6 +354,7 @@ impl InventoryTools {
                 "purchases": list,
                 "summary": {
                     "pending": pending,
+                    "boughtNotReceived": bought,
                     "estimatedTotal": money(estimated),
                     "spentThisMonth": money(month_spent),
                 },
@@ -586,6 +623,129 @@ impl InventoryTools {
         }
         if !already.is_empty() {
             out["alreadyReceived"] = json!(already);
+        }
+        Ok(out)
+    }
+
+    /// 合成一条家庭待办（v3.2.28）。省略 `ids` 时为全部还能发的。
+    pub(super) fn send_purchases(
+        &self,
+        scope: InventoryScope,
+        user_id: &str,
+        args: &Map<String, Value>,
+    ) -> ToolResult<Value> {
+        let space_id = required(args, "spaceId")?;
+        self.allowed_space(scope, space_id)?;
+        let view = self.view(space_id)?;
+        if view.stale {
+            return Err(super::offline("只能查询"));
+        }
+        if view.space.kind == SPACE_PERSONAL {
+            return Err(ToolError::Invalid(
+                "个人空间没有家庭待办，请换成家庭空间".to_string(),
+            ));
+        }
+        let entry_id = match str_arg(args, "requestId")?.filter(|r| !r.trim().is_empty()) {
+            Some(request) => stable_uuid(&format!("{space_id}:purchase-family:{request}")),
+            None => uuid::Uuid::new_v4().to_string(),
+        };
+        // 同一个 requestId 已经发过：返回当时的结果。
+        let sent: Vec<&InventoryPurchase> = view
+            .purchases
+            .iter()
+            .filter(|p| p.family_entry_id.as_deref() == Some(entry_id.as_str()))
+            .collect();
+        if !sent.is_empty() {
+            return Ok(json!({
+                "familyTodoId": entry_id,
+                "sent": sent.len(),
+                "names": sent.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(),
+                "alreadySent": true,
+            }));
+        }
+        let mut skipped: Vec<Value> = Vec::new();
+        let ids: Vec<String> = if args.get("ids").is_some_and(|v| !v.is_null()) {
+            let mut ids = Vec::new();
+            for id in ids_arg(args)? {
+                let purchase = find_purchase(&view, &id)?;
+                if sendable(purchase) {
+                    ids.push(id);
+                } else {
+                    let reason = match status_text(purchase) {
+                        "待购买" => "已经在家庭待办里",
+                        other => other,
+                    };
+                    skipped.push(json!({ "id": id, "name": purchase.name, "reason": reason }));
+                }
+            }
+            ids
+        } else {
+            view.purchases
+                .iter()
+                .filter(|p| sendable(p))
+                .map(|p| p.id.clone())
+                .collect()
+        };
+        if ids.is_empty() {
+            return Err(ToolError::Invalid(
+                "没有可以发送的采购项：都已买到、已入库，或已经在家庭待办里".to_string(),
+            ));
+        }
+        if ids.len() > MAX_FAMILY_TODO_PURCHASES {
+            return Err(ToolError::Invalid(format!(
+                "一次最多发送 {MAX_FAMILY_TODO_PURCHASES} 项，请用 ids 分几次发送"
+            )));
+        }
+        let date = date_arg(args, "date")?.flatten();
+        let time = str_arg(args, "time")?
+            .map(str::trim)
+            .filter(|t| !t.is_empty());
+        if let Some(time) = time {
+            if date.is_none() {
+                return Err(ToolError::Invalid("给了 time 时须同时给 date".to_string()));
+            }
+            NaiveTime::parse_from_str(time, "%H:%M")
+                .map_err(|_| ToolError::Invalid("time 必须是 HH:mm 格式的时间".to_string()))?;
+        }
+        let names: Vec<&str> = match args.get("assignees") {
+            None | Some(Value::Null) => Vec::new(),
+            Some(Value::String(one)) => vec![one.as_str()],
+            Some(Value::Array(values)) => values
+                .iter()
+                .map(|v| {
+                    v.as_str().ok_or_else(|| {
+                        ToolError::Invalid("assignees 须为家庭成员名称的数组".to_string())
+                    })
+                })
+                .collect::<ToolResult<_>>()?,
+            Some(_) => {
+                return Err(ToolError::Invalid(
+                    "assignees 须为家庭成员名称的数组".to_string(),
+                ))
+            }
+        };
+        let mut user_ids: Vec<String> = Vec::new();
+        for name in names.iter().map(|n| n.trim()).filter(|n| !n.is_empty()) {
+            let id = Self::member_id(&view, user_id, name)?;
+            if !user_ids.contains(&id) {
+                user_ids.push(id);
+            }
+        }
+        let mutation = self.write(
+            "POST",
+            &format!("inventory/spaces/{space_id}/purchases/family-todo"),
+            space_id,
+            json!({ "id": entry_id, "ids": ids, "startDate": date, "startTime": time, "userIds": user_ids }),
+        )?;
+        let mut out = json!({
+            "familyTodoId": entry_id,
+            "sent": mutation.purchases.len(),
+            "names": mutation.purchases.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(),
+            "date": date,
+            "note": "家人都能看到这条待办；勾完成后这些采购项变为“已买到，待入库”，再用 inventory_receive_purchases 入库",
+        });
+        if !skipped.is_empty() {
+            out["skipped"] = json!(skipped);
         }
         Ok(out)
     }

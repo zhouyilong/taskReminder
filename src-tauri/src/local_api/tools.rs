@@ -145,6 +145,9 @@ pub fn is_reading_tool(name: &str) -> bool {
     name.starts_with("reading_")
 }
 
+/// 采购发到家庭待办（v3.2.28）：会写入家庭日历并提醒家人，因此也要开放家庭日历。
+const SEND_PURCHASES: &str = "inventory_send_purchases";
+
 /// 家庭日历的工具都以 `family_` 开头，另受访问范围控制（v3.2.27）。
 pub fn is_family_tool(name: &str) -> bool {
     name.starts_with("family_")
@@ -156,7 +159,8 @@ fn tool_allowed(name: &str, access: Access, config: &LocalApiConfig) -> bool {
         && (!is_inventory_tool(name)
             || config.inventory_scope != crate::models::InventoryScope::None)
         && (!is_reading_tool(name) || config.reading_scope != crate::models::ReadingScope::None)
-        && (!is_family_tool(name) || config.family_scope != FamilyScope::None)
+        && (!(is_family_tool(name) || name == SEND_PURCHASES)
+            || config.family_scope != FamilyScope::None)
 }
 
 impl Access {
@@ -544,7 +548,7 @@ fn tool_defs() -> Vec<ToolDef> {
         ToolDef {
             name: "inventory_list_purchases",
             title: "物品管理：采购清单",
-            description: "查看采购清单：待购买（默认）或已入库的采购项，含数量、渠道、希望日期、谁去买、预计 / 实付金额，补货项会给出对应物品与现有数量；summary 给出待购买数、预计合计与本月已花。库存不足的物品（设置了库存提醒）会被自动加入。",
+            description: "查看采购清单：待购买（默认，含已买到、待入库的）或已入库的采购项，含数量、渠道、希望日期、谁去买、预计 / 实付金额，补货项会给出对应物品与现有数量；inFamilyTodo 表示已发到家庭待办，boughtBy / boughtAt 为家人勾完成的记录；summary 给出待购买数、已买到待入库数、预计合计与本月已花。库存不足的物品（设置了库存提醒）会被自动加入。",
             access: Access::Read,
             schema: || {
                 object_schema(
@@ -724,6 +728,28 @@ fn tool_defs() -> Vec<ToolDef> {
                         }),
                     ),
                     &["spaceId", "id"],
+                )
+            },
+        },
+        ToolDef {
+            name: SEND_PURCHASES,
+            title: "物品管理：采购发到家庭待办",
+            description: "把待购买的采购项合成一条家庭待办，全家都能看到，有日期时会提醒到家人，发送前请先向用户确认。省略 ids 时发送全部还没发过的；已买到、已在家庭待办里的自动跳过。家人勾完成后，这些采购项变为“已买到，待入库”。只能用于家庭空间，并且需要用户同时开放家庭日历。",
+            access: Access::Write,
+            schema: || {
+                object_schema(
+                    json!({
+                        "spaceId": { "type": "string", "description": "家庭空间 ID" },
+                        "ids": { "type": "array", "items": { "type": "string" }, "description": "采购项 ID 列表（最多 50 个），省略为全部还没发过的" },
+                        "date": { "type": ["string", "null"], "description": "哪天去买 YYYY-MM-DD；省略为没有日期、不提醒" },
+                        "time": { "type": ["string", "null"], "description": "几点 HH:mm（须同时给 date）；省略为不限时间" },
+                        "assignees": { "type": "array", "items": { "type": "string" }, "description": "谁去买：me（我）或家庭成员的 ID / 账号 / 昵称；省略为谁都可以" },
+                        "requestId": { "type": "string", "description": REQUEST_ID }
+                    })
+                    .as_object()
+                    .cloned()
+                    .unwrap_or_default(),
+                    &["spaceId"],
                 )
             },
         },
@@ -1311,7 +1337,9 @@ impl Dispatcher {
                 "已在“设置 → AI 与本地接口”中关闭了阅读成长的访问".to_string(),
             ));
         }
-        if is_family_tool(name) && config.family_scope == FamilyScope::None {
+        if (is_family_tool(name) || name == SEND_PURCHASES)
+            && config.family_scope == FamilyScope::None
+        {
             return Err(ToolError::Forbidden(
                 "已在“设置 → AI 与本地接口”中关闭了家庭日历的访问".to_string(),
             ));
@@ -2197,6 +2225,18 @@ pub(crate) mod tests {
             (family(false, true), family(true, false), family(true, true)),
             (3, 6, 7)
         );
+        // 采购发到家庭待办（v3.2.28）：物品管理与家庭日历都开放才列出。
+        let send = |family_scope| {
+            definitions(&LocalApiConfig {
+                inventory_scope: crate::models::InventoryScope::All,
+                family_scope,
+                ..config()
+            })
+            .iter()
+            .any(|t| t["name"] == SEND_PURCHASES)
+        };
+        assert!(!send(FamilyScope::None));
+        assert!(send(FamilyScope::All));
         // 阅读成长（v3.2.15）：只读时 6 个，允许修改不允许删除时 12 个（只有删记录是删除级）。
         let reading = |config: LocalApiConfig| {
             definitions(&config)

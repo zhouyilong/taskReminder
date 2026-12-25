@@ -116,6 +116,7 @@
     <LocationEditModal />
     <PurchaseEditModal />
     <ReceiveModal />
+    <SendFamilyModal />
     <CreateFamilyModal />
     <CategoryManager />
     <PhotoViewer />
@@ -167,6 +168,7 @@ import LocationPicker from "./components/LocationPicker.vue";
 import LocationTree from "./components/LocationTree.vue";
 import PurchaseEditModal from "./components/PurchaseEditModal.vue";
 import ReceiveModal from "./components/ReceiveModal.vue";
+import SendFamilyModal from "./components/SendFamilyModal.vue";
 import SpaceSwitcher from "./components/SpaceSwitcher.vue";
 
 const store = useInventoryStore();

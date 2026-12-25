@@ -2066,6 +2066,18 @@ button.inv-buy-mini {
   color: var(--primary-text);
 }
 
+.inv-send-lead {
+  font-size: var(--font-body);
+}
+
+.inv-send-date {
+  width: 146px;
+}
+
+.inv-send-time {
+  width: 96px;
+}
+
 .inv-receive-head {
   display: grid;
   align-items: end;

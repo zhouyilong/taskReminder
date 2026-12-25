@@ -8,6 +8,7 @@
 mod entries;
 mod maintenance;
 mod people;
+pub(crate) mod purchases;
 
 use axum::{extract::FromRequestParts, http::request::Parts};
 use chrono::NaiveDateTime;
@@ -374,8 +375,8 @@ async fn notify_family(state: &AppState, space_id: &str, seq: i64) {
 }
 
 /// 一次写操作：已锁住日历行，`seq` 是这次改动要写的序号。
-struct Write {
-    tx: Transaction<'static, MySql>,
+pub(crate) struct Write {
+    pub(crate) tx: Transaction<'static, MySql>,
     space_id: String,
     seq: i64,
     me: FamilyPerson,
@@ -384,11 +385,25 @@ struct Write {
 }
 
 impl Write {
-    async fn begin(state: &AppState, user_id: &str, space_id: &str) -> ServerResult<Self> {
+    pub(crate) async fn begin(
+        state: &AppState,
+        user_id: &str,
+        space_id: &str,
+    ) -> ServerResult<Self> {
         require_family(&state.pool, user_id, space_id).await?;
         ensure_people(state, space_id).await?;
         let mut tx = state.pool.begin().await?;
         let seq = lock_board(&mut tx, space_id).await? + 1;
+        Self::in_tx(tx, seq, user_id, space_id).await
+    }
+
+    /// 在已经锁住日历行的事务里继续写，`seq` 是这次改动要写的序号。
+    async fn in_tx(
+        mut tx: Transaction<'static, MySql>,
+        seq: i64,
+        user_id: &str,
+        space_id: &str,
+    ) -> ServerResult<Self> {
         require_family(&mut *tx, user_id, space_id).await?;
         let people = load_people(&mut tx, space_id, -1).await?;
         let me = people

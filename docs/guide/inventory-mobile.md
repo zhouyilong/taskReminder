@@ -5,7 +5,7 @@
 ## 基本约定
 
 - 前缀 `/api/v1/inventory`，都要 `Authorization: Bearer <访问令牌>`（与其他接口相同的登录与续期方式）。
-- 先看健康接口 `GET /api/v1/health`：`inventoryFeatures` 含 `inventory.core` 才可用，含 `inventory.purchase` 才有采购（v3.2.24）；`inventoryPhotoMaxBytes` 为照片单张上限（字节）。
+- 先看健康接口 `GET /api/v1/health`：`inventoryFeatures` 含 `inventory.core` 才可用，含 `inventory.purchase` 才有采购（v3.2.24），含 `inventory.purchase_family` 才能把采购发到家庭待办（v3.2.28）；`inventoryPhotoMaxBytes` 为照片单张上限（字节）。
 - JSON 字段一律 camelCase；时间为 UTC 的 RFC 3339（`2026-12-10T08:30:00.000Z`），日期为 `YYYY-MM-DD`。
 - 不是空间成员时一律返回 404（不暴露空间是否存在）；管理员才能做的操作返回 403；关闭收纳功能时所有接口返回 403。
 - 错误体 `{ "code": "...", "message": "中文原因" }`，可直接展示 `message`。
@@ -63,12 +63,20 @@
 | `PATCH /spaces/{id}/purchases/{pid}` | 只带改动的字段，可空字段传 `null` 清除；**已入库的只能改** `paidAmount`、`purchaseDate`、`channel`、`note` |
 | `POST /spaces/{id}/purchases/delete` | `{ ids }` 删除（不进回收站，已入库的物品不受影响） |
 | `POST /spaces/{id}/purchases/receive` | 入库 `{ purchaseDate?, entries: [{ id, quantity?, paidAmount?, expireDate?, locationId? }] }`，最多 200 项 |
+| `POST /spaces/{id}/purchases/family-todo` | 合成一条家庭待办（v3.2.28）`{ id, ids, startDate?, startTime?, userIds? }`，最多 100 项；只用于家庭空间 |
+| `POST /spaces/{id}/purchases/not-bought` | 没买到（v3.2.28）`{ ids }`：恢复为待购买并离开原来的待办 |
 
 - 字段：`name` ≤ 40 字；`quantity` 须大于 0；`estPrice` 为预计**单价**、`paidAmount` 为实付**合计**（元）；`channel` ≤ 20 字；`link` 为空或 `http(s)://` 地址；`note` ≤ 500 字；`needBy` 为希望在这天前买到。`itemId` 表示给这件物品补货（须是空间里未删除的物品）；`assigneeUserId` 须是家庭成员（个人空间忽略）；`locationId` 为计划放到的位置。每个空间最多 500 个待购买。
 - 其他只读字段：`source`（`manual` 手动 / `lowstock` 库存不足自动加入）、`receivedQuantity`、`purchaseDate`、`receivedAt`、`receivedBy`、`receivedItemId`（入库到的物品）。
 - **自动加入**：物品设了 `minQuantity`，新建或修改后从“不缺”变成“缺”（数量 ≤ 提醒值，或状态改为 `used_up`）时，服务端自动加一条 `source = lowstock` 的待购买（数量为提醒值向上取整、至少 1）；这件物品已有待购买时不再加。返回结果的 `purchases` 里会带上它。
 - **入库**：`purchaseDate` 省略为服务端业务时区的今天；`quantity` 省略为计划数量。`itemId` 指向的物品还在时，数量加到它上面，更新购买日期、单价（`paidAmount ÷ 数量`）与到期日（给了 `expireDate` 时），已用完的改回收纳中；否则新建一件物品（名称、单位、分类取自采购项）。`locationId` 省略为默认位置（补货为物品现在的位置，新物品为计划位置），显式 `null` 为未放置。已入库的项再次提交会被跳过（重试安全）。返回本次改动的物品与采购项，没有位置的物品可以提示用户去放置（`items/batch` 带 `locationId`）。
-- 动态里的 `action`：`purchase.create` / `purchase.update` / `purchase.delete` / `purchase.auto`（自动加入）/ `item.purchase`（采购入库，`targetId` 为物品）。
+- 动态里的 `action`：`purchase.create` / `purchase.update` / `purchase.delete` / `purchase.auto`（自动加入）/ `purchase.family`（发到家庭待办）/ `purchase.bought`（家庭待办勾了完成）/ `purchase.reopen`（恢复为待购买）/ `item.purchase`（采购入库，`targetId` 为物品）。
+
+### 发到家庭待办（v3.2.28）
+
+- `id` 为客户端生成的待办 ID，重复提交返回已有结果；`userIds` 为账号 ID，空为谁都可以；`startDate` 省略时没有日期、不提醒。已买到、已入库或已在别的待办里的采购项自动跳过，一项都不能发时返回 400。待办的标题与清单由服务端生成。
+- 采购项多三个只读字段：`familyEntryId`（所在的家庭待办，待办删除后为空）、`boughtAt`、`boughtBy`（待办勾完成的时间与账号）。**状态仍是 `pending`**，请把有 `boughtAt` 的显示为“已买到，待入库”，入库照常用 `purchases/receive`。
+- 联动由服务端完成，客户端不用自己处理：待办完成 / 取消完成时更新 `boughtAt`；入库、修改、删除采购项时更新待办的清单，全部入库后待办自动完成，全部删除后待办自动删除。两边各发自己的事件（`inventory` 与 `family`），按各自的 `seq` 补拉。
 
 ## 照片
 

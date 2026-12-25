@@ -1362,6 +1362,7 @@ mod tests {
                 cloud: true,
                 supported: self.supported,
                 purchase: false,
+                purchase_family: false,
                 user_id: "u-me".into(),
             }
         }
