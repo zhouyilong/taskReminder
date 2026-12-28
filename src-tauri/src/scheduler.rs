@@ -465,6 +465,7 @@ impl ReminderScheduler {
         window.emit(NOTIFICATION_PREVIEW_EVENT, true).ok();
         window.show().ok();
         window.set_always_on_top(true).ok();
+        crate::notification_panel::present(&window);
         let scheduler = self.clone();
         std::thread::spawn(move || {
             std::thread::sleep(NOTIFICATION_PREVIEW_DURATION);
@@ -1196,6 +1197,7 @@ pub fn show_chat_popup(app: &AppHandle) -> Result<(), AppError> {
         .ok();
     window.show().ok();
     window.set_always_on_top(true).ok();
+    crate::notification_panel::present(&window);
     Ok(())
 }
 
@@ -1211,7 +1213,9 @@ fn emit_notification(
     window.show().ok();
     // 重新置顶：弹窗已在显示、又被其他置顶窗口盖住时提到最上层。
     window.set_always_on_top(true).ok();
-    if focus {
+    crate::notification_panel::present(&window);
+    // Mac 上提醒不抢键盘焦点，避免打断正在进行的输入，也避免把用户从全屏应用里拉出来。
+    if focus && !cfg!(target_os = "macos") {
         window.set_focus().ok();
     }
     Ok(screen)
@@ -1226,7 +1230,7 @@ fn popup_window(
     let window = if let Some(existing) = app.get_webview_window("notification") {
         existing
     } else {
-        WebviewWindowBuilder::new(
+        let window = WebviewWindowBuilder::new(
             app,
             "notification",
             WebviewUrl::App("notification.html".into()),
@@ -1239,7 +1243,9 @@ fn popup_window(
         .resizable(false)
         .inner_size(width, height)
         .build()
-        .map_err(|e| AppError::System(e.to_string()))?
+        .map_err(|e| AppError::System(e.to_string()))?;
+        crate::notification_panel::install(&window);
+        window
     };
     let _ = window.set_shadow(false);
     let _ = window.set_zoom(zoom);

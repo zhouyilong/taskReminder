@@ -21,6 +21,7 @@ mod local_api;
 mod local_files;
 mod maintenance;
 mod models;
+mod notification_panel;
 mod notification_queue;
 mod paths;
 mod quick_add;

@@ -14,7 +14,35 @@ use crate::presence::Presence;
 /// 当前协议与库结构版本。
 pub const SCHEMA_VERSION: &str = "3.0.0";
 
+/// Windows 客户端写死的平台名，不得修改。
 pub const WINDOWS_X86_64: &str = "windows-x86_64";
+/// v3.2.29：Apple 芯片 Mac 的更新包平台。
+pub const DARWIN_AARCH64: &str = "darwin-aarch64";
+
+/// 服务端接受的更新包平台。
+pub const RELEASE_PLATFORMS: &[&str] = &[WINDOWS_X86_64, DARWIN_AARCH64];
+
+pub fn is_release_platform(platform: &str) -> bool {
+    RELEASE_PLATFORMS.contains(&platform)
+}
+
+/// 更新包在服务端保存与下发时使用的文件名。Windows 的名字被 3.2.28 客户端写死，不得修改。
+pub fn release_file_name(platform: &str, version: &str) -> Option<String> {
+    match platform {
+        WINDOWS_X86_64 => Some(format!("TaskReminderApp_{version}_x64_zh-CN.msi")),
+        DARWIN_AARCH64 => Some(format!("TaskReminderApp_{version}_aarch64.app.tar.gz")),
+        _ => None,
+    }
+}
+
+/// 上传文件名必须带的后缀。
+pub fn release_upload_suffix(platform: &str) -> Option<&'static str> {
+    match platform {
+        WINDOWS_X86_64 => Some(".msi"),
+        DARWIN_AARCH64 => Some(".tar.gz"),
+        _ => None,
+    }
+}
 
 /// v3.2.0：待办多次提醒（`tasks.reminder_offsets`）。
 pub const SYNC_FEATURE_TASK_REMINDER_OFFSETS: &str = "task.reminderOffsets";
@@ -965,5 +993,22 @@ mod tests {
         assert_eq!(batches[2].tasks.len(), 2);
         assert_eq!(batches[2].tasks[0].id, "small-2");
         assert_eq!(batches[2].tasks[1].id, "small-3");
+    }
+
+    #[test]
+    fn windows_release_names_stay_what_3_2_28_clients_require() {
+        assert_eq!(WINDOWS_X86_64, "windows-x86_64");
+        assert_eq!(
+            release_file_name("windows-x86_64", "3.2.29").as_deref(),
+            Some("TaskReminderApp_3.2.29_x64_zh-CN.msi")
+        );
+        assert_eq!(release_upload_suffix("windows-x86_64"), Some(".msi"));
+        assert!(is_release_platform(DARWIN_AARCH64));
+        assert_eq!(
+            release_file_name(DARWIN_AARCH64, "3.2.29").as_deref(),
+            Some("TaskReminderApp_3.2.29_aarch64.app.tar.gz")
+        );
+        assert!(!is_release_platform("darwin-universal"));
+        assert!(release_file_name("linux-x86_64", "3.2.29").is_none());
     }
 }

@@ -57,6 +57,33 @@ fn cache_restarts_replaces_and_cleans_after_upgrade() {
     assert_eq!(std::fs::read_dir(root).unwrap().count(), 0);
 }
 
+/// 3.2.28 客户端写死的校验条件。样例不引用常量，避免以后改常量时测试跟着变、却放走了旧客户端不认的包。
+#[test]
+fn windows_3_2_28_client_contract_stays_fixed() {
+    let id = "550e8400-e29b-41d4-a716-446655440000";
+    let release = ReleaseInfo {
+        id: id.into(),
+        version: "3.2.29".into(),
+        platform: "windows-x86_64".into(),
+        file_name: "TaskReminderApp_3.2.29_x64_zh-CN.msi".into(),
+        file_size: 12,
+        sha256: "a".repeat(64),
+        notes: String::new(),
+        published_at: "2026-12-27T00:00:00Z".into(),
+        download_url: format!("/api/v1/updates/download/{id}"),
+    };
+    assert!(cache::validate_release(&release, "3.2.28"));
+
+    let mut mac = release.clone();
+    mac.platform = "darwin-aarch64".into();
+    mac.file_name = "TaskReminderApp_3.2.29_aarch64.app.tar.gz".into();
+    assert!(!cache::validate_release(&mac, "3.2.28"));
+
+    let mut renamed = release.clone();
+    renamed.file_name = "任务提醒_3.2.29_x64_zh-CN.msi".into();
+    assert!(!cache::validate_release(&renamed, "3.2.28"));
+}
+
 #[test]
 fn rejects_tampered_cache_unsafe_metadata_and_downgrades() {
     let root = tempfile::tempdir().unwrap();

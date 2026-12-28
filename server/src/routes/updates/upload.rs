@@ -1,5 +1,4 @@
 use std::collections::HashSet;
-use std::path::Path;
 
 use axum::{
     extract::{
@@ -11,7 +10,7 @@ use axum::{
 };
 use sha2::{Digest, Sha256};
 use task_reminder_core::{
-    protocol::{AdminReleaseSummary, WINDOWS_X86_64},
+    protocol::{release_file_name, release_upload_suffix, AdminReleaseSummary, WINDOWS_X86_64},
     version::parse_version,
 };
 use tempfile::{NamedTempFile, TempPath};
@@ -37,6 +36,7 @@ struct StagedFile {
     path: TempPath,
     size: u64,
     sha256: String,
+    upload_name: String,
 }
 
 struct ReleaseUpload {
@@ -111,18 +111,37 @@ async fn read_upload(state: &AppState, mut multipart: Multipart) -> ServerResult
             ServerError::BadRequest("版本号须为合法的 SemVer，可带预发布后缀".to_string())
         })?;
     validate_platform(&platform)?;
-    let file = file.ok_or_else(|| ServerError::BadRequest("请选择 MSI 安装包".to_string()))?;
+    let file = file.ok_or_else(|| ServerError::BadRequest("请选择安装包".to_string()))?;
+    let suffix = release_upload_suffix(&platform).expect("平台已校验");
+    if !file.upload_name.to_ascii_lowercase().ends_with(suffix) {
+        let message = if platform == WINDOWS_X86_64 {
+            "请选择 .msi 安装包"
+        } else {
+            "请选择 .tar.gz 更新包"
+        };
+        return Err(ServerError::BadRequest(message.to_string()));
+    }
     let path = file.path.to_path_buf();
-    let valid = tokio::task::spawn_blocking(move || {
-        msi::open(path).is_ok_and(|package| package.package_type() == msi::PackageType::Installer)
+    let check_platform = platform.clone();
+    let check_version = version.clone();
+    let checked = tokio::task::spawn_blocking(move || {
+        if check_platform == WINDOWS_X86_64 {
+            if msi::open(&path)
+                .is_ok_and(|package| package.package_type() == msi::PackageType::Installer)
+            {
+                Ok(())
+            } else {
+                Err(ServerError::BadRequest(
+                    "文件不是有效的 MSI 安装包".to_string(),
+                ))
+            }
+        } else {
+            super::macos_package::validate(&path, &check_version)
+        }
     })
     .await
     .map_err(join_error)?;
-    if !valid {
-        return Err(ServerError::BadRequest(
-            "文件不是有效的 MSI 安装包".to_string(),
-        ));
-    }
+    checked?;
 
     Ok(ReleaseUpload {
         file,
@@ -135,13 +154,8 @@ async fn read_upload(state: &AppState, mut multipart: Multipart) -> ServerResult
 }
 
 async fn stage_file(state: &AppState, mut field: Field<'_>) -> ServerResult<StagedFile> {
-    let is_msi = field
-        .file_name()
-        .and_then(|name| Path::new(name).extension())
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("msi"));
-    if !is_msi {
-        return Err(ServerError::BadRequest("请选择 .msi 安装包".to_string()));
-    }
+    // 平台字段可能在文件之后才出现，后缀与内容等全部字段读完再按平台校验。
+    let upload_name = field.file_name().unwrap_or_default().to_string();
 
     let root = &state.config.updates_storage_dir;
     fs::create_dir_all(root).await.map_err(storage_error)?;
@@ -169,6 +183,7 @@ async fn stage_file(state: &AppState, mut field: Field<'_>) -> ServerResult<Stag
         path,
         size,
         sha256: hex::encode(hash.finalize()),
+        upload_name,
     })
 }
 
@@ -205,7 +220,8 @@ async fn publish_upload(
     uploaded_by: Option<String>,
 ) -> ServerResult<(StatusCode, Json<AdminReleaseSummary>)> {
     let id = Uuid::new_v4().to_string();
-    let file_name = format!("TaskReminderApp_{}_x64_zh-CN.msi", upload.version);
+    let file_name = release_file_name(&upload.platform, &upload.version)
+        .ok_or_else(|| ServerError::BadRequest("更新包平台无效".to_string()))?;
     let relpath = format!("{}/{}/{id}/{file_name}", upload.platform, upload.version);
     let final_path = state.config.updates_storage_dir.join(&relpath);
 
