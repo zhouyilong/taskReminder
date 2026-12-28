@@ -1,7 +1,7 @@
 use std::{io::Write, path::Path};
 
 use sha2::{Digest, Sha256};
-use task_reminder_core::protocol::{LatestReleaseResponse, WINDOWS_X86_64};
+use task_reminder_core::protocol::LatestReleaseResponse;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpListener,
@@ -15,8 +15,12 @@ fn release(version: &str, bytes: &[u8]) -> ReleaseInfo {
         download_url: format!("/api/v1/updates/download/{id}"),
         id,
         version: version.to_owned(),
-        platform: WINDOWS_X86_64.to_owned(),
-        file_name: format!("TaskReminderApp_{version}_x64_zh-CN.msi"),
+        platform: cache::current_platform().to_owned(),
+        file_name: task_reminder_core::protocol::release_file_name(
+            cache::current_platform(),
+            version,
+        )
+        .expect("当前平台有更新包文件名"),
         file_size: bytes.len() as u64,
         sha256: format!("{:x}", Sha256::digest(bytes)),
         notes: String::new(),
@@ -72,16 +76,33 @@ fn windows_3_2_28_client_contract_stays_fixed() {
         published_at: "2026-12-27T00:00:00Z".into(),
         download_url: format!("/api/v1/updates/download/{id}"),
     };
-    assert!(cache::validate_release(&release, "3.2.28"));
+    assert!(cache::validate_release_for(
+        &release,
+        "3.2.28",
+        "windows-x86_64"
+    ));
 
     let mut mac = release.clone();
     mac.platform = "darwin-aarch64".into();
     mac.file_name = "TaskReminderApp_3.2.29_aarch64.app.tar.gz".into();
-    assert!(!cache::validate_release(&mac, "3.2.28"));
+    assert!(!cache::validate_release_for(
+        &mac,
+        "3.2.28",
+        "windows-x86_64"
+    ));
+    assert!(cache::validate_release_for(
+        &mac,
+        "3.2.28",
+        "darwin-aarch64"
+    ));
 
     let mut renamed = release.clone();
     renamed.file_name = "任务提醒_3.2.29_x64_zh-CN.msi".into();
-    assert!(!cache::validate_release(&renamed, "3.2.28"));
+    assert!(!cache::validate_release_for(
+        &renamed,
+        "3.2.28",
+        "windows-x86_64"
+    ));
 }
 
 #[test]
@@ -133,9 +154,10 @@ async fn checks_public_endpoint_and_downloads_verified_bytes() {
     let responder = tokio::spawn(async move {
         let (mut stream, _) = listener.accept().await.unwrap();
         let request = read_headers(&mut stream).await;
-        assert!(request.starts_with(
-            "GET /api/v1/updates/latest?platform=windows-x86_64&current_version=3.0.2 HTTP/1.1"
-        ));
+        assert!(request.starts_with(&format!(
+            "GET /api/v1/updates/latest?platform={}&current_version=3.0.2 HTTP/1.1",
+            cache::current_platform()
+        )));
         let json = serde_json::to_vec(&LatestReleaseResponse {
             has_update: true,
             release: Some(published.clone()),

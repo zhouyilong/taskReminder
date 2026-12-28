@@ -1,5 +1,5 @@
 <template>
-  <div class="titlebar" @dblclick="toggleMaximize">
+  <div class="titlebar" :class="{ 'is-mac': isMac }" @dblclick="toggleMaximize">
     <div class="titlebar-left" data-tauri-drag-region>
       <span class="app-logo" aria-hidden="true">
         <svg viewBox="0 0 24 24">
@@ -60,7 +60,7 @@
       </button>
     </div>
     <div class="titlebar-actions">
-      <button class="icon-button" type="button" title="搜索（Ctrl+K）" aria-label="搜索" @click="openSearch">
+      <button class="icon-button" type="button" :title="shortcutText('搜索（Ctrl+K）')" aria-label="搜索" @click="openSearch">
         <svg viewBox="0 0 24 24" aria-hidden="true" class="stroke-icon">
           <circle cx="11" cy="11" r="6.5" />
           <path d="M20 20l-4.2-4.2" />
@@ -104,8 +104,8 @@
         </svg>
       </button>
     </div>
-    <span class="titlebar-divider" aria-hidden="true"></span>
-    <div class="titlebar-controls">
+    <span v-if="!isMac" class="titlebar-divider" aria-hidden="true"></span>
+    <div v-if="!isMac" class="titlebar-controls">
       <button class="titlebar-button" type="button" title="最小化" @click="handleMinimize">
         <svg viewBox="0 0 10 10" aria-hidden="true">
           <rect x="1" y="5" width="8" height="1.5" />
@@ -139,6 +139,7 @@ import { useUpdater } from "../composables/useUpdater";
 import { useSearchPalette } from "../composables/useSearchPalette";
 import { buildVersionBadge } from "../update";
 import { useChangelog } from "../composables/useChangelog";
+import { isMac, shortcutText } from "../platform";
 
 const props = defineProps<{
   appVersion: string;

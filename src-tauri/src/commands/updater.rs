@@ -12,7 +12,9 @@ use reqwest::{
 };
 use serde::{Deserialize, Serialize};
 use task_reminder_core::{
-    protocol::{AdminReleaseSummary, UpdateAdminReleaseRequest, WINDOWS_X86_64},
+    protocol::{
+        is_release_platform, release_upload_suffix, AdminReleaseSummary, UpdateAdminReleaseRequest,
+    },
     version::parse_version,
 };
 use tauri::{AppHandle, Emitter, State, WebviewWindow};
@@ -126,17 +128,17 @@ fn release_path(id: &str) -> ApiResult<String> {
     Ok(format!("{RELEASES}/{id}"))
 }
 
-fn msi_name(path: &Path) -> Result<String, AppError> {
-    if !path
-        .extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("msi"))
-    {
-        return Err(AppError::Invalid("请选择 .msi 安装包".into()));
-    }
-    path.file_name()
+fn package_name(path: &Path) -> Result<String, AppError> {
+    let name = path
+        .file_name()
         .and_then(|name| name.to_str())
-        .map(str::to_owned)
-        .ok_or_else(|| AppError::Invalid("无法读取安装包文件名".into()))
+        .ok_or_else(|| AppError::Invalid("无法读取安装包文件名".into()))?;
+    let lower = name.to_ascii_lowercase();
+    if lower.ends_with(".msi") || lower.ends_with(".tar.gz") {
+        Ok(name.to_owned())
+    } else {
+        Err(AppError::Invalid("请选择 .msi 或 .tar.gz 更新包".into()))
+    }
 }
 
 fn guess_version(name: &str) -> Option<String> {
@@ -156,14 +158,14 @@ pub async fn admin_pick_release_file(
     let Some(path) = app
         .dialog()
         .file()
-        .set_title("选择 MSI 安装包")
-        .add_filter("MSI 安装包", &["msi"])
+        .set_title("选择更新包")
+        .add_filter("更新包", &["msi", "gz"])
         .blocking_pick_file()
     else {
         return Ok(None);
     };
     let path = path.into_path().map_err(|err| err.to_string())?;
-    let file_name = into_api(msi_name(&path))?;
+    let file_name = into_api(package_name(&path))?;
     let meta = tokio::fs::metadata(&path)
         .await
         .map_err(|err| err.to_string())?;
@@ -239,13 +241,17 @@ async fn send_upload(
     upload: &UploadRelease,
 ) -> Result<reqwest::Response, AppError> {
     let path = Path::new(&upload.file_path);
-    let name = msi_name(path)?;
+    let name = package_name(path)?;
+    let suffix = release_upload_suffix(&upload.platform).unwrap_or("");
+    if !name.to_ascii_lowercase().ends_with(suffix) {
+        return Err(AppError::Invalid("安装包与所选平台不一致".into()));
+    }
     let file = tokio::fs::File::open(path).await?;
     let metadata = file.metadata().await?;
     if !metadata.is_file() || metadata.len() == 0 {
-        return Err(AppError::Invalid("请选择非空的 MSI 文件".into()));
+        return Err(AppError::Invalid("请选择非空的更新包".into()));
     }
-    if upload.platform != WINDOWS_X86_64
+    if !is_release_platform(&upload.platform)
         || upload.version.len() > 32
         || !parse_version(&upload.version).is_ok_and(|version| version.build.is_empty())
     {

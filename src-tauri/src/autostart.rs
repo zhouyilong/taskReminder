@@ -60,6 +60,12 @@ fn linux_desktop_content(exe: &Path) -> String {
 
 pub fn enable_autostart() -> Result<(), AppError> {
     let exe = current_executable_path()?;
+    #[cfg(target_os = "macos")]
+    if !crate::updater::macos_install_location_ok() {
+        return Err(AppError::Invalid(
+            "请先把应用拖到“应用程序”，再打开开机自启".into(),
+        ));
+    }
 
     #[cfg(windows)]
     {

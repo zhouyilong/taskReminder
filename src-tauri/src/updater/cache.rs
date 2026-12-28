@@ -7,7 +7,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use task_reminder_core::{
-    protocol::{ReleaseInfo, WINDOWS_X86_64},
+    protocol::{release_file_name, ReleaseInfo, DARWIN_AARCH64, WINDOWS_X86_64},
     version::{compare_versions, parse_version},
 };
 use tempfile::TempPath;
@@ -20,7 +20,21 @@ pub struct CachedRelease {
     pub release: ReleaseInfo,
 }
 
+/// 当前客户端查询与校验所用的平台。Windows 仍是 `windows-x86_64`。
+pub fn current_platform() -> &'static str {
+    if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        DARWIN_AARCH64
+    } else {
+        WINDOWS_X86_64
+    }
+}
+
 pub fn validate_release(release: &ReleaseInfo, current: &str) -> bool {
+    validate_release_for(release, current, current_platform())
+}
+
+/// 按指定平台校验。Windows 的文件名规则与 3.2.28 客户端写死的一致。
+pub fn validate_release_for(release: &ReleaseInfo, current: &str, platform: &str) -> bool {
     let (Ok(version), Ok(current), Ok(id)) = (
         parse_version(&release.version),
         parse_version(current),
@@ -28,12 +42,15 @@ pub fn validate_release(release: &ReleaseInfo, current: &str) -> bool {
     ) else {
         return false;
     };
+    let Some(file_name) = release_file_name(platform, &release.version) else {
+        return false;
+    };
     version.build.is_empty()
         && release.version.len() <= 32
         && compare_versions(&version, &current).is_gt()
         && id.to_string() == release.id
-        && release.platform == WINDOWS_X86_64
-        && release.file_name == format!("TaskReminderApp_{}_x64_zh-CN.msi", release.version)
+        && release.platform == platform
+        && release.file_name == file_name
         && release.download_url == format!("/api/v1/updates/download/{}", release.id)
         && release.file_size > 0
         && release.sha256.len() == 64

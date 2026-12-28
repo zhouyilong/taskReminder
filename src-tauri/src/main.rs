@@ -19,6 +19,7 @@ mod http;
 mod kinds;
 mod local_api;
 mod local_files;
+mod macos_menu;
 mod maintenance;
 mod models;
 mod notification_panel;
@@ -353,6 +354,9 @@ fn main() {
                 }
 
                 tray::setup_tray(app_handle).map_err(|e| AppError::System(e.to_string()))?;
+                macos_menu::install(app_handle).map_err(|e| AppError::System(e.to_string()))?;
+                #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+                updater::cleanup_macos_backup();
 
                 // 开发模式：窗口标题加 [开发] 标识
                 if dev_mode {
@@ -445,6 +449,22 @@ fn main() {
             })();
             result.map_err(|e| Box::new(e) as Box<dyn std::error::Error>)
         })
-        .run(tauri::generate_context!())
-        .expect("运行 Tauri 应用失败");
+        .build(tauri::generate_context!())
+        .expect("运行 Tauri 应用失败")
+        .run(|app, event| {
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = event {
+                windows::main_window::show(app);
+                let handle = app.clone();
+                std::thread::spawn(move || {
+                    if let Some(state) = handle.try_state::<AppState>() {
+                        if !state.scheduler.queue().snapshot().is_empty() {
+                            let _ = state.scheduler.reveal_pending();
+                        }
+                    }
+                });
+            }
+            #[cfg(not(target_os = "macos"))]
+            let _ = (app, event);
+        });
 }

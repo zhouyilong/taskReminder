@@ -17,6 +17,7 @@ export function parseUploadOptions(args) {
       notes: { type: "string" },
       draft: { type: "boolean", default: false },
       overwrite: { type: "boolean", default: false },
+      platform: { type: "string" },
       help: { type: "boolean", short: "h", default: false }
     }
   });
@@ -39,7 +40,18 @@ function serverAddress(raw) {
   return url.href.replace(/\/+$/, "");
 }
 
-async function findInstaller(root, version) {
+async function findInstaller(root, version, platform) {
+  if (platform === "darwin-aarch64") {
+    const bundle = join(root, "src-tauri", "target", "release", "bundle", "macos");
+    const file = join(bundle, `TaskReminderApp_${version}_aarch64.app.tar.gz`);
+    try {
+      await access(file);
+      return file;
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+    }
+    throw new Error(`找不到 v${version} 的 Mac 更新包，请先构建或通过 --file 指定。`);
+  }
   const bundle = join(root, "src-tauri", "target", "release", "bundle", "msi");
   for (const file of [`任务提醒_${version}_x64_zh-CN.msi`, `TaskReminderApp_${version}_x64_zh-CN.msi`]) {
     const candidate = join(bundle, file);
@@ -64,8 +76,13 @@ async function responseJson(response, action) {
 export async function uploadRelease(options, { env = process.env, root = PROJECT_ROOT } = {}) {
   const version = validateVersion(options.version ?? JSON.parse(await readFile(join(root, "package.json"), "utf8")).version);
   const server = serverAddress(env.TASKREMINDER_SERVER_URL || env.TASK_REMINDER_DEFAULT_SERVER_URL || DEFAULT_SERVER_URL);
-  const file = options.file ? resolve(options.file) : await findInstaller(root, version);
-  if (!/\.msi$/i.test(file)) throw new Error("安装包必须是 .msi 文件。");
+  const platform = options.platform || PLATFORM;
+  if (platform !== "windows-x86_64" && platform !== "darwin-aarch64") {
+    throw new Error("平台只能是 windows-x86_64 或 darwin-aarch64。");
+  }
+  const file = options.file ? resolve(options.file) : await findInstaller(root, version, platform);
+  if (platform === "windows-x86_64" && !/\.msi$/i.test(file)) throw new Error("安装包必须是 .msi 文件。");
+  if (platform === "darwin-aarch64" && !/\.tar\.gz$/i.test(file)) throw new Error("Mac 更新包必须是 .tar.gz 文件。");
   const packageBlob = await openAsBlob(file, { type: "application/octet-stream" });
   if (!packageBlob.size) throw new Error("安装包不能为空。");
   const notes = await readFile(options.notes ? resolve(options.notes) : join(root, "docs", "release-notes", `v${version}.md`), "utf8");
@@ -92,7 +109,7 @@ export async function uploadRelease(options, { env = process.env, root = PROJECT
 
   const form = new FormData();
   form.set("version", version);
-  form.set("platform", PLATFORM);
+  form.set("platform", platform);
   form.set("notes", notes);
   form.set("is_published", String(!options.draft));
   form.set("overwrite", String(Boolean(options.overwrite)));
@@ -109,7 +126,7 @@ export async function uploadRelease(options, { env = process.env, root = PROJECT
 async function main() {
   const options = parseUploadOptions(process.argv.slice(2));
   if (options.help) {
-    console.log("pnpm release:upload [--version 3.0.2] [--file <安装包.msi>] [--notes <说明文件>] [--draft] [--overwrite]");
+    console.log("pnpm release:upload [--version 3.0.2] [--platform windows-x86_64|darwin-aarch64] [--file <安装包>] [--notes <说明文件>] [--draft] [--overwrite]");
     return;
   }
   const release = await uploadRelease(options);

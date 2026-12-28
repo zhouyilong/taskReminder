@@ -34,6 +34,8 @@ describe("resolveShortcut", () => {
   it("handles Escape and Delete, ignoring Delete while typing or composing", () => {
     expect(resolveShortcut(key({ key: "Escape" }))).toEqual({ type: "escape" });
     expect(resolveShortcut(key({ key: "Delete", target: fakeElement(false) }))).toEqual({ type: "delete" });
+    expect(resolveShortcut(key({ key: "Backspace", target: fakeElement(false) }))).toEqual({ type: "delete" });
+    expect(resolveShortcut(key({ key: "Backspace", target: fakeElement(true) }))).toBeNull();
     expect(resolveShortcut(key({ key: "Delete", target: fakeElement(true) }))).toBeNull();
     expect(resolveShortcut(key({ key: "Escape", isComposing: true } as never))).toBeNull();
     expect(resolveShortcut(key({ key: "a" }))).toBeNull();
