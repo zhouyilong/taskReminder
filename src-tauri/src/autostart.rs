@@ -58,21 +58,10 @@ fn linux_desktop_content(exe: &Path) -> String {
     )
 }
 
-/// Mac 上只有装在“应用程序”里才允许写入开机自启。
-#[cfg(target_os = "macos")]
-pub fn macos_autostart_allowed() -> bool {
-    crate::updater::macos_install_location_ok()
-}
-
-#[cfg(not(target_os = "macos"))]
-pub fn macos_autostart_allowed() -> bool {
-    true
-}
-
 pub fn enable_autostart() -> Result<(), AppError> {
     let exe = current_executable_path()?;
     #[cfg(target_os = "macos")]
-    if !macos_autostart_allowed() {
+    if !crate::updater::macos_install_location_ok() {
         return Err(AppError::Invalid(
             "请先把应用拖到“应用程序”，再打开开机自启".into(),
         ));

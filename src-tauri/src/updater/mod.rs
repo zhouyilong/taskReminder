@@ -31,14 +31,15 @@ pub fn cleanup_macos_backup() {
 }
 
 /// Mac 自启与更新共用：只有装在“应用程序”里的应用可以替换和写入开机自启。
+#[cfg(target_os = "macos")]
 pub fn macos_install_location_ok() -> bool {
-    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    #[cfg(target_arch = "aarch64")]
     {
         installer::bundle_path().is_some_and(|bundle| installer::install_blocker(&bundle).is_none())
     }
-    #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+    #[cfg(not(target_arch = "aarch64"))]
     {
-        true
+        false
     }
 }
 
