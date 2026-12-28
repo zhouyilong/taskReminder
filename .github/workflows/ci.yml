@@ -145,7 +145,7 @@ jobs:
   # Mac 上的桌面端检查。失败不影响 Windows 任务。
   tauri-macos:
     name: tauri (macos)
-    runs-on: macos-14
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
 

@@ -31,7 +31,7 @@ concurrency:
 jobs:
   build-macos:
     name: macOS Apple 芯片
-    runs-on: macos-14
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
 
