@@ -1,5 +1,6 @@
 //! 公开更新分发与管理员版本管理。每次上传使用独立的文件路径和下载 ID。
 
+mod macos_package;
 mod upload;
 
 use std::collections::HashSet;
@@ -18,8 +19,8 @@ use serde::Deserialize;
 use sqlx::{MySql, Row, Transaction};
 use task_reminder_core::{
     protocol::{
-        AdminReleaseSummary, LatestReleaseResponse, ReleaseInfo, UpdateAdminReleaseRequest,
-        WINDOWS_X86_64,
+        is_release_platform, AdminReleaseSummary, LatestReleaseResponse, ReleaseInfo,
+        UpdateAdminReleaseRequest,
     },
     version::{compare_versions, parse_version, Version},
 };
@@ -325,9 +326,9 @@ fn stored_version(value: &str) -> ServerResult<Version> {
 }
 
 fn validate_platform(platform: &str) -> ServerResult<()> {
-    if platform != WINDOWS_X86_64 {
+    if !is_release_platform(platform) {
         return Err(ServerError::BadRequest(
-            "更新包平台仅支持 windows-x86_64".to_string(),
+            "更新包平台仅支持 windows-x86_64 与 darwin-aarch64".to_string(),
         ));
     }
     Ok(())

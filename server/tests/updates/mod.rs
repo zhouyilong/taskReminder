@@ -388,6 +388,17 @@ async fn upload(
     fields: &[(&str, &str)],
     jwt: Option<&str>,
 ) -> Response {
+    upload_named(app, file, version, fields, jwt, "../../package.msi").await
+}
+
+async fn upload_named(
+    app: &Router,
+    file: &[u8],
+    version: &str,
+    fields: &[(&str, &str)],
+    jwt: Option<&str>,
+    filename: &str,
+) -> Response {
     let mut header_bytes = format!(
         "--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"version\"\r\n\r\n{version}\r\n"
     );
@@ -397,7 +408,7 @@ async fn upload(
         ));
     }
     header_bytes.push_str(&format!(
-        "--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"../../package.msi\"\r\n\r\n"
+        "--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{filename}\"\r\n\r\n"
     ));
     let mut chunks = vec![Ok::<_, std::io::Error>(Bytes::from(header_bytes))];
     chunks.extend(
@@ -416,8 +427,12 @@ async fn upload(
 }
 
 async fn latest(app: &Router, current: &str) -> LatestReleaseResponse {
+    latest_on(app, WINDOWS_X86_64, current).await
+}
+
+async fn latest_on(app: &Router, platform: &str, current: &str) -> LatestReleaseResponse {
     let current = current.replace('+', "%2B");
-    let uri = format!("/api/v1/updates/latest?platform={WINDOWS_X86_64}&current_version={current}");
+    let uri = format!("/api/v1/updates/latest?platform={platform}&current_version={current}");
     let (status, body) = send_json::<()>(app, Method::GET, &uri, None, None).await;
     assert_eq!(status, StatusCode::OK);
     parse_json(&body)
@@ -492,6 +507,115 @@ async fn login(app: &Router, username: &str, password: &str) -> AuthTokenRespons
     .await;
     assert_eq!(status, StatusCode::OK);
     parse_json(&body)
+}
+
+/// 同版本同时有 Windows 与 Mac 包时，按平台查询只能拿到自己的包。
+/// Windows 的文件名与查询参数保持 3.2.28 客户端写死的样子。
+#[tokio::test]
+async fn windows_query_ignores_mac_package_of_the_same_version() {
+    let _database = TEST_DATABASE.lock().await;
+    let Some(TestApp { app, .. }) = setup_test_app().await else {
+        eprintln!("跳过 MySQL 更新包集成测试：未设置 TEST_DATABASE_URL");
+        return;
+    };
+    let windows = installer("windows", 0);
+    let mac = mac_package("3.4.0");
+    let windows_release: AdminReleaseSummary = response_json(
+        upload(&app, &windows, "3.4.0", &[], None).await,
+        StatusCode::CREATED,
+    )
+    .await;
+    let mac_release: AdminReleaseSummary = response_json(
+        upload_named(
+            &app,
+            &mac,
+            "3.4.0",
+            &[("platform", "darwin-aarch64")],
+            None,
+            "TaskReminderApp_3.4.0_aarch64.app.tar.gz",
+        )
+        .await,
+        StatusCode::CREATED,
+    )
+    .await;
+    assert_eq!(
+        windows_release.release.file_name,
+        "TaskReminderApp_3.4.0_x64_zh-CN.msi"
+    );
+    assert_eq!(windows_release.release.platform, "windows-x86_64");
+    assert_eq!(
+        mac_release.release.file_name,
+        "TaskReminderApp_3.4.0_aarch64.app.tar.gz"
+    );
+
+    let windows_latest = latest(&app, "3.2.28").await;
+    assert!(windows_latest.has_update);
+    let release = windows_latest.release.unwrap();
+    assert_eq!(release.id, windows_release.release.id);
+    assert_eq!(release.platform, "windows-x86_64");
+    assert_eq!(release.file_name, "TaskReminderApp_3.4.0_x64_zh-CN.msi");
+    assert_eq!(
+        release.download_url,
+        format!("/api/v1/updates/download/{}", release.id)
+    );
+
+    let mac_latest = latest_on(&app, "darwin-aarch64", "3.2.28").await;
+    assert_eq!(mac_latest.release.unwrap().id, mac_release.release.id);
+
+    // 不带 platform 的上传仍视为 Windows，旧脚本不用改。
+    let again = installer("default-platform", 0);
+    let defaulted: AdminReleaseSummary = response_json(
+        upload(&app, &again, "3.4.1", &[], None).await,
+        StatusCode::CREATED,
+    )
+    .await;
+    assert_eq!(defaulted.release.platform, "windows-x86_64");
+    assert_eq!(
+        latest(&app, "3.4.0").await.release.unwrap().id,
+        defaulted.release.id
+    );
+
+    assert_eq!(
+        upload_named(
+            &app,
+            &mac,
+            "3.4.2",
+            &[("platform", "windows-x86_64")],
+            None,
+            "package.tar.gz",
+        )
+        .await
+        .status(),
+        StatusCode::BAD_REQUEST
+    );
+}
+
+fn mac_package(version: &str) -> Vec<u8> {
+    let plist = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>ylfty.top</string>
+<key>CFBundleShortVersionString</key><string>{version}</string>
+</dict></plist>"#
+    );
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    {
+        let mut builder = tar::Builder::new(&mut encoder);
+        let mut header = tar::Header::new_gnu();
+        header.set_size(plist.len() as u64);
+        header.set_mode(0o644);
+        header.set_cksum();
+        builder
+            .append_data(
+                &mut header,
+                "任务提醒.app/Contents/Info.plist",
+                plist.as_bytes(),
+            )
+            .unwrap();
+        builder.finish().unwrap();
+    }
+    encoder.finish().unwrap()
 }
 
 fn installer(label: &str, payload: usize) -> Vec<u8> {

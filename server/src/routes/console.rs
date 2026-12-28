@@ -77,11 +77,11 @@ pub async fn overview(
     )
     .await?;
 
+    // 每个平台各取最新一条。不能只看最近几条：一个平台连续发版会把另一个平台挤掉。
     let release_rows = sqlx::query(
         "SELECT r.version, r.platform, r.published_at FROM app_releases r
          WHERE r.is_published = 1
-         ORDER BY r.published_at DESC
-         LIMIT 5",
+         ORDER BY r.published_at DESC",
     )
     .fetch_all(&state.pool)
     .await?;
