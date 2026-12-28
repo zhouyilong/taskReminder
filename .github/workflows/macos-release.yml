@@ -78,6 +78,11 @@ jobs:
           security unlock-keychain -p actions "$RUNNER_TEMP/build.keychain"
           security import "$RUNNER_TEMP/macos.p12" -k "$RUNNER_TEMP/build.keychain" -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k actions "$RUNNER_TEMP/build.keychain"
+          # 自签名证书要先被这台机器信任，codesign 才能按名称找到它。
+          openssl pkcs12 -in "$RUNNER_TEMP/macos.p12" -nokeys -clcerts -passin "pass:$MACOS_CERTIFICATE_PASSWORD" -out "$RUNNER_TEMP/macos.cer"
+          security add-trusted-cert -d -r trustRoot -k "$RUNNER_TEMP/build.keychain" "$RUNNER_TEMP/macos.cer"
+          security list-keychains -d user -s "$RUNNER_TEMP/build.keychain"
+          security find-identity -v -p codesigning "$RUNNER_TEMP/build.keychain"
 
       - name: Build app and DMG
         run: pnpm tauri build --bundles app,dmg
@@ -85,6 +90,7 @@ jobs:
       - name: Sign and pack update archive
         env:
           MACOS_SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
+          MACOS_KEYCHAIN: ${{ runner.temp }}/build.keychain
         run: bash scripts/macos-package.sh "$APP_VERSION"
 
       - name: Upload artifacts
