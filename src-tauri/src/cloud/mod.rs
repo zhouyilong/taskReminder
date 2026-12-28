@@ -564,14 +564,30 @@ impl CloudSyncService {
         } else {
             "Linux"
         };
-        let host = std::env::var("COMPUTERNAME")
-            .or_else(|_| std::env::var("HOSTNAME"))
-            .unwrap_or_default();
+        let host = Self::computer_name();
         if host.trim().is_empty() {
             format!("TaskReminder Desktop ({})", os)
         } else {
             format!("{} ({})", host.trim(), os)
         }
+    }
+
+    fn computer_name() -> String {
+        #[cfg(target_os = "macos")]
+        {
+            if let Ok(output) = std::process::Command::new("/usr/sbin/scutil")
+                .args(["--get", "ComputerName"])
+                .output()
+            {
+                let name = String::from_utf8_lossy(&output.stdout).trim().to_string();
+                if output.status.success() && !name.is_empty() {
+                    return name;
+                }
+            }
+        }
+        std::env::var("COMPUTERNAME")
+            .or_else(|_| std::env::var("HOSTNAME"))
+            .unwrap_or_default()
     }
 
     /// 测试指定服务地址连通性。

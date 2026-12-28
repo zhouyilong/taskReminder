@@ -290,6 +290,10 @@ html.sticky-note-mode.is-linux #sticky-family {
 
 /* ---------- 标题栏 ---------- */
 
+.titlebar.is-mac {
+  padding-left: 78px;
+}
+
 .titlebar {
   height: 48px;
   flex-shrink: 0;
@@ -2031,7 +2035,7 @@ label:has(> input[type="checkbox"]) {
 
 .tasks-table .col-datetime,
 .completed-table .col-datetime {
-  width: 156px;
+  width: 176px;
 }
 
 .tasks-table .col-desc,

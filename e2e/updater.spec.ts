@@ -150,7 +150,7 @@ test("administrator can upload, edit, take down and delete an MSI", async ({ app
   await app.getByRole("tab", { name: "云端同步" }).click();
   await app.getByRole("button", { name: "更新包管理" }).click();
   const manager = app.locator(".modal").filter({ hasText: "更新包管理" });
-  await manager.getByRole("button", { name: "选择 MSI 安装包" }).click();
+  await manager.getByRole("button", { name: "选择更新包" }).click();
   await expect(manager.getByLabel("版本号")).toHaveValue("3.2.28");
   await manager.getByLabel("更新说明", { exact: true }).fill("测试版说明");
   await manager.getByRole("button", { name: "上传更新包" }).click();
@@ -223,7 +223,7 @@ test("light theme keeps updater settings, release manager and dialogs readable",
   await app.getByRole("tab", { name: "云端同步" }).click();
   await app.getByRole("button", { name: "更新包管理" }).click();
   const manager = app.locator(".modal").filter({ hasText: "更新包管理" });
-  await manager.getByRole("button", { name: "选择 MSI 安装包" }).click();
+  await manager.getByRole("button", { name: "选择更新包" }).click();
   await manager.getByLabel("更新说明", { exact: true }).fill("浅色模式对比度验证");
   await manager.getByRole("button", { name: "上传更新包" }).click();
   await expect(manager.getByText("浅色模式对比度验证")).toBeVisible();

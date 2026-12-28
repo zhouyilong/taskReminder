@@ -224,7 +224,7 @@
             </div>
           </div>
           <div class="modal-section">
-            <div class="form-row compact">
+            <div v-if="isWindows" class="form-row compact">
               <label>全屏提醒效果</label>
               <select class="select" v-model="settingsDraft.attentionEffect" aria-label="全屏提醒效果">
                 <option v-for="item in ATTENTION_EFFECT_OPTIONS" :key="item.value" :value="item.value">{{ item.label }}</option>
@@ -243,10 +243,10 @@
                 预览
               </button>
             </div>
-            <div class="form-row compact">
+            <div v-if="isWindows" class="form-row compact">
               <span class="field-hint" :class="{ 'is-error': !!attentionPreviewError }">{{ attentionHint }}</span>
             </div>
-            <div class="form-row compact" title="越强光晕越宽、越向屏幕中间延伸，可点“预览”查看">
+            <div v-if="isWindows" class="form-row compact" title="越强光晕越宽、越向屏幕中间延伸，可点“预览”查看">
               <label for="attention-intensity">光晕强度</label>
               <input
                 id="attention-intensity"
@@ -261,7 +261,7 @@
               />
               <span class="tag">{{ attentionIntensityLabel(settingsDraft.attentionIntensity) }}</span>
             </div>
-            <div class="form-row compact" title="错过的提醒仍用橙色标出">
+            <div v-if="isWindows" class="form-row compact" title="错过的提醒仍用橙色标出">
               <label id="attention-color-label">光晕颜色</label>
               <div class="attention-swatches" role="radiogroup" aria-labelledby="attention-color-label">
                 <button
@@ -313,7 +313,7 @@
               <select class="select" v-model="settingsDraft.notificationScreen" aria-label="提醒弹窗位置">
                 <option v-for="item in NOTIFICATION_SCREEN_OPTIONS" :key="item.value" :value="item.value">{{ item.label }}</option>
               </select>
-              <span class="field-hint">显示在该屏幕右下角，避开任务栏</span>
+              <span class="field-hint">显示在该屏幕右下角，避开{{ taskbarLabel }}</span>
             </div>
             <!-- 弹窗大小（v3.2.19）：以默认大小为 100%，文字与按钮同比缩放。 -->
             <div class="form-row compact">
@@ -874,6 +874,7 @@ const handleCheckHolidays = async () => {
 
 // 吸附挂在 Windows 的系统移动循环上判断拖动结束，其他平台交给窗口管理器。
 const isWindows = typeof navigator !== "undefined" && /windows/i.test(navigator.userAgent);
+const taskbarLabel = isWindows || typeof navigator === "undefined" || !/Mac/i.test(navigator.platform || navigator.userAgent) ? "任务栏" : "程序坞";
 const stickySnapHint = isWindows
   ? "拖到屏幕边缘或其他便签旁时自动对齐，拖出屏幕时收回到边缘；松开时按住 Alt 不吸附"
   : "仅在 Windows 上生效";

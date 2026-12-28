@@ -1,5 +1,9 @@
 mod cache;
 pub mod client;
+#[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+mod installer;
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[path = "installer_macos.rs"]
 mod installer;
 
 use std::{
@@ -20,6 +24,23 @@ use crate::{cloud, db::DbManager, errors::AppError, paths, state::AppState, time
 use cache::CachedRelease;
 
 const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub fn cleanup_macos_backup() {
+    installer::cleanup_backup();
+}
+
+/// Mac 自启与更新共用：只有装在“应用程序”里的应用可以替换和写入开机自启。
+pub fn macos_install_location_ok() -> bool {
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    {
+        installer::bundle_path().is_some_and(|bundle| installer::install_blocker(&bundle).is_none())
+    }
+    #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+    {
+        true
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]

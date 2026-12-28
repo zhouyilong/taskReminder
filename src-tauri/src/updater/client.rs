@@ -2,7 +2,7 @@ use std::{path::Path, time::Duration};
 
 use futures_util::StreamExt;
 use reqwest::{redirect, Client, Url};
-use task_reminder_core::protocol::{LatestReleaseResponse, ReleaseInfo, WINDOWS_X86_64};
+use task_reminder_core::protocol::{LatestReleaseResponse, ReleaseInfo};
 use tempfile::TempPath;
 use tokio::{fs, io::AsyncWriteExt};
 use tokio_util::sync::CancellationToken;
@@ -72,20 +72,21 @@ pub async fn latest(
         .map_err(|_| AppError::Invalid("更新服务地址无效".into()))?;
     endpoint
         .query_pairs_mut()
-        .append_pair("platform", WINDOWS_X86_64)
+        .append_pair("platform", super::cache::current_platform())
         .append_pair("current_version", version);
-    success(
-        client
-            .get(endpoint)
-            .timeout(Duration::from_secs(20))
-            .send()
-            .await
-            .map_err(network_error)?,
-    )
-    .await?
-    .json()
-    .await
-    .map_err(network_error)
+    let response = client
+        .get(endpoint)
+        .timeout(Duration::from_secs(20))
+        .send()
+        .await
+        .map_err(network_error)?;
+    // 旧服务端不认识 Mac 平台时返回 400。这不是网络故障，不要按断线反复重试。
+    if response.status() == reqwest::StatusCode::BAD_REQUEST
+        && super::cache::current_platform() != task_reminder_core::protocol::WINDOWS_X86_64
+    {
+        return Err(AppError::Invalid("服务端还不支持 Mac 更新".into()));
+    }
+    success(response).await?.json().await.map_err(network_error)
 }
 
 pub async fn download(

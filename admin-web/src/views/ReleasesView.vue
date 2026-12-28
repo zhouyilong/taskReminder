@@ -60,8 +60,8 @@
     <Modal :open="uploadOpen" title="上传新版本" :closable="!uploading" @close="uploadOpen = false">
       <form id="upload-form" class="form-grid" @submit.prevent="upload">
         <label class="field span-2">
-          <span class="field-label">MSI 安装包</span>
-          <input class="input" type="file" accept=".msi" required @change="onFile" />
+          <span class="field-label">更新包</span>
+          <input class="input" type="file" accept=".msi,.gz" required @change="onFile" />
         </label>
         <label class="field">
           <span class="field-label">版本号</span>
@@ -69,7 +69,10 @@
         </label>
         <label class="field">
           <span class="field-label">平台</span>
-          <input v-model="form.platform" class="input mono" required />
+          <select v-model="form.platform" class="input" required>
+            <option value="windows-x86_64">windows-x86_64</option>
+            <option value="darwin-aarch64">darwin-aarch64</option>
+          </select>
         </label>
         <label class="field span-2">
           <span class="field-label">更新说明（Markdown）</span>
@@ -148,6 +151,8 @@ function onFile(event: Event) {
   // 从文件名推断版本号，如 任务提醒_3.1.0_x64_zh-CN.msi
   const match = picked ? /_(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)_/.exec(picked.name) : null;
   if (match && !form.version) form.version = match[1];
+  if (picked?.name.toLowerCase().endsWith(".tar.gz")) form.platform = "darwin-aarch64";
+  else if (picked) form.platform = "windows-x86_64";
 }
 
 async function upload() {

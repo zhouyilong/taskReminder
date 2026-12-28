@@ -305,6 +305,7 @@ onMounted(async () => {
   await listenSafely<WorkbenchTarget>("family-open-target", async target => {
     if ((await openFamilyApp(target)) !== "window") await api.showMainWindow();
   });
+  await listenSafely("open-settings", () => openSettings());
   await listenSafely("tray-create-sticky-note", () => handleCreateStickyNote());
   await listenSafely("tray-check-update", async () => {
     await openSettings("update");

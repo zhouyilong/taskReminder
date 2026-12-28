@@ -1241,6 +1241,7 @@ fn popup_window(
         .shadow(false)
         .always_on_top(true)
         .resizable(false)
+        .accept_first_mouse(true)
         .inner_size(width, height)
         .build()
         .map_err(|e| AppError::System(e.to_string()))?;

@@ -435,6 +435,7 @@ pub fn show_sticky_note_item_window_with(
             .shadow(false)
             .always_on_bottom(true)
             .skip_taskbar(true)
+            .accept_first_mouse(true)
             .visible(false);
         if let Some(script) = sticky_note_bootstrap_script(note) {
             builder = builder.initialization_script(script);

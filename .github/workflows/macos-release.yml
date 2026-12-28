@@ -1,0 +1,115 @@
+name: Build macOS app
+
+# 与 windows-msi.yml 并行，失败不影响 Windows 发版。
+# Secrets：
+#   MACOS_CERTIFICATE_P12       自签名证书的 base64
+#   MACOS_CERTIFICATE_PASSWORD  证书密码
+#   MACOS_SIGNING_IDENTITY      codesign 使用的身份名称
+#   TASKREMINDER_SERVER_URL / TASKREMINDER_RELEASE_TOKEN  可选，配置后上传更新包
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      upload_to_server:
+        description: "同时自动上传到自建更新服务"
+        type: boolean
+        default: false
+      draft:
+        description: "上传为未发布草稿"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-macos:
+    name: macOS Apple 芯片
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Check release versions
+        run: |
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            node scripts/check-release-version.mjs "${GITHUB_REF_NAME}"
+          else
+            GITHUB_REF_NAME="" node scripts/check-release-version.mjs
+          fi
+          version="$(node -p "require('./package.json').version")"
+          echo "APP_VERSION=${version}" >> "$GITHUB_ENV"
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Import signing certificate
+        env:
+          MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+        run: |
+          if [ -z "$MACOS_CERTIFICATE_P12" ] || [ -z "$MACOS_CERTIFICATE_PASSWORD" ]; then
+            echo "::error::未配置 MACOS_CERTIFICATE_P12 或 MACOS_CERTIFICATE_PASSWORD，无法签名 Mac 更新包"
+            exit 1
+          fi
+          echo "$MACOS_CERTIFICATE_P12" | base64 --decode > "$RUNNER_TEMP/macos.p12"
+          security create-keychain -p actions "$RUNNER_TEMP/build.keychain"
+          security default-keychain -s "$RUNNER_TEMP/build.keychain"
+          security unlock-keychain -p actions "$RUNNER_TEMP/build.keychain"
+          security import "$RUNNER_TEMP/macos.p12" -k "$RUNNER_TEMP/build.keychain" -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k actions "$RUNNER_TEMP/build.keychain"
+
+      - name: Build app and DMG
+        run: pnpm tauri build --bundles app,dmg
+
+      - name: Sign and pack update archive
+        env:
+          MACOS_SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
+        run: bash scripts/macos-package.sh "$APP_VERSION"
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: task-reminder-macos-aarch64-v${{ env.APP_VERSION }}
+          path: |
+            src-tauri/target/release/bundle/dmg/*.dmg
+            src-tauri/target/release/bundle/macos/TaskReminderApp_*_aarch64.app.tar.gz
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload release to self-hosted update server
+        if: github.event_name == 'push' || inputs.upload_to_server
+        env:
+          TASKREMINDER_SERVER_URL: ${{ secrets.TASKREMINDER_SERVER_URL }}
+          TASKREMINDER_RELEASE_TOKEN: ${{ secrets.TASKREMINDER_RELEASE_TOKEN }}
+          UPLOAD_DRAFT: ${{ github.event_name == 'workflow_dispatch' && inputs.draft || 'true' }}
+        run: |
+          if [ -z "$TASKREMINDER_RELEASE_TOKEN" ]; then
+            echo "::notice::未配置 TASKREMINDER_RELEASE_TOKEN，已跳过上传。Mac 包默认先传草稿，真机验证后再上架。"
+            exit 0
+          fi
+          args=(--platform darwin-aarch64)
+          if [ "$UPLOAD_DRAFT" = "true" ]; then
+            args+=(--draft)
+          fi
+          node scripts/upload-release.mjs "${args[@]}"

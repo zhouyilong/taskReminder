@@ -142,6 +142,38 @@ jobs:
         working-directory: src-tauri
         run: cargo test --locked
 
+  # Mac 上的桌面端检查。失败不影响 Windows 任务。
+  tauri-macos:
+    name: tauri (macos)
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Create placeholder dist
+        run: |
+          mkdir -p dist
+          echo "<!doctype html>" > dist/index.html
+
+      - name: cargo fmt
+        working-directory: src-tauri
+        run: cargo fmt --check
+
+      - name: cargo clippy
+        working-directory: src-tauri
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: cargo test
+        working-directory: src-tauri
+        run: cargo test --locked
+
   # 主窗口端到端测试：浏览器中运行前端，Tauri 运行时由 e2e/tauri-mock.js 模拟。
   e2e:
     name: e2e (chromium)

@@ -12,12 +12,12 @@
 
     <form v-if="showUpload" class="modal-section release-form" @submit.prevent="submitUpload">
       <div class="release-actions">
-        <button type="button" class="button secondary" :disabled="busy" @click="pickFile">选择 MSI 安装包</button>
+        <button type="button" class="button secondary" :disabled="busy" @click="pickFile">选择更新包</button>
         <span v-if="selected" class="field-hint release-file">{{ selected.fileName }} · {{ formatBytes(selected.fileSize) }}</span>
       </div>
       <div class="release-fields">
         <label>版本号<input v-model.trim="version" class="input" placeholder="3.1.0" required :disabled="busy"></label>
-        <label>平台<select v-model="platform" class="select" :disabled="busy"><option>windows-x86_64</option></select></label>
+        <label>平台<select v-model="platform" class="select" :disabled="busy"><option>windows-x86_64</option><option>darwin-aarch64</option></select></label>
       </div>
       <label>更新说明<textarea v-model="notes" class="input" rows="3" :disabled="busy" /></label>
       <div class="release-actions">
@@ -170,6 +170,7 @@ const pickFile = () => run(async () => {
   if (file) {
     selected.value = file;
     if (file.guessedVersion) version.value = file.guessedVersion;
+    platform.value = file.fileName.toLowerCase().endsWith(".tar.gz") ? "darwin-aarch64" : "windows-x86_64";
   }
 });
 

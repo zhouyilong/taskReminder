@@ -53,7 +53,7 @@ export const resolveShortcut = (event: KeyLike): ShortcutAction | null => {
   }
   if (mod || event.altKey) return null;
   if (key === "Escape") return { type: "escape" };
-  if (key === "Delete" && !isTypingTarget(event.target)) return { type: "delete" };
+  if ((key === "Delete" || key === "Backspace") && !isTypingTarget(event.target)) return { type: "delete" };
   return null;
 };
 
