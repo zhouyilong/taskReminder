@@ -347,6 +347,7 @@ html.sticky-note-mode.is-linux #sticky-family {
 
 .app-version {
   -webkit-app-region: no-drag;
+  flex-shrink: 0;
   display: inline-flex;
   align-items: center;
   height: 19px;
@@ -2564,6 +2565,133 @@ label:has(> input[type="checkbox"]) {
 .context-menu-item.danger:hover {
   background: var(--danger-soft);
   color: var(--danger-text);
+}
+
+/* Markdown 编辑器右键插入菜单（v3.2.30） */
+.md-context-menu {
+  position: fixed;
+  z-index: 1000;
+  min-width: 172px;
+  max-height: calc(100vh - 12px);
+  overflow-y: auto;
+  padding: 5px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-float);
+  backdrop-filter: blur(12px);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-family: var(--font-sans);
+  user-select: none;
+  animation: menu-in 0.14s cubic-bezier(0.2, 0.9, 0.3, 1.1);
+}
+
+.md-context-menu-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 9px;
+  border: none;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-base);
+  font: inherit;
+  font-size: var(--font-body);
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.md-context-menu-item:hover,
+.md-context-menu-item:focus-visible {
+  background: var(--primary-soft);
+  color: var(--primary-text);
+  outline: none;
+}
+
+.md-context-menu-syntax {
+  color: var(--text-faint);
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+  font-size: var(--font-caption);
+  font-weight: 500;
+}
+
+.md-context-menu-item:hover .md-context-menu-syntax,
+.md-context-menu-item:focus-visible .md-context-menu-syntax {
+  color: var(--primary-text);
+}
+
+.md-context-menu-divider {
+  height: 1px;
+  margin: 3px 4px;
+  background: var(--border);
+}
+
+.md-context-menu-group {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 3px 6px;
+}
+
+.md-context-menu-label {
+  color: var(--text-muted);
+  font-size: var(--font-caption);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.md-context-menu-chips {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.md-context-menu-chip {
+  min-width: 26px;
+  height: 22px;
+  padding: 0 5px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  background: var(--bg-subtle);
+  color: var(--text-title);
+  font-family: var(--font-sans);
+  font-size: var(--font-caption);
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.md-context-menu-chip:hover,
+.md-context-menu-chip:focus-visible {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+  color: var(--primary-text);
+  outline: none;
+}
+
+.md-context-menu-chip.is-strong {
+  font-weight: 800;
+}
+
+.md-context-menu-chip.is-emphasis {
+  font-style: italic;
+}
+
+.md-context-menu-chip.is-strike {
+  text-decoration: line-through;
+}
+
+.md-context-menu-chip.is-inline-code {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+  font-size: 10.5px;
 }
 
 /* 提醒弹窗（v3.2.12 起为紧凑布局，窗口 340 × 154）：标题行、正文、计时行与操作，计时条贴在底边。 */

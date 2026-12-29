@@ -1,6 +1,7 @@
 <template>
   <div class="app standalone-tool">
     <header class="standalone-tool-bar">
+      <AppVersionBadge />
       <span class="cell-muted standalone-tool-hint">{{ appMap.get(key)?.description }}</span>
       <WindowPinButton />
     </header>
@@ -12,13 +13,16 @@
       </div>
     </main>
     <ContextMenu />
+    <UpdateDialogs />
   </div>
 </template>
 
 <script setup lang="ts">
 import { defineAsyncComponent, onMounted } from "vue";
 import { listen } from "@tauri-apps/api/event";
+import AppVersionBadge from "./components/AppVersionBadge.vue";
 import ContextMenu from "./components/ContextMenu.vue";
+import UpdateDialogs from "./components/UpdateDialogs.vue";
 import WindowPinButton from "./components/WindowPinButton.vue";
 import { useWorkbench } from "./composables/useWorkbench";
 import type { WorkbenchTarget } from "./workbench/attention";

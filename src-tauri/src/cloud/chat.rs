@@ -943,15 +943,20 @@ impl CloudSyncService {
         if !plan.record {
             return Ok(());
         }
-        self.chat_alerts.publish(&self.app);
         if plan.show_popup {
-            // 创建窗口要等主线程，放到独立线程里。
+            // 创建与展示窗口要等主线程，放到独立线程里；先让弹窗就位再广播摘要，
+            // 避免隐藏中的弹窗提前收到事件在前端抢先 show()，在 Mac 上绕过非激活面板置顶。
             let app = self.app.clone();
             std::thread::spawn(move || {
                 if let Err(err) = scheduler::show_chat_popup(&app) {
                     eprintln!("[chat] 显示新消息卡片失败: {}", err);
                 }
+                if let Some(state) = app.try_state::<AppState>() {
+                    state.sync.chat_alerts().publish(&app);
+                }
             });
+        } else {
+            self.chat_alerts.publish(&self.app);
         }
         if let Some((title, body)) = native {
             scheduler::send_native_notification(&self.app, &title, &body);

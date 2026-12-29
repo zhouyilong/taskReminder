@@ -463,9 +463,7 @@ impl ReminderScheduler {
             }
         };
         window.emit(NOTIFICATION_PREVIEW_EVENT, true).ok();
-        window.show().ok();
-        window.set_always_on_top(true).ok();
-        crate::notification_panel::present(&window);
+        present_popup(&window, false);
         let scheduler = self.clone();
         std::thread::spawn(move || {
             std::thread::sleep(NOTIFICATION_PREVIEW_DURATION);
@@ -1170,6 +1168,25 @@ pub fn fit_popup(app: &AppHandle) {
     });
 }
 
+/// 展示提醒弹窗。Mac 上直接通过非激活面板置前，不调用 `show()` / `set_always_on_top()`，
+/// 避免 `makeKeyAndOrderFront` 在后台不浮起或把层级降回普通浮动窗口。
+fn present_popup(window: &tauri::WebviewWindow, focus: bool) {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = focus;
+        crate::notification_panel::present(window);
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        window.show().ok();
+        // 重新置顶：弹窗已在显示、又被其他置顶窗口盖住时提到最上层。
+        window.set_always_on_top(true).ok();
+        if focus {
+            window.set_focus().ok();
+        }
+    }
+}
+
 /// 显示聊天“新消息”卡片（v3.2.4）：复用提醒弹窗窗口。窗口已在显示（有提醒或卡片）时只推送内容，
 /// 不移动、不抢焦点；否则按提醒弹窗的位置弹出（同样不抢焦点）。须在后台线程调用。
 pub fn show_chat_popup(app: &AppHandle) -> Result<(), AppError> {
@@ -1183,6 +1200,7 @@ pub fn show_chat_popup(app: &AppHandle) -> Result<(), AppError> {
                 .emit(crate::chat_alert::CHAT_DIGEST_EVENT, &view)
                 .ok();
             fit_popup(app);
+            crate::notification_panel::present(&window);
             return Ok(());
         }
     }
@@ -1195,9 +1213,7 @@ pub fn show_chat_popup(app: &AppHandle) -> Result<(), AppError> {
     window
         .emit(crate::chat_alert::CHAT_DIGEST_EVENT, &view)
         .ok();
-    window.show().ok();
-    window.set_always_on_top(true).ok();
-    crate::notification_panel::present(&window);
+    present_popup(&window, false);
     Ok(())
 }
 
@@ -1210,14 +1226,7 @@ fn emit_notification(
 ) -> Result<Option<Screen>, AppError> {
     let (window, screen) = popup_window(app, screen_setting)?;
     window.emit(NOTIFICATION_QUEUE_EVENT, queue).ok();
-    window.show().ok();
-    // 重新置顶：弹窗已在显示、又被其他置顶窗口盖住时提到最上层。
-    window.set_always_on_top(true).ok();
-    crate::notification_panel::present(&window);
-    // Mac 上提醒不抢键盘焦点，避免打断正在进行的输入，也避免把用户从全屏应用里拉出来。
-    if focus && !cfg!(target_os = "macos") {
-        window.set_focus().ok();
-    }
+    present_popup(&window, focus);
     Ok(screen)
 }
 
@@ -1242,6 +1251,7 @@ fn popup_window(
         .always_on_top(true)
         .resizable(false)
         .accept_first_mouse(true)
+        .visible(false)
         .inner_size(width, height)
         .build()
         .map_err(|e| AppError::System(e.to_string()))?;

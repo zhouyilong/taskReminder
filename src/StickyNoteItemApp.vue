@@ -166,6 +166,7 @@
         :theme="editorTheme"
         placeholder="在这里写下便签内容..."
         move-struck-lines
+        move-checked-items
         @update:modelValue="handleContentInput"
         @text-selection-change="hasTextSelection = $event"
       />
@@ -626,20 +627,27 @@ const toggleNoteKind = async () => {
   }
 };
 
-/** 其他窗口改了这张便签的类型、截止或提醒时：只同步这几项，不动正在编辑的标题与正文。 */
+/** 其他窗口改了这张便签的标题、类型、截止或提醒时同步刷新（不覆盖正在编辑的未保存标题）。 */
 const syncNoteMeta = async (taskId: string) => {
   if (!note.value || note.value.taskId !== taskId) return;
   try {
     const fresh = await api.getStickyNote(taskId);
     if (!fresh || !note.value || note.value.taskId !== taskId) return;
+    const canSyncTitle =
+      normalizeTitle(note.value.title) === lastSavedTitle &&
+      document.activeElement !== titleInputRef.value;
     note.value = {
       ...note.value,
+      ...(canSyncTitle ? { title: fresh.title } : {}),
       isNote: fresh.isNote,
       dueAt: fresh.dueAt ?? null,
       reminderTime: fresh.reminderTime ?? null,
       priority: fresh.priority ?? 0,
       urgent: Boolean(fresh.urgent)
     };
+    if (canSyncTitle) {
+      lastSavedTitle = normalizeTitle(fresh.title);
+    }
   } catch (error) {
     console.warn("[sticky-note-item] 刷新便签信息失败", error);
   }

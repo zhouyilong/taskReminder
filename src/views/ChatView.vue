@@ -2,6 +2,7 @@
   <div class="tab-panel chat-panel">
     <div class="section-heading">
       <div class="section-title">聊天</div>
+      <AppVersionBadge v-if="standalone" />
       <span v-if="unreadTotal" class="section-meta">{{ unreadTotal }} 条未读</span>
       <div class="chat-heading-actions">
         <button v-if="available" type="button" class="chat-icon-btn" title="聊天设置：新消息提醒、提示音与特效" aria-label="聊天设置" @click="settingsOpen = true">
@@ -167,6 +168,7 @@
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api } from "../api";
+import AppVersionBadge from "../components/AppVersionBadge.vue";
 import ChatAvatar from "../components/ChatAvatar.vue";
 import ChatFavoritesModal from "../components/ChatFavoritesModal.vue";
 import ChatSettingsModal from "../components/ChatSettingsModal.vue";

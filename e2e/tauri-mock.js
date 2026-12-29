@@ -125,7 +125,7 @@
     // 网络代理（v3.2.5）。
     network: { proxyMode: "none", effectiveProxy: null, serverUrl: "https://cloud.example.test", ...(seed.network ?? {}) },
     updater: {
-      revision: 0, phase: "idle", release: null, currentVersion: "3.2.29",
+      revision: 0, phase: "idle", release: null, currentVersion: "3.2.30",
       serverUrl: "https://updates.example.test", secureTransport: true, platformSupported: true,
       lastCheckAt: null, downloadedBytes: 0, error: null, ...(seed.updater ?? {})
     },
@@ -2087,7 +2087,7 @@
     }),
     cloud_test_connection: () => ({
       status: "ok",
-      version: "3.2.29",
+      version: "3.2.30",
       schemaVersion: "3.0.0",
       syncFeatures: ["task.reminderOffsets", "recurring.repeatOptions", "time.sessions", "task.note"],
       authFeatures: ["auth.qr"]
@@ -2397,7 +2397,7 @@
     list_backups: () => ({ backups: [], dir: "" }),
     create_backup_now: () => null,
     open_backup_dir: () => null,
-    "plugin:app|version": () => "3.2.29",
+    "plugin:app|version": () => "3.2.30",
     "plugin:app|name": () => "任务提醒",
     "plugin:event|listen": ({ event, handler }) => {
       const list = listeners.get(event) ?? [];
@@ -2426,7 +2426,7 @@
     admin_list_releases: () => state.releases,
     admin_pick_release_file: () => ({
       path: "/mock/任务提醒_3.2.5_x64_zh-CN.msi",
-      fileName: "任务提醒_3.2.29_x64_zh-CN.msi", fileSize: 2048, guessedVersion: "3.2.29"
+      fileName: "任务提醒_3.2.30_x64_zh-CN.msi", fileSize: 2048, guessedVersion: "3.2.30"
     }),
     admin_upload_release: ({ upload }) => {
       const release = {

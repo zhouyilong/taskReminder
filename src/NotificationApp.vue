@@ -212,6 +212,7 @@ import { safeStorage } from "./safeStorage";
 import type { ChatDigestView, NotificationPayload } from "./types";
 import { nextSoundState, playChime } from "./notificationSound";
 import { parseRescheduleTime } from "./nlp";
+import { isMac } from "./platform";
 import { formatAdvanceLabel, formatTempTime } from "./recurring";
 
 type NotificationThemeMode = "system" | "app" | "light" | "dark";
@@ -628,7 +629,7 @@ const show = async () => {
   if (sequence !== showSequence) {
     return;
   }
-  if (appWindow) {
+  if (appWindow && !isMac) {
     await appWindow.show();
   }
   if (sequence !== showSequence) {
@@ -690,7 +691,7 @@ const showChat = async () => {
   await loadNotificationSettings();
   await applyThemeByMode();
   if (sequence !== showSequence) return;
-  if (appWindow) {
+  if (appWindow && !isMac) {
     await appWindow.show();
   }
 };

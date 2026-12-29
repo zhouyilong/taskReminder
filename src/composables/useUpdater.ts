@@ -5,6 +5,7 @@ import { safeStorage } from "../safeStorage";
 import type { ReleaseInfo, UpdaterSnapshot } from "../types";
 import type { VersionBadgeFeedback } from "../update";
 
+const appVersion = ref("");
 const status = shallowRef<UpdaterSnapshot | null>(null);
 const actionError = ref("");
 const dialog = ref<"notes" | "install" | null>(null);
@@ -41,6 +42,10 @@ async function runAction(invoke: () => Promise<UpdaterSnapshot>) {
     actionError.value = errorMessage(error);
     return false;
   }
+}
+
+function setAppVersion(version: string) {
+  appVersion.value = version;
 }
 
 function initializeUpdater() {
@@ -112,8 +117,8 @@ async function checkAndDownload() {
 }
 
 export const useUpdater = () => ({
-  status, actionError, ready, downloadProgress, badgeFeedback, badgeChecking,
-  dialog, dialogRelease, confirmingInstall, adminReleasesOpen, applyStatus, initializeUpdater, checkAndDownload,
+  appVersion, status, actionError, ready, downloadProgress, badgeFeedback, badgeChecking,
+  dialog, dialogRelease, confirmingInstall, adminReleasesOpen, setAppVersion, applyStatus, initializeUpdater, checkAndDownload,
   checkForUpdates: () => runAction(api.checkForUpdates),
   downloadUpdate: () => runAction(api.downloadUpdate),
   cancelUpdateDownload: () => runAction(api.cancelUpdateDownload),
