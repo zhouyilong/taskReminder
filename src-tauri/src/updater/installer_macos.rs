@@ -125,14 +125,20 @@ fn designated_requirement(bundle: &Path) -> Result<String, AppError> {
         .arg(bundle)
         .output()
         .map_err(|err| AppError::System(format!("无法读取应用签名: {err}")))?;
-    let text = String::from_utf8_lossy(&output.stderr);
-    let requirement = text
+    if !output.status.success() {
+        return Err(AppError::Invalid("当前应用没有可用于校验更新的签名".into()));
+    }
+    parse_designated_requirement(&String::from_utf8_lossy(&output.stdout))
+        .ok_or_else(|| AppError::Invalid("当前应用没有可用于校验更新的签名".into()))
+}
+
+fn parse_designated_requirement(stdout: &str) -> Option<String> {
+    stdout
         .lines()
         .find_map(|line| line.strip_prefix("designated => "))
         .map(str::trim)
         .filter(|value| !value.is_empty())
-        .ok_or_else(|| AppError::Invalid("当前应用没有可用于校验更新的签名".into()))?;
-    Ok(requirement.to_string())
+        .map(str::to_string)
 }
 
 const HELPER: &str = r#"#!/bin/bash
@@ -172,7 +178,7 @@ new="$(find "$work" -maxdepth 1 -name '*.app' -print -quit)"
 if [ -z "$new" ]; then
   fail "更新包里没有应用"
 fi
-if ! /usr/bin/codesign --verify --deep --strict -R="$TASKREMINDER_CODE_REQUIREMENT" "$new"; then
+if ! /usr/bin/codesign --verify --deep --strict -R="$TASKREMINDER_CODE_REQUIREMENT" "$new" >> "$TASKREMINDER_UPDATE_LOG" 2>&1; then
   fail "新版本的签名与当前应用不一致"
 fi
 bundle_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$new/Contents/Info.plist" 2>/dev/null || true)"
@@ -208,5 +214,30 @@ mod tests {
         ))
         .is_some());
         assert!(install_blocker(Path::new("/tmp/任务提醒.app")).is_some());
+    }
+
+    #[test]
+    fn parses_designated_requirement_from_codesign_stdout() {
+        let valid =
+            "designated => identifier \"ylfty.top\" and certificate leaf = H\"0123456789abcdef\"\n";
+        assert_eq!(
+            parse_designated_requirement(valid).as_deref(),
+            Some("identifier \"ylfty.top\" and certificate leaf = H\"0123456789abcdef\"")
+        );
+
+        let adhoc = "# designated => cdhash H\"6097fc7d13eea1a2fc5f350f9f033a2ca2e4843a\"\n";
+        assert_eq!(parse_designated_requirement(adhoc), None);
+        assert_eq!(parse_designated_requirement("designated =>   \n"), None);
+        assert_eq!(parse_designated_requirement(""), None);
+    }
+
+    #[test]
+    fn reads_designated_requirement_from_signed_macos_system_app() {
+        let system_app = Path::new("/System/Applications/Calculator.app");
+        if !system_app.exists() {
+            return;
+        }
+        let requirement = designated_requirement(system_app).expect("应从 stdout 读取系统应用签名");
+        assert!(requirement.contains("identifier"));
     }
 }
