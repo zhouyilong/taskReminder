@@ -71,6 +71,7 @@
         :readonly="readonly"
         placeholder="备注，全家可见..."
         move-struck-lines
+        move-checked-items
         @update:model-value="scheduleSave"
         @text-selection-change="hasTextSelection = $event"
       />

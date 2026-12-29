@@ -3,18 +3,101 @@
     class="markdown-note-editor"
     :class="[`variant-${variant}`, `theme-${theme}`, { 'is-readonly': readonly }]"
     @mousedown.stop
+    @contextmenu="handleContextMenu"
   >
     <div ref="editorRoot" class="markdown-note-editor-root"></div>
+    <Teleport to="body">
+      <div
+        v-if="menu.open"
+        ref="menuRef"
+        class="md-context-menu"
+        role="menu"
+        aria-label="插入 Markdown 语法"
+        :style="{ left: `${menu.x}px`, top: `${menu.y}px` }"
+        @mousedown.stop.prevent
+        @contextmenu.prevent.stop
+      >
+        <template v-if="menu.selectedText">
+          <button
+            class="md-context-menu-item"
+            type="button"
+            role="menuitem"
+            @click="copySelection"
+          >
+            <span>复制</span>
+          </button>
+          <div class="md-context-menu-divider" role="separator"></div>
+        </template>
+        <div class="md-context-menu-group" role="group" aria-label="标题">
+          <span class="md-context-menu-label">标题</span>
+          <div class="md-context-menu-chips">
+            <button
+              v-for="item in MARKDOWN_HEADING_MENU_ITEMS"
+              :key="item.action"
+              class="md-context-menu-chip"
+              type="button"
+              role="menuitem"
+              :title="item.label"
+              :aria-label="item.label"
+              @click="applyMenuAction(item.action)"
+            >
+              {{ item.syntax }}
+            </button>
+          </div>
+        </div>
+        <div class="md-context-menu-divider" role="separator"></div>
+        <button
+          v-for="item in MARKDOWN_BLOCK_MENU_ITEMS"
+          :key="item.action"
+          class="md-context-menu-item"
+          type="button"
+          role="menuitem"
+          @click="applyMenuAction(item.action)"
+        >
+          <span>{{ item.label }}</span>
+          <span class="md-context-menu-syntax">{{ item.syntax }}</span>
+        </button>
+        <div class="md-context-menu-divider" role="separator"></div>
+        <div class="md-context-menu-group" role="group" aria-label="文本格式">
+          <span class="md-context-menu-label">格式</span>
+          <div class="md-context-menu-chips">
+            <button
+              v-for="item in MARKDOWN_INLINE_MENU_ITEMS"
+              :key="item.action"
+              class="md-context-menu-chip"
+              :class="`is-${item.action}`"
+              type="button"
+              role="menuitem"
+              :title="item.label"
+              :aria-label="item.label"
+              @click="applyMenuAction(item.action)"
+            >
+              {{ item.syntax }}
+            </button>
+          </div>
+        </div>
+      </div>
+    </Teleport>
   </div>
 </template>
 
 <script setup lang="ts">
 import { Crepe } from "@milkdown/crepe";
 import { editorViewCtx } from "@milkdown/kit/core";
-import { nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
+import { nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from "vue";
 import "@milkdown/crepe/theme/common/style.css";
+import { copyText } from "../clipboard";
 import { isUserMarkdownChange, type MarkdownBaselineState } from "../markdownBaseline";
+import {
+  MARKDOWN_BLOCK_MENU_ITEMS,
+  MARKDOWN_HEADING_MENU_ITEMS,
+  MARKDOWN_INLINE_MENU_ITEMS,
+  placeCaretAtContextMenu,
+  runMarkdownAction,
+  type MarkdownInsertAction
+} from "../markdownEditorActions";
 import { noteTextColorSchema, remarkNoteTextColor, type NoteTextColor } from "../noteTextColor";
+import { stickyChecklist } from "../stickyChecklist";
 import { stickyStrikeThrough } from "../stickyStrikeThrough";
 
 const props = withDefaults(defineProps<{
@@ -24,11 +107,14 @@ const props = withDefaults(defineProps<{
   theme?: "light" | "dark";
   variant?: "card" | "ghost";
   moveStruckLines?: boolean;
+  moveCheckedItems?: boolean;
+  contextMenu?: boolean;
 }>(), {
   placeholder: "",
   readonly: false,
   theme: "dark",
-  variant: "card"
+  variant: "card",
+  contextMenu: true
 });
 
 const emit = defineEmits<{
@@ -38,6 +124,8 @@ const emit = defineEmits<{
 
 const editorRoot = ref<HTMLDivElement | null>(null);
 const crepe = shallowRef<Crepe | null>(null);
+const menuRef = ref<HTMLDivElement | null>(null);
+const menu = reactive({ open: false, x: 0, y: 0, selectedText: "" });
 const currentMarkdown = ref(props.modelValue ?? "");
 let lastEmittedMarkdown = props.modelValue ?? "";
 let buildToken = 0;
@@ -85,6 +173,7 @@ const buildEditor = async (markdown: string) => {
   });
   instance.editor.use(remarkNoteTextColor).use(noteTextColorSchema);
   if (props.moveStruckLines) instance.editor.use(stickyStrikeThrough);
+  if (props.moveCheckedItems) instance.editor.use(stickyChecklist);
 
   // 载入内容的重新序列化不算修改（见 markdownBaseline.ts），否则打开便签就会自动保存一次。
   const baselineState: MarkdownBaselineState = { ready: false, baseline: null, userEdited: false };
@@ -121,7 +210,60 @@ const buildEditor = async (markdown: string) => {
   baselineState.ready = true;
 };
 
+const closeContextMenu = () => {
+  menu.open = false;
+  menu.selectedText = "";
+};
+
+const handleMenuKeydown = (event: KeyboardEvent) => {
+  if (event.key === "Escape" && menu.open) {
+    event.preventDefault();
+    closeContextMenu();
+  }
+};
+
+const handleContextMenu = async (event: MouseEvent) => {
+  if (props.readonly || !props.contextMenu || !crepe.value) return;
+  event.preventDefault();
+  event.stopPropagation();
+  let selectedText = "";
+  crepe.value.editor.action(ctx => {
+    const view = ctx.get(editorViewCtx);
+    placeCaretAtContextMenu(view, event.clientX, event.clientY);
+    const { from, to } = view.state.selection;
+    if (from !== to) {
+      selectedText = view.state.doc.textBetween(from, to, "\n");
+    }
+  });
+  menu.open = true;
+  menu.x = event.clientX;
+  menu.y = event.clientY;
+  menu.selectedText = selectedText;
+  await nextTick();
+  if (menuRef.value) {
+    const margin = 6;
+    menu.x = Math.max(margin, Math.min(menu.x, window.innerWidth - menuRef.value.offsetWidth - margin));
+    menu.y = Math.max(margin, Math.min(menu.y, window.innerHeight - menuRef.value.offsetHeight - margin));
+  }
+};
+
+const applyMenuAction = (action: MarkdownInsertAction) => {
+  closeContextMenu();
+  if (props.readonly) return;
+  crepe.value?.editor.action(ctx => runMarkdownAction(ctx, action));
+};
+
+const copySelection = async () => {
+  const text = menu.selectedText;
+  closeContextMenu();
+  if (text) await copyText(text);
+};
+
 onMounted(() => {
+  window.addEventListener("mousedown", closeContextMenu);
+  window.addEventListener("keydown", handleMenuKeydown);
+  window.addEventListener("blur", closeContextMenu);
+  window.addEventListener("scroll", closeContextMenu, true);
   void buildEditor(props.modelValue ?? "");
 });
 
@@ -180,6 +322,10 @@ const setTextColor = (color: NoteTextColor | null) => {
 defineExpose({ flush, focus, setTextColor });
 
 onBeforeUnmount(() => {
+  window.removeEventListener("mousedown", closeContextMenu);
+  window.removeEventListener("keydown", handleMenuKeydown);
+  window.removeEventListener("blur", closeContextMenu);
+  window.removeEventListener("scroll", closeContextMenu, true);
   buildToken += 1;
   void destroyEditor();
 });

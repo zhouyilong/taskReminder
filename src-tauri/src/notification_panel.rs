@@ -48,6 +48,7 @@ mod imp {
             }
             unsafe {
                 let panel = &*(ptr as *const NSPanel);
+                panel.setHidesOnDeactivate(false);
                 panel.setLevel(NSStatusWindowLevel);
                 panel.orderFrontRegardless();
             }

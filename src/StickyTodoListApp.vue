@@ -93,12 +93,13 @@
             {
               'is-urgent': item.urgent,
               'is-checked': checked.has(item.task.id),
+              'is-editing': editingId === item.task.id,
               'is-drag-source': drag.active && drag.id === item.task.id,
               'is-drop-before': dropMarker === index,
               'is-drop-after': dropMarker === items.length && index === items.length - 1,
             },
           ]"
-          :title="`${item.task.description}\n双击打开便签，拖动调整顺序`"
+          :title="editingId === item.task.id ? '' : `${item.task.description}\n双击打开便签，拖动调整顺序`"
           @mousedown="startDrag($event, item)"
           @dblclick="openItem(item)"
           @contextmenu.prevent.stop="openRowMenu($event, item)"
@@ -132,12 +133,41 @@
           >
             {{ priorityLabel(item.priority) }}
           </button>
-          <span class="todo-sticky-text">{{ item.title }}</span>
-          <span v-if="item.when" class="todo-sticky-when">
+          <input
+            v-if="editingId === item.task.id"
+            :ref="setRenameInputRef"
+            v-model="editingTitle"
+            class="todo-sticky-rename-input"
+            type="text"
+            aria-label="修改便签名称"
+            @mousedown.stop
+            @dblclick.stop
+            @click.stop
+            @keydown.enter.prevent="commitRename($event)"
+            @keydown.esc.prevent.stop="cancelRename"
+            @blur="commitRename()"
+          />
+          <span v-else class="todo-sticky-text">{{ item.title }}</span>
+          <span v-if="item.when && editingId !== item.task.id" class="todo-sticky-when">
             {{ item.when }}<template v-if="item.countdown"> · {{ item.countdown }}</template>
           </span>
           <button
-            v-if="!item.priority"
+            v-if="editingId !== item.task.id"
+            class="todo-sticky-urgent-toggle todo-sticky-rename-toggle"
+            type="button"
+            :aria-label="`重命名：${item.title}`"
+            title="重命名"
+            @mousedown.stop
+            @dblclick.stop
+            @click.stop="startRename(item)"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true" stroke="currentColor" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 20h9"></path>
+              <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"></path>
+            </svg>
+          </button>
+          <button
+            v-if="!item.priority && editingId !== item.task.id"
             class="todo-sticky-urgent-toggle todo-sticky-priority-toggle"
             type="button"
             :aria-label="`设置优先级：${item.title}`"
@@ -153,6 +183,7 @@
             </svg>
           </button>
           <button
+            v-if="editingId !== item.task.id"
             class="todo-sticky-urgent-toggle"
             :class="{ active: item.urgent }"
             type="button"
@@ -272,6 +303,7 @@
         </div>
         <template v-if="rowMenu.mode === 'full'">
           <div class="todo-sticky-menu-divider" role="separator"></div>
+          <button class="todo-sticky-menu-item" type="button" role="menuitem" @click="renameRowItem">重命名</button>
           <button class="todo-sticky-menu-item" type="button" role="menuitem" @click="copyRowTitle">复制标题</button>
           <button class="todo-sticky-menu-item" type="button" role="menuitem" @click="openRowNote">打开便签</button>
           <button
@@ -350,6 +382,13 @@ const saving = ref(false);
 const message = ref("");
 const messageIsError = ref(false);
 const inputRef = ref<HTMLInputElement | null>(null);
+const editingId = ref<string | null>(null);
+const editingTitle = ref("");
+let editingOriginal = "";
+let renameInputEl: HTMLInputElement | null = null;
+const setRenameInputRef = (el: unknown) => {
+  renameInputEl = el instanceof HTMLInputElement ? el : null;
+};
 const checked = ref(new Set<string>());
 const completeTimers = new Map<string, number>();
 const submitting = new Set<string>();
@@ -522,8 +561,45 @@ const openTask = async (task: Task, focus = false) => {
 
 /** 双击打开（v2.2.5 起单击不再打开，避免拖动、勾选时误开）。 */
 const openItem = (item: TodoStickyItem) => {
-  if (drag.active) return;
+  if (drag.active || editingId.value === item.task.id) return;
   void openTask(item.task);
+};
+
+/** 在列表中直接重命名便签（v3.2.30）。 */
+const startRename = async (item: TodoStickyItem) => {
+  if (checked.value.has(item.task.id)) return;
+  colorMenuOpen.value = false;
+  closeRowMenu();
+  editingId.value = item.task.id;
+  editingOriginal = item.task.description.trim();
+  editingTitle.value = item.title;
+  await nextTick();
+  renameInputEl?.focus();
+  renameInputEl?.select();
+};
+
+const cancelRename = () => {
+  editingId.value = null;
+  editingTitle.value = "";
+  editingOriginal = "";
+};
+
+const commitRename = async (event?: KeyboardEvent) => {
+  if (event?.isComposing) return;
+  const id = editingId.value;
+  if (!id) return;
+  const nextTitle = editingTitle.value.trim();
+  const original = editingOriginal;
+  cancelRename();
+  if (!nextTitle || nextTitle === original) return;
+  const previous = tasks.value;
+  tasks.value = tasks.value.map(task => (task.id === id ? { ...task, description: nextTitle } : task));
+  try {
+    await api.updateStickyNoteTitle({ taskId: id, title: nextTitle });
+  } catch (error) {
+    tasks.value = previous;
+    showMessage(`修改名称失败：${errorMessage(error)}`, true);
+  }
 };
 
 // 右键菜单（v2.2.8）：复制标题、打开便签。点击别处、Esc、滚动或窗口失焦时关闭。
@@ -585,6 +661,12 @@ const openRowMenu = async (
   if (rowMenuRef.value) Object.assign(rowMenu, menuPosition(rowMenuRef.value, at));
 };
 
+const renameRowItem = () => {
+  const item = rowMenu.item;
+  closeRowMenu();
+  if (item) void startRename(item);
+};
+
 const copyRowTitle = async () => {
   const item = rowMenu.item;
   closeRowMenu();
@@ -637,6 +719,7 @@ const setChecked = (id: string, value: boolean) => {
  */
 const toggleCheck = (item: TodoStickyItem) => {
   const id = item.task.id;
+  if (editingId.value === id) cancelRename();
   if (submitting.has(id)) return;
   const timer = completeTimers.get(id);
   if (timer !== undefined) {
@@ -734,7 +817,7 @@ const onDragEnd = () => {
 };
 
 const startDrag = (event: MouseEvent, item: TodoStickyItem) => {
-  if (event.button !== 0 || checked.value.has(item.task.id)) return;
+  if (event.button !== 0 || checked.value.has(item.task.id) || editingId.value === item.task.id) return;
   stopDragListeners();
   drag.id = item.task.id;
   drag.startY = event.clientY;
@@ -1022,6 +1105,33 @@ onBeforeUnmount(() => {
 .todo-sticky-text + .todo-sticky-when,
 .todo-sticky-text + .todo-sticky-urgent-toggle {
   margin-left: auto;
+}
+
+.todo-sticky-rename-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: calc(24px * var(--sticky-ui-scale));
+  padding: 0 calc(6px * var(--sticky-ui-scale));
+  border: 1px solid var(--primary);
+  border-radius: calc(6px * var(--sticky-ui-scale));
+  background: var(--sticky-paper-top);
+  color: var(--sticky-text);
+  font: inherit;
+  font-size: calc(13px * var(--sticky-ui-scale));
+  font-weight: 500;
+  line-height: 1.2;
+  outline: none;
+  box-shadow: 0 0 0 2px var(--focus-ring);
+}
+
+.todo-sticky-row.is-editing {
+  background: var(--sticky-control-hover);
+}
+
+.todo-sticky-rename-toggle:hover,
+.todo-sticky-rename-toggle:focus-visible {
+  color: var(--primary-text);
+  background: var(--primary-soft);
 }
 
 .todo-sticky-when {

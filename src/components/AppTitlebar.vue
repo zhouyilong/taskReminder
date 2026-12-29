@@ -9,32 +9,7 @@
         </svg>
       </span>
       <span class="app-title">任务提醒<span v-if="isDevMode" class="dev-tag"> [开发]</span></span>
-      <button
-        v-if="appVersion"
-        type="button"
-        class="app-version"
-        :class="{
-          'has-update': versionBadge.highlight,
-          'has-error': versionBadge.danger,
-          'is-busy': versionBadge.busy,
-          'is-clickable': !!versionBadge.action
-        }"
-        :title="versionBadge.title"
-        :aria-label="versionBadge.title"
-        :aria-busy="versionBadge.busy"
-        :aria-disabled="versionBadge.action === null"
-        @click="handleVersionClick"
-        @dblclick.stop
-      >
-        <span v-if="versionBadge.busy" class="app-version-spinner" aria-hidden="true"></span>
-        v{{ appVersion }}
-        <span v-if="versionBadge.hint" class="app-version-hint" role="status">{{ versionBadge.hint }}</span>
-        <span v-if="versionBadge.highlight && !versionBadge.busy" class="app-version-dot" aria-hidden="true"></span>
-        <span v-if="versionBadge.progress !== null" class="app-version-progress" role="progressbar"
-          aria-label="更新包下载进度" aria-valuemin="0" aria-valuemax="100" :aria-valuenow="versionBadge.progress">
-          <span class="app-version-progress-bar" :style="{ width: `${versionBadge.progress}%` }"></span>
-        </span>
-      </button>
+      <AppVersionBadge :app-version="appVersion" />
       <button
         v-if="showChangelogHint"
         type="button"
@@ -140,6 +115,7 @@ import { useSearchPalette } from "../composables/useSearchPalette";
 import { buildVersionBadge } from "../update";
 import { useChangelog } from "../composables/useChangelog";
 import { isMac, shortcutText } from "../platform";
+import AppVersionBadge from "./AppVersionBadge.vue";
 
 const props = defineProps<{
   appVersion: string;
@@ -154,7 +130,7 @@ const {
   cloudMerging, modeBadge, reconnectCloud, syncCloudNow
 } = useCloud();
 const { isLightTheme, toggleTheme } = useUiPrefs();
-const { status, badgeFeedback, badgeChecking, openUpdateDialog, checkAndDownload } = useUpdater();
+const { status, badgeFeedback, badgeChecking } = useUpdater();
 const versionBadge = computed(() => buildVersionBadge(
   status.value, props.appVersion, badgeFeedback.value, badgeChecking.value
 ));
@@ -173,17 +149,6 @@ const getAppWindow = (): TauriWindow | null => {
     return getCurrentWindow();
   } catch {
     return null;
-  }
-};
-
-const handleVersionClick = async () => {
-  const action = versionBadge.value.action;
-  if (action === "install") {
-    openUpdateDialog("install");
-  } else if (action === "notes") {
-    openUpdateDialog("notes");
-  } else if (action === "check") {
-    await checkAndDownload();
   }
 };
 
