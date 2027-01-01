@@ -1,17 +1,29 @@
 // 全局快捷键（Tauri 加速键格式，如 "CommandOrControl+Alt+N"）的录制与展示。
 
+import { isMac } from "./platform";
+
 const MODIFIER_KEYS = new Set(["Control", "Shift", "Alt", "Meta", "AltGraph"]);
 
-const isMac = typeof navigator !== "undefined" && /Mac/i.test(navigator.platform || navigator.userAgent);
+/** Mac 上用符号显示修饰键。 */
+const MAC_SYMBOLS: Record<string, string> = {
+  CommandOrControl: "⌘",
+  CmdOrCtrl: "⌘",
+  Control: "⌃",
+  Alt: "⌥",
+  Shift: "⇧"
+};
 
-/** 把键盘事件转换为加速键；只按了修饰键或缺少修饰键时返回 null。 */
-export const acceleratorFromEvent = (event: KeyboardEvent): string | null => {
+/** 把键盘事件转换为加速键；只按了修饰键或缺少修饰键时返回 null。Mac 上 ⌘ 与 ⌃ 是两个不同的键（v3.2.31）。 */
+export const acceleratorFromEvent = (event: KeyboardEvent, mac = isMac): string | null => {
   if (MODIFIER_KEYS.has(event.key)) {
     return null;
   }
   const modifiers: string[] = [];
-  if (event.ctrlKey || event.metaKey) {
+  if (mac ? event.metaKey : event.ctrlKey || event.metaKey) {
     modifiers.push("CommandOrControl");
+  }
+  if (mac && event.ctrlKey) {
+    modifiers.push("Control");
   }
   if (event.altKey) {
     modifiers.push("Alt");
@@ -25,7 +37,7 @@ export const acceleratorFromEvent = (event: KeyboardEvent): string | null => {
   }
   // 全局快捷键至少需要 Ctrl/Alt 之一，避免占用普通输入按键（功能键除外）。
   const isFunctionKey = /^F\d{1,2}$/.test(key);
-  if (!isFunctionKey && !modifiers.some(item => item === "CommandOrControl" || item === "Alt")) {
+  if (!isFunctionKey && !modifiers.some(item => item !== "Shift")) {
     return null;
   }
   return [...modifiers, key].join("+");
@@ -63,16 +75,19 @@ const keyFromCode = (code: string): string | null => {
   return named[code] ?? null;
 };
 
-/** 将加速键格式化为界面展示文本，如 "Ctrl + Alt + N"。 */
-export const formatAccelerator = (accelerator: string | null | undefined) => {
+/** 将加速键格式化为界面展示文本，如 "Ctrl + Alt + N"，Mac 上为 "⌘ + ⌥ + N"。 */
+export const formatAccelerator = (accelerator: string | null | undefined, mac = isMac) => {
   if (!accelerator) {
     return "未设置";
   }
   return accelerator
     .split("+")
     .map(part => {
+      if (mac) {
+        return MAC_SYMBOLS[part] ?? part;
+      }
       if (part === "CommandOrControl" || part === "CmdOrCtrl") {
-        return isMac ? "⌘" : "Ctrl";
+        return "Ctrl";
       }
       return part;
     })

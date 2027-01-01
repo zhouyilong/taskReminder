@@ -1,0 +1,61 @@
+name: macOS Release Cache
+
+# 在 main 上预编译 Mac 端 release 依赖，供 macos-release.yml 打包时读取（GitHub 只允许 tag 读取默认分支的缓存）。
+# 缓存 7 天未使用会被清除，因此定期运行；已有可用缓存时跳过编译。与 windows-release-cache.yml 互不影响。
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "src-tauri/Cargo.toml"
+      - "src-tauri/Cargo.lock"
+      - ".github/workflows/macos-release-cache.yml"
+  schedule:
+    - cron: "37 19 * * 1,4"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-release-cache
+  cancel-in-progress: true
+
+# 须与 macos-release.yml 完全一致，否则缓存对不上、依赖会重新编译。
+env:
+  CARGO_PROFILE_RELEASE_LTO: "off"
+
+jobs:
+  warm:
+    name: Warm release cache
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        id: cache
+        with:
+          workspaces: src-tauri
+          shared-key: macos-release
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      # 缓存命中时也要安装：setup-node 在作业结束时保存 pnpm 缓存，目录不存在会报错。
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      # 与正式打包使用同一条命令，保证编译参数（含最低系统版本）一致、缓存可复用。
+      - name: Build release dependencies
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: pnpm tauri build --no-bundle

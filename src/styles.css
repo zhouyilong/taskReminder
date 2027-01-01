@@ -290,8 +290,9 @@ html.sticky-note-mode.is-linux #sticky-family {
 
 /* ---------- 标题栏 ---------- */
 
-.titlebar.is-mac {
-  padding-left: 78px;
+/* 左侧是系统的红黄绿按钮，位置在 tauri.macos.conf.json 的 trafficLightPosition。 */
+.titlebar.is-mac:not(.is-fullscreen) {
+  padding-left: 88px;
 }
 
 .titlebar {

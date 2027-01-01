@@ -4,6 +4,16 @@
 //
 // 示例数据的时间相对于“现在”生成；页面加载前可设置 `window.__TAURI_MOCK_SEED__ = { tasks, ... }` 覆盖。
 (() => {
+  // 界面文案随平台变化。页面加载前设 `__TAURI_MOCK_PLATFORM__`（MacIntel / Win32 / Linux x86_64）可固定平台，
+  // 不受运行用例的机器影响；编辑器的按键也按它判断，要在编辑器里按快捷键的用例不要设。
+  const platform = window.__TAURI_MOCK_PLATFORM__;
+  if (platform) {
+    const agent = { MacIntel: "Macintosh", Win32: "Windows NT 10.0; Win64; x64" }[platform] ?? "X11; Linux x86_64";
+    const userAgent = navigator.userAgent.replace(/\([^)]*\)/, `(${agent})`);
+    Object.defineProperty(navigator, "platform", { configurable: true, get: () => platform });
+    Object.defineProperty(navigator, "userAgent", { configurable: true, get: () => userAgent });
+  }
+
   const pad = value => String(value).padStart(2, "0");
   const fmt = date =>
     `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
@@ -125,7 +135,7 @@
     // 网络代理（v3.2.5）。
     network: { proxyMode: "none", effectiveProxy: null, serverUrl: "https://cloud.example.test", ...(seed.network ?? {}) },
     updater: {
-      revision: 0, phase: "idle", release: null, currentVersion: "3.2.30",
+      revision: 0, phase: "idle", release: null, currentVersion: "3.2.31",
       serverUrl: "https://updates.example.test", secureTransport: true, platformSupported: true,
       lastCheckAt: null, downloadedBytes: 0, error: null, ...(seed.updater ?? {})
     },
@@ -1480,6 +1490,8 @@
       return user ? user.nickname || user.username : "已删除账号";
     };
     const pad = n => String(n).padStart(2, "0");
+    // 年初几天里“几天前读完”会落到去年，书墙只列今年的。
+    const daysIntoYear = Math.floor((Date.now() - new Date(new Date().getFullYear(), 0, 1).getTime()) / 86_400_000);
     const day = (offset = 0) => {
       const date = new Date();
       date.setDate(date.getDate() + offset);
@@ -1510,7 +1522,7 @@
       books: [
         { id: "b-1", readerId: "r-kid", title: "小王子", author: "圣埃克苏佩里", totalPages: 120, category: "children", status: "reading", startedOn: day(-3), finishedOn: null, rating: null, review: "", cover: null, createdBy: "u-me", createdAt: iso(), updatedAt: iso() },
         { id: "b-2", readerId: "r-kid", title: "窗边的小豆豆", author: "黑柳彻子", totalPages: null, category: "children", status: "want", startedOn: null, finishedOn: null, rating: null, review: "", cover: null, createdBy: "u-me", createdAt: iso(), updatedAt: iso() },
-        { id: "b-3", readerId: "r-kid", title: "猜猜我有多爱你", author: "", totalPages: null, category: "picture", status: "finished", startedOn: day(-10), finishedOn: day(-5), rating: 5, review: "", cover: null, createdBy: "u-me", createdAt: iso(), updatedAt: iso() }
+        { id: "b-3", readerId: "r-kid", title: "猜猜我有多爱你", author: "", totalPages: null, category: "picture", status: "finished", startedOn: day(-10), finishedOn: day(-Math.min(5, daysIntoYear)), rating: 5, review: "", cover: null, createdBy: "u-me", createdAt: iso(), updatedAt: iso() }
       ],
       plans: [
         { id: "p-1", readerId: "r-kid", title: "本月书单", period: "month", startDate: monthStart, endDate: monthEnd, dailyMinutes: 20, weeklyDays: null, books: [{ bookId: "b-1" }, { bookId: "b-2" }], note: "", createdBy: "u-me", createdAt: iso(), updatedAt: iso() }
@@ -2087,7 +2099,7 @@
     }),
     cloud_test_connection: () => ({
       status: "ok",
-      version: "3.2.30",
+      version: "3.2.31",
       schemaVersion: "3.0.0",
       syncFeatures: ["task.reminderOffsets", "recurring.repeatOptions", "time.sessions", "task.note"],
       authFeatures: ["auth.qr"]
@@ -2338,6 +2350,7 @@
     set_family_sticky_pinned: args => family.notes.pin(args),
     set_family_sticky_color: args => family.notes.color(args),
     show_main_window: () => null,
+    hide_window: () => null,
     family_set_muted: ({ spaceId, muted }) => family.setMuted(spaceId, muted),
     reading_status: () => reading.status(),
     reading_api: args => reading.api(args),
@@ -2397,7 +2410,7 @@
     list_backups: () => ({ backups: [], dir: "" }),
     create_backup_now: () => null,
     open_backup_dir: () => null,
-    "plugin:app|version": () => "3.2.30",
+    "plugin:app|version": () => "3.2.31",
     "plugin:app|name": () => "任务提醒",
     "plugin:event|listen": ({ event, handler }) => {
       const list = listeners.get(event) ?? [];
@@ -2426,7 +2439,7 @@
     admin_list_releases: () => state.releases,
     admin_pick_release_file: () => ({
       path: "/mock/任务提醒_3.2.5_x64_zh-CN.msi",
-      fileName: "任务提醒_3.2.30_x64_zh-CN.msi", fileSize: 2048, guessedVersion: "3.2.30"
+      fileName: "任务提醒_3.2.31_x64_zh-CN.msi", fileSize: 2048, guessedVersion: "3.2.31"
     }),
     admin_upload_release: ({ upload }) => {
       const release = {
@@ -2686,6 +2699,7 @@
     },
     chat_set_active_conversation: () => null,
     chat_open_link: () => null,
+    "plugin:window|is_fullscreen": () => Boolean(window.__TAURI_MOCK_FULLSCREEN__),
     "plugin:window|get_all_windows": () => ["main"],
     "plugin:webview|get_all_webviews": () => [{ windowLabel: "main", label: "main" }]
   };

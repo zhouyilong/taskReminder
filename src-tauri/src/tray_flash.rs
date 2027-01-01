@@ -69,7 +69,7 @@ pub fn update(app: &AppHandle, desired: Option<FlashSource>) {
 }
 
 fn run(app: &AppHandle) {
-    let mut current: Option<(FlashSource, Image<'static>, Image<'static>)> = None;
+    let mut current: Option<(FlashSource, Frame, Image<'static>)> = None;
     let mut visible = true;
     loop {
         let desired = {
@@ -87,20 +87,21 @@ fn run(app: &AppHandle) {
             .as_ref()
             .is_none_or(|(source, ..)| *source != desired)
         {
-            let Some(icon) = render(app, &desired) else {
+            let Some(frame) = render(app, &desired) else {
                 state().running = false;
                 break;
             };
             let blank = Image::new_owned(
-                blank_pixels(icon.width(), icon.height()),
-                icon.width(),
-                icon.height(),
+                blank_pixels(frame.icon.width(), frame.icon.height()),
+                frame.icon.width(),
+                frame.icon.height(),
             );
-            current = Some((desired, icon, blank));
+            current = Some((desired, frame, blank));
             visible = true;
         }
-        if let Some((_, icon, blank)) = &current {
-            tray::set_flash_frame(app, if visible { icon } else { blank }.clone());
+        if let Some((_, frame, blank)) = &current {
+            let icon = if visible { &frame.icon } else { blank };
+            tray::set_flash_frame(app, icon.clone(), frame.templated);
         }
         visible = !visible;
         std::thread::sleep(INTERVAL);
@@ -116,16 +117,33 @@ fn blank_pixels(width: u32, height: u32) -> Vec<u8> {
     [0, 0, 0, 1].repeat((width * height) as usize)
 }
 
-fn render(app: &AppHandle, source: &FlashSource) -> Option<Image<'static>> {
+/// 闪动的画面。头像按原色显示，应用图标在 Mac 上是单色模板。
+struct Frame {
+    icon: Image<'static>,
+    templated: bool,
+}
+
+fn render(app: &AppHandle, source: &FlashSource) -> Option<Frame> {
+    let app_icon = |badged: bool| {
+        Some(Frame {
+            icon: tray::app_icon(app, badged)?,
+            templated: tray::APP_ICON_TEMPLATED,
+        })
+    };
     match source {
-        FlashSource::Reminder => tray::app_icon(app, true),
+        FlashSource::Reminder => app_icon(true),
         FlashSource::Chat { letter, avatar } => {
             let size = tray_icon_size();
             avatar
                 .as_deref()
                 .and_then(|sha256| avatar_icon(app, sha256, size))
                 .or_else(|| letter_icon(letter, size))
-                .or_else(|| tray::app_icon(app, false))
+                .map(|icon| Frame {
+                    icon,
+                    templated: false,
+                })
+                // Mac 不画首字，用带圆点的图标表示有新消息。
+                .or_else(|| app_icon(cfg!(target_os = "macos")))
         }
     }
 }

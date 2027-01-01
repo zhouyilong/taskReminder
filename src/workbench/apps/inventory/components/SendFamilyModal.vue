@@ -35,7 +35,7 @@
       <p v-if="error" class="wba-status is-error" role="alert">{{ error }}</p>
       <div class="inv-form-actions">
         <button type="button" class="button secondary" @click="close">取消</button>
-        <button type="submit" class="button" :disabled="saving || !list.length">发送 {{ list.length }} 项 <span class="inv-kbd">Ctrl+Enter</span></button>
+        <button type="submit" class="button" :disabled="saving || !list.length">发送 {{ list.length }} 项 <span class="inv-kbd">{{ modKeyLabel }}+Enter</span></button>
       </div>
     </form>
   </Modal>
@@ -50,6 +50,7 @@ import { newId, todayString } from "../logic";
 import { defaultTodoDate, defaultTodoUsers, purchaseNames, sendableOf } from "../purchase";
 import { errorText, useInventoryStore } from "../store";
 import { openFamilyTodo, ownerName, toast, ui } from "../view";
+import { modKeyLabel } from "../../../../platform";
 
 const store = useInventoryStore();
 const date = ref("");

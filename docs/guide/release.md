@@ -93,5 +93,7 @@
 
 - `.github/workflows/windows-msi.yml`：推送 `v*` tag 或手动触发，在 `windows-latest` 上构建 Windows x86_64 MSI 并上传为 Actions Artifact，配置仓库 Secrets（`TASKREMINDER_SERVER_URL`、`TASKREMINDER_RELEASE_TOKEN`）后可自动调用 `scripts/upload-release.mjs` 上传至自建更新服务。
 - `.github/workflows/windows-release-cache.yml`：在 main 上预编译桌面端 release 依赖并保存缓存，`windows-msi.yml` 只读取（tag 之间读不到彼此的缓存）。
+- `.github/workflows/macos-release.yml`：推送 `v*` tag 或手动触发，在 Apple 芯片 Runner 上构建、签名并打出 DMG 与更新包；推 tag 时更新包直接上架（v3.2.31 起，之前为草稿）；要先传草稿时改用手动触发并勾选“草稿”。与 Windows 工作流互不影响。
+- `.github/workflows/macos-release-cache.yml`：同上，为 Mac 打包预编译依赖。两个 Mac 工作流的 `CARGO_PROFILE_RELEASE_LTO` 必须一致。升级 Rust 依赖后，等 main 上这两个缓存工作流跑完再推 tag，打包才用得上缓存。
 - `.github/workflows/server-docker.yml`：推送 `v*` tag 或手动触发构建并推送服务端 Docker 镜像（`ghcr.io/zhouyilong/task-reminder-server:<版本>` 与 `:latest`，默认仅构建 `linux/amd64`；手动触发时可通过 `platforms` 输入指定多架构）。
 - `scripts/`：`tauri.mjs`（Tauri CLI / VS Dev Shell 包装）、`check-holidays.mjs`（+ `holidays-check.mjs` / `*.spec.mjs`）、`check-release-version.mjs`、`upload-release.mjs`（云端 MSI 发布）、`lunar-icu-fixture.mjs`（生成农历比对数据）。

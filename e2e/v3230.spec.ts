@@ -74,7 +74,7 @@ test("工作台与聊天独立窗口左上角显示版本号并支持点击更�
         revision: 1,
         phase: "idle",
         release: null,
-        currentVersion: "3.2.30",
+        currentVersion: "3.2.31",
         downloadedBytes: 0,
         error: null,
         lastCheckedAt: null,
@@ -84,7 +84,7 @@ test("工作台与聊天独立窗口左上角显示版本号并支持点击更�
   });
 
   const badge = page.locator(".standalone-tool-bar .app-version");
-  await expect(badge).toHaveText("v3.2.30");
+  await expect(badge).toHaveText("v3.2.31");
   await badge.click();
   expect(await invokeCalls(page, "check_for_updates")).toHaveLength(1);
 
@@ -92,7 +92,7 @@ test("工作台与聊天独立窗口左上角显示版本号并支持点击更�
     revision: 2,
     phase: "ready",
     release: readyRelease,
-    currentVersion: "3.2.30",
+    currentVersion: "3.2.31",
     downloadedBytes: 2048,
     error: null,
     lastCheckedAt: "2026-12-28T10:00:00",
@@ -110,7 +110,7 @@ test("工作台与聊天独立窗口左上角显示版本号并支持点击更�
 
   // 独立聊天窗口左上角同样显示当前版本号。
   await openStandalone(page, "chat");
-  await expect(page.locator(".section-heading .app-version")).toHaveText("v3.2.30");
+  await expect(page.locator(".section-heading .app-version")).toHaveText("v3.2.31");
 });
 
 test("便签支持右键插入勾选框与常用 Markdown 语法", async ({ page }) => {

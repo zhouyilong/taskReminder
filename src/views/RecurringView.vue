@@ -3,7 +3,7 @@
     <div class="section-heading">
       <div class="section-title">循环提醒</div>
       <span class="section-meta">共 {{ recurringTasks.length }} 条配置</span>
-      <button data-shortcut="new" class="button recurring-new" type="button" title="新建循环提醒（Ctrl+N）" @click="openRecurringCreator">
+      <button data-shortcut="new" class="button recurring-new" type="button" :title="shortcutText('新建循环提醒（Ctrl+N）')" @click="openRecurringCreator">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
         新建提醒
       </button>
@@ -122,6 +122,7 @@ import { useAppData } from "../composables/useAppData";
 import { useDialogs } from "../composables/useDialogs";
 import { useItemActions } from "../composables/useItemActions";
 import { usePagination } from "../composables/usePagination";
+import { shortcutText } from "../platform";
 
 const { recurringTasks, holidayYears } = useAppData();
 const { openRecurringCreator } = useDialogs();

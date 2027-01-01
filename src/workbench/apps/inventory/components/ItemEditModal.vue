@@ -26,7 +26,7 @@
         <div v-for="n in uploading" :key="`up-${n}`" class="inv-photo-slot is-busy"><span class="inv-faint">压缩上传中…</span></div>
         <button v-if="form.photos.length + uploading < MAX_PHOTOS" type="button" class="inv-photo-add" @click="fileInput?.click()">
           <span><Ico :d="UI_ICONS.plus" />添加照片（最多 {{ MAX_PHOTOS }} 张）</span>
-          <span class="inv-faint">选择文件 · 粘贴截图 Ctrl+V · 拖入图片；上传前自动压缩</span>
+          <span class="inv-faint">选择文件 · 粘贴截图 {{ modKeyLabel }}+V · 拖入图片；上传前自动压缩</span>
         </button>
         <input ref="fileInput" type="file" accept="image/*" multiple hidden @change="onPick" />
       </div>
@@ -146,7 +146,7 @@
         <label v-if="!editing" class="wba-check"><input v-model="continuous" type="checkbox" />连续添加 <span class="inv-faint">保存后保留位置与分类</span></label>
         <span class="inv-spacer"></span>
         <button type="button" class="button secondary" @click="close">取消</button>
-        <button type="submit" class="button" :disabled="saving || uploading > 0">保存 <span class="inv-kbd">Ctrl+Enter</span></button>
+        <button type="submit" class="button" :disabled="saving || uploading > 0">保存 <span class="inv-kbd">{{ modKeyLabel }}+Enter</span></button>
       </div>
     </form>
   </Modal>
@@ -174,6 +174,7 @@ import { derived, locationPath, openPhotos, ownerName, toast, ui } from "../view
 import Ico from "./Ico.vue";
 import ItemCover from "./ItemCover.vue";
 import LocationPicker from "./LocationPicker.vue";
+import { modKeyLabel } from "../../../../platform";
 
 const store = useInventoryStore();
 const storage = appStorage("inventory");

@@ -9,7 +9,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use tauri::{AppHandle, Emitter, LogicalPosition, Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, LogicalPosition, Manager, WebviewWindowBuilder};
 
 use super::placement::{self, Rect};
 use super::sticky::{logical_rect, monitor_work_areas};
@@ -34,19 +34,11 @@ fn title() -> &'static str {
 
 /// 显示主窗口并置前；窗口不存在时重新创建。
 pub fn show(app: &AppHandle) {
+    #[cfg(target_os = "macos")]
+    crate::macos_app::show_in_dock(app);
     let Some(window) = app.get_webview_window(MAIN_LABEL) else {
         log(app, "主窗口不存在，重新创建");
-        if let Ok(window) =
-            WebviewWindowBuilder::new(app, MAIN_LABEL, WebviewUrl::App("index.html".into()))
-                .title(title())
-                .inner_size(1000.0, 650.0)
-                .min_inner_size(800.0, 600.0)
-                .decorations(false)
-                .transparent(false)
-                .resizable(true)
-                .visible(false)
-                .build()
-        {
+        if let Ok(window) = create(app) {
             super::set_taskbar_icon(&window);
             let _ = window.show();
             let _ = window.set_focus();
@@ -64,6 +56,34 @@ pub fn show(app: &AppHandle) {
         log(app, &format!("窗口在屏幕外，已移回；之前 {before}"));
     }
     probe(app.clone());
+}
+
+/// Mac 沿用配置里的系统标题栏等设置。
+#[cfg(target_os = "macos")]
+fn create(app: &AppHandle) -> tauri::Result<tauri::WebviewWindow> {
+    let config = app
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|config| config.label == MAIN_LABEL)
+        .ok_or(tauri::Error::WindowNotFound)?;
+    WebviewWindowBuilder::from_config(app, config)?
+        .title(title())
+        .build()
+}
+
+#[cfg(not(target_os = "macos"))]
+fn create(app: &AppHandle) -> tauri::Result<tauri::WebviewWindow> {
+    WebviewWindowBuilder::new(app, MAIN_LABEL, tauri::WebviewUrl::App("index.html".into()))
+        .title(title())
+        .inner_size(1000.0, 650.0)
+        .min_inner_size(800.0, 600.0)
+        .decorations(false)
+        .transparent(false)
+        .resizable(true)
+        .visible(false)
+        .build()
 }
 
 /// 最小化的窗口恢复原状。Windows 上 Tauri 记录的最小化状态可能与系统不一致，再按系统状态恢复一次。
@@ -154,6 +174,12 @@ fn probe(app: AppHandle) {
 #[tauri::command]
 pub async fn show_main_window(app: AppHandle) {
     show(&app);
+}
+
+/// 页面请求隐藏自己所在的窗口（如聊天页按 Esc）；Mac 上用它代替前端的 `hide()`（v3.2.31）。
+#[tauri::command]
+pub async fn hide_window(window: tauri::Window) {
+    super::hide(&window);
 }
 
 /// 主窗口页面回应心跳。

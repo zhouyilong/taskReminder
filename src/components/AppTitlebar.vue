@@ -1,6 +1,12 @@
 <template>
-  <div class="titlebar" :class="{ 'is-mac': isMac }" @dblclick="toggleMaximize">
-    <div class="titlebar-left" data-tauri-drag-region>
+  <!-- Mac 不支持 -webkit-app-region：整条标题栏标成可拖动（按钮除外），双击缩放也由它处理（v3.2.31）。 -->
+  <div
+    class="titlebar"
+    :class="{ 'is-mac': isMac, 'is-fullscreen': isFullscreen }"
+    :data-tauri-drag-region="isMac ? 'deep' : null"
+    @dblclick="handleDoubleClick"
+  >
+    <div class="titlebar-left" :data-tauri-drag-region="isMac ? 'deep' : ''">
       <span class="app-logo" aria-hidden="true">
         <svg viewBox="0 0 24 24">
           <path d="M12 2.27C7.91 2.27 5.06 5.24 5.06 9.46v3.72c0 1.11-.62 1.98-1.49 2.73-.75.62-.37 1.98.74 1.98h15.38c1.11 0 1.49-1.36.74-1.98-.87-.75-1.49-1.62-1.49-2.73V9.46c0-4.22-2.85-7.19-6.94-7.19z" fill="currentColor" />
@@ -143,6 +149,8 @@ const showChangelogHint = computed(() => {
 });
 
 const isWindowMaximized = ref(false);
+// Mac 全屏时没有红黄绿按钮，不用给它们留位置。
+const isFullscreen = ref(false);
 
 const getAppWindow = (): TauriWindow | null => {
   try {
@@ -196,8 +204,9 @@ const handleMaximize = async () => {
   }
 };
 
-const toggleMaximize = async () => {
-  await handleMaximize();
+// Mac 上由拖动区域自己处理双击，再切换一次会还原回去。
+const handleDoubleClick = async () => {
+  if (!isMac) await handleMaximize();
 };
 
 const handleClose = async () => {
@@ -211,8 +220,10 @@ onMounted(async () => {
   }
   try {
     isWindowMaximized.value = await appWindow.isMaximized();
+    if (isMac) isFullscreen.value = await appWindow.isFullscreen();
     await appWindow.onResized(async () => {
       isWindowMaximized.value = await appWindow.isMaximized();
+      if (isMac) isFullscreen.value = await appWindow.isFullscreen();
     });
   } catch (error) {
     console.error("[main] 初始化窗口状态失败", error);

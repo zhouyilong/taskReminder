@@ -397,7 +397,7 @@
               >
                 清除
               </button>
-              <span class="field-hint">托盘菜单也可以显示或隐藏全部便签</span>
+              <span class="field-hint">{{ trayMenuLabel }}也可以显示或隐藏全部便签</span>
             </div>
             <div class="form-row compact">
               <label>显示/隐藏主窗口</label>
@@ -425,7 +425,7 @@
               >
                 清除
               </button>
-              <span class="field-hint">在任何程序中按下唤醒主窗口；主窗口在最前面时按下隐藏到托盘</span>
+              <span class="field-hint">在任何程序中按下唤醒主窗口；主窗口在最前面时按下{{ isMac ? "隐藏" : "隐藏到托盘" }}</span>
             </div>
             <div class="form-row compact">
               <label>呼出聊天</label>
@@ -633,6 +633,7 @@ import {
   attentionRepeatHint,
   normalizeAttentionColor
 } from "../attentionEffect";
+import { isMac, isWindows, taskbarLabel } from "../platform";
 
 defineProps<{ appVersion: string }>();
 
@@ -873,8 +874,7 @@ const handleCheckHolidays = async () => {
 };
 
 // 吸附挂在 Windows 的系统移动循环上判断拖动结束，其他平台交给窗口管理器。
-const isWindows = typeof navigator !== "undefined" && /windows/i.test(navigator.userAgent);
-const taskbarLabel = isWindows || typeof navigator === "undefined" || !/Mac/i.test(navigator.platform || navigator.userAgent) ? "任务栏" : "程序坞";
+const trayMenuLabel = isMac ? "菜单栏图标的右键菜单" : "托盘菜单";
 const stickySnapHint = isWindows
   ? "拖到屏幕边缘或其他便签旁时自动对齐，拖出屏幕时收回到边缘；松开时按住 Alt 不吸附"
   : "仅在 Windows 上生效";

@@ -1,4 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { isMac } from "./platform";
 import type {
   LocalApiCall,
   NetworkStatus,
@@ -711,6 +713,11 @@ export const api = {
   /** v3.2.14：把图片原图复制到系统剪贴板。 */
   async chatCopyImage(source: ChatFileSource, sha256: string): Promise<void> {
     return invoke("chat_copy_image", { source, sha256 });
+  },
+  /** 隐藏当前窗口。Mac 上由后端处理：先退出全屏，并收起程序坞图标（v3.2.31）。 */
+  async hideCurrentWindow(): Promise<void> {
+    if (isMac) await invoke<void>("hide_window");
+    else await getCurrentWindow().hide();
   },
   /** v3.2.18：在资源管理器中选中文件；本机没有时先存到下载目录。返回文件路径。 */
   async chatOpenFolder(source: ChatFileSource, sha256: string, name: string, downloadId: string): Promise<string | null> {

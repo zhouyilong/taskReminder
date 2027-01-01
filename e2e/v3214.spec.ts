@@ -3,6 +3,9 @@ import { fileURLToPath } from "node:url";
 import type { Page } from "@playwright/test";
 import { expect, invokeCalls, test } from "./fixtures";
 
+// 断言的是非 Mac 的快捷键文案。
+test.use({ mockPlatform: "Linux x86_64" });
+
 // v3.2.14：聊天复制原图、呼出聊天快捷键、工作台搜索框对齐、子应用“阅读成长”。
 
 const MOCK_SOURCE = readFileSync(fileURLToPath(new URL("./tauri-mock.js", import.meta.url)), "utf8");

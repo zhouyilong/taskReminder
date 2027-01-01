@@ -22,7 +22,7 @@
           v-model="input"
           class="wba-textarea wba-mono"
           spellcheck="false"
-          placeholder="粘贴 JSON，按 Ctrl+Enter 格式化"
+          :placeholder="shortcutText('粘贴 JSON，按 Ctrl+Enter 格式化')"
           @keydown.ctrl.enter.prevent="run('format')"
           @keydown.meta.enter.prevent="run('format')"
         ></textarea>
@@ -44,6 +44,7 @@
 import { computed, ref, watch } from "vue";
 import { appStorage, copyText } from "../../sdk";
 import { byteLength, formatJson, minifyJson, validateJson, type JsonError, type JsonIndent } from "./logic";
+import { shortcutText } from "../../../platform";
 
 const storage = appStorage("json-format");
 const input = ref(storage.get("input", ""));

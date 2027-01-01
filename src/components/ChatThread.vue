@@ -54,7 +54,7 @@
           class="chat-icon-btn"
           :class="{ 'is-active': searchOpen }"
           type="button"
-          title="搜索本会话的历史消息（Ctrl+F）"
+          :title="shortcutText('搜索本会话的历史消息（Ctrl+F）')"
           aria-label="搜索"
           :aria-pressed="searchOpen"
           @click="toggleSearch"
@@ -392,6 +392,7 @@ import type { ChatAttachment, ChatConversation, ChatMessage } from "../types";
 import type { PendingAttachment } from "../chat";
 import { WORKBENCH_ICON_PATHS } from "../workbench/icons";
 import type { DriveImportSource, DriveNode, DriveSource } from "../workbench/apps/drive/types";
+import { shortcutText } from "../platform";
 
 // 微盘界面较大，用到时才加载。
 const ChatDrivePanel = defineAsyncComponent(() => import("./ChatDrivePanel.vue"));

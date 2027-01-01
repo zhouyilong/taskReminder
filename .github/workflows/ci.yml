@@ -156,6 +156,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+          # 仓库缓存总量有上限，只在 main 上保存，避免各分支的副本把打包用的缓存挤掉。
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Create placeholder dist
         run: |
