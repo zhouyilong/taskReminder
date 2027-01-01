@@ -250,7 +250,7 @@ pub fn toggle_chat(app: &AppHandle) {
     if app.get_webview_window(CHAT_LABEL).is_some() {
         if in_front(CHAT_LABEL) {
             if let Some(window) = app.get_webview_window(CHAT_LABEL) {
-                let _ = window.hide();
+                crate::windows::hide(&window.as_ref().window());
             }
         } else {
             open_chat_from_shortcut(app);

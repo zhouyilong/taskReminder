@@ -3,7 +3,6 @@
 #[cfg(target_os = "macos")]
 pub fn install(app: &tauri::AppHandle) -> tauri::Result<()> {
     use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
-    use tauri::Manager;
 
     let settings = MenuItem::with_id(app, "settings", "设置…", true, Some("CmdOrCtrl+,"))?;
     let hide = MenuItem::with_id(app, "hide-window", "关闭窗口", true, Some("CmdOrCtrl+W"))?;
@@ -37,6 +36,7 @@ pub fn install(app: &tauri::AppHandle) -> tauri::Result<()> {
             &PredefinedMenuItem::select_all(app, Some("全选"))?,
         ],
     )?;
+    let show_main = MenuItem::with_id(app, "show-main", "主窗口", true, Some("CmdOrCtrl+0"))?;
     let window = Submenu::with_items(
         app,
         "窗口",
@@ -44,21 +44,24 @@ pub fn install(app: &tauri::AppHandle) -> tauri::Result<()> {
         &[
             &hide,
             &PredefinedMenuItem::minimize(app, Some("最小化"))?,
+            &PredefinedMenuItem::maximize(app, Some("缩放"))?,
             &PredefinedMenuItem::fullscreen(app, Some("进入全屏幕"))?,
+            &PredefinedMenuItem::separator(app)?,
+            &show_main,
+            &PredefinedMenuItem::bring_all_to_front(app, Some("前置全部窗口"))?,
         ],
     )?;
     let menu = Menu::with_items(app, &[&app_menu, &edit, &window])?;
     app.set_menu(menu)?;
+    // 系统在这个菜单末尾列出已打开的窗口。
+    window.set_as_windows_menu_for_nsapp()?;
     app.on_menu_event(|app, event| match event.id().as_ref() {
         "settings" => {
             crate::windows::main_window::show(app);
             let _ = tauri::Emitter::emit(app, "open-settings", ());
         }
-        "hide-window" => {
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.hide();
-            }
-        }
+        "show-main" => crate::windows::main_window::show(app),
+        "hide-window" => crate::macos_app::close_focused_window(app),
         _ => {}
     });
     Ok(())

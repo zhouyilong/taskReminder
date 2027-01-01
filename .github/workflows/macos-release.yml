@@ -17,9 +17,9 @@ on:
         type: boolean
         default: false
       draft:
-        description: "上传为未发布草稿"
+        description: "上传为未发布草稿（不立即推送给客户端）"
         type: boolean
-        default: true
+        default: false
       overwrite:
         description: "同版本已存在时允许覆盖"
         type: boolean
@@ -31,6 +31,11 @@ permissions:
 concurrency:
   group: macos-release-${{ github.ref }}
   cancel-in-progress: false
+
+# 关闭应用自身代码的 thin-LTO：编译时间减少一半以上，安装包只大约 3%。只影响 Mac 包。
+# 改动时同步 macos-release-cache.yml，否则缓存对不上、依赖会重新编译。
+env:
+  CARGO_PROFILE_RELEASE_LTO: "off"
 
 jobs:
   build-macos:
@@ -51,9 +56,12 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
 
+      # 只读取 macos-release-cache.yml 在 main 上生成的缓存：tag 上保存的缓存其他 tag 读不到。
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+          shared-key: macos-release
+          save-if: false
 
       - name: Check release versions
         run: |
@@ -119,14 +127,15 @@ jobs:
           DISPATCH_OVERWRITE: ${{ inputs.overwrite }}
         run: |
           if [ -z "$TASKREMINDER_RELEASE_TOKEN" ]; then
-            echo "::notice::未配置 TASKREMINDER_RELEASE_TOKEN，已跳过上传。Mac 包默认先传草稿，真机验证后再上架。"
+            echo "::notice::未配置 TASKREMINDER_RELEASE_TOKEN，已跳过上传"
             exit 0
           fi
           if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
-            upload_draft="${DISPATCH_DRAFT:-true}"
+            upload_draft="${DISPATCH_DRAFT:-false}"
             upload_overwrite="${DISPATCH_OVERWRITE:-false}"
           else
-            upload_draft="true"
+            # 推 tag 时直接上架，与 Windows 一致。
+            upload_draft="false"
             upload_overwrite="false"
           fi
           args=(--platform darwin-aarch64)

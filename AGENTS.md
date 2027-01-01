@@ -36,11 +36,12 @@
 
 ### 桌面端后端（`src-tauri/`）
 - SQLite 迁移在 `src-tauri/migrations/`，新增后必须在 `db/migrations.rs` 的 `migration_scripts()` 中登记；新增同步列还须登记到 `sync_schema.rs` 的 `SYNC_TABLES`（单测会校验）。
-- 图标源文件在 `src-tauri/icons/source/`（`icon.svg`、`icon-small.svg`），修改后运行 `python3 src-tauri/icons/source/render.py` 重新生成（需 `cairosvg`、`pillow`）。
+- 图标源文件在 `src-tauri/icons/source/`（`icon.svg`、`icon-small.svg`），修改后运行 `python3 src-tauri/icons/source/render.py` 重新生成（需 `cairosvg`、`pillow`）。Mac 菜单栏图标（`tray-mac*.svg`）用 `node src-tauri/icons/source/render-tray-mac.mjs` 生成。
 - 安装目录由 WiX 片段 `src-tauri/wix/install-dir.wxs` 固定为 `Program Files\TaskReminderApp`。
 
 ### 文档与 CI
 - `docs/ROADMAP.md`：路线图与变更记录；`docs/task/`：版本需求与技术策划；`docs/release-notes/`：各版本发布说明；`docs/guide/`：部署、发版与手机端对接指南。
+- Mac 打包（`macos-release.yml`）只读取 `macos-release-cache.yml` 在 main 上生成的缓存，两者的 `CARGO_PROFILE_RELEASE_LTO` 与构建命令必须一致。
 - CI（`.github/workflows/ci.yml`）忽略 `docs/**`、`**/*.md`、`deploy/**`；`e2e` 任务固定 `ubuntu-24.04`，升级 Playwright 前不要改成 `ubuntu-latest`。
 
 ---
@@ -257,6 +258,9 @@
 - **主窗口显示（v3.2.12）**：所有打开主窗口的入口经 `windows::main_window::show`（`tray::show_main` 只是转调）：显示后恢复最小化（Windows 再按 `IsIconic` 确认）、标题栏不在任何工作区时移回、发 `main-window-ping` 心跳（页面在 `src/main.ts` 挂载前注册，回 `main_window_pong`），5 秒无回应 `reload()`，异常写 `<数据目录>/logs/window.log`。`tauri.conf.json` 的主窗口 `visible: false`，`setup` 拿到单实例锁后（非开机自启）再显示。二次启动经 `single_instance::activation`（本机回环端口 + 一次性口令写在数据目录 `.taskreminder.activate`）唤起已运行的实例。
 - **托盘与全局快捷键**：托盘刷新走 `tray::request_refresh`（后台线程，勿在持锁或主线程同步调菜单 API）；所有全局快捷键集中在 `shortcuts::apply_shortcuts` 统一注销后注册（`plan` 负责去重，重复的组合键报错不注册）。v3.2.6 的“显示/隐藏主窗口”存本机 `settings.main_window_shortcut`：`NULL` 为默认 `CommandOrControl+Alt+T`，空字符串为用户清除；动作是 `tray::toggle_main`（在最前面时隐藏，否则显示并置前）。v3.2.14 的“呼出聊天”同理存 `settings.chat_shortcut`（默认 `CommandOrControl+Alt+C`），v3.2.16 的“截图”存 `settings.screenshot_shortcut`（默认 `CommandOrControl+Alt+X`），动作是 `screenshot::start_from_shortcut`。“呼出聊天”的动作是 `cloud::toggle_chat`：有独立聊天窗口时切换它，否则经 `open_chat_from_shortcut` 打开主窗口聊天页；主窗口已在前面时只发 `chat-shortcut`，由前端决定切到聊天页还是隐藏；本地模式等同显示/隐藏主窗口。
 - **Tauri 版本须成对升级**：`src-tauri/Cargo.lock` 中的 `tauri` 与 `@tauri-apps/api` 的主、次版本必须一致，否则 `tauri build` 会直接报错；升级 Rust 依赖（`cargo update`）时同步升级 npm 包。
+- **Mac 应用形态（v3.2.31）**：逻辑都在 `src-tauri/src/macos_app.rs`（只在 Mac 编译）。主窗口、独立聊天与工作台窗口都不显示时切成菜单栏应用（程序坞图标消失），显示前调 `show_in_dock`；新增这类窗口要登记到 `is_document`。隐藏主窗口或独立窗口一律经 `windows::hide`（前端用 `api.hideCurrentWindow()`），不要直接 `window.hide()`：全屏时要等退出动画结束再隐藏，否则窗口会重新出现。已激活的菜单栏应用改回普通应用时，须经 `take_menu_bar` 才会换上自己的菜单。自启时先以不可激活方式启动（不抢焦点），再改成菜单栏应用并取消隐藏。
+- **Mac 面板与图标**：提醒弹窗与“快速添加”经 `notification_panel.rs` 转成不激活面板，不要对它们调 `show()` / `set_focus()`。菜单栏图标是单色模板 `icons/tray-mac*.png`（源文件在 `icons/source/`，44 × 44、只用透明度），设置图标时按 `tray::APP_ICON_TEMPLATED` 区分。
+- **平台文案**：快捷键、托盘等说法一律用 `src/platform.ts`（`shortcutText` / `modKeyLabel` / `trayLabel`），Windows 的输出必须与原文逐字相同。端到端用例要断言平台文案时用 `test.use({ mockPlatform })` 固定平台。
 - **不可修改的应用内部标识**：`productName` 显示为“任务提醒”，但**严禁修改** `identifier`（`ylfty.top`）、数据目录名 `TaskReminderApp`（`paths.rs`）、凭据库服务名（`secrets.rs`）、自启项名（`autostart.rs`）、Cargo 包名，以及 `bundle.windows.wix.upgradeCode`（`c07d9d18-1428-57a1-8abe-04831ec6eead`，改了会被 Windows 识别为两个应用）。安装目录通过 `wix/install-dir.wxs` 保持在 `Program Files\TaskReminderApp`。
 
 ---

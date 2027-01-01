@@ -168,6 +168,8 @@ pub fn focus_chat(app: &AppHandle, target: Option<&str>) -> bool {
     let Some(window) = app.get_webview_window(CHAT_LABEL) else {
         return false;
     };
+    #[cfg(target_os = "macos")]
+    crate::macos_app::show_in_dock(app);
     if window.show().is_err() {
         return false;
     }
@@ -233,6 +235,8 @@ pub async fn open_standalone(
         window
     };
     super::set_taskbar_icon(&window);
+    #[cfg(target_os = "macos")]
+    crate::macos_app::show_in_dock(&app);
     window.show().map_err(|e| e.to_string())?;
     let _ = window.unminimize();
     window.set_focus().map_err(|e| e.to_string())

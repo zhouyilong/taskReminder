@@ -3,6 +3,9 @@ import { fileURLToPath } from "node:url";
 import type { Page } from "@playwright/test";
 import { expect, invokeCalls, openRecurringForm, test } from "./fixtures";
 
+// 断言的是非 Mac 的快捷键文案。
+test.use({ mockPlatform: "Linux x86_64" });
+
 // v3.2.8：循环提醒到点生成便签待办、工作台与子应用。
 
 const MOCK_SOURCE = readFileSync(fileURLToPath(new URL("./tauri-mock.js", import.meta.url)), "utf8");

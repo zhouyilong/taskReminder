@@ -120,7 +120,7 @@
         <label v-if="!editing" class="wba-check"><input v-model="continuous" type="checkbox" />连续添加 <span class="inv-faint">保存后保留分类、渠道与谁去买</span></label>
         <span class="inv-spacer"></span>
         <button type="button" class="button secondary" @click="close">取消</button>
-        <button type="submit" class="button" :disabled="saving">保存 <span class="inv-kbd">Ctrl+Enter</span></button>
+        <button type="submit" class="button" :disabled="saving">保存 <span class="inv-kbd">{{ modKeyLabel }}+Enter</span></button>
       </div>
     </form>
   </Modal>
@@ -148,6 +148,7 @@ import type { InventoryItem, InventoryPurchase, PurchaseDraft } from "../types";
 import { derived, locationPath, ownerName, toast, ui } from "../view";
 import Ico from "./Ico.vue";
 import LocationPicker from "./LocationPicker.vue";
+import { modKeyLabel } from "../../../../platform";
 
 const store = useInventoryStore();
 const storage = appStorage("inventory");

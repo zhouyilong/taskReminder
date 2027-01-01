@@ -46,7 +46,7 @@
         <span class="inv-faint">{{ summary }}</span>
         <span class="inv-spacer"></span>
         <button type="button" class="button secondary" @click="close">取消</button>
-        <button type="submit" class="button" :disabled="saving || !rows.length">入库 <span class="inv-kbd">Ctrl+Enter</span></button>
+        <button type="submit" class="button" :disabled="saving || !rows.length">入库 <span class="inv-kbd">{{ modKeyLabel }}+Enter</span></button>
       </div>
     </form>
   </Modal>
@@ -73,6 +73,7 @@ import type { InventoryItem, InventoryPurchase, ReceiveEntry } from "../types";
 import { derived, goto, locationPath, openMover, toast, ui } from "../view";
 import Ico from "./Ico.vue";
 import LocationPicker from "./LocationPicker.vue";
+import { modKeyLabel } from "../../../../platform";
 
 interface Row {
   purchase: InventoryPurchase;

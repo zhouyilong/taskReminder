@@ -4,7 +4,7 @@ use chrono::{Datelike, Duration, NaiveDateTime};
 use tauri::{
     image::Image,
     menu::{Menu, MenuBuilder, MenuItemBuilder},
-    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent},
     AppHandle, Emitter, Listener, Manager, Wry,
 };
 
@@ -213,6 +213,7 @@ const BADGE_COLOR: [u8; 3] = [0xe5, 0x48, 0x4d];
 const BADGE_RING: [u8; 3] = [0xff, 0xff, 0xff];
 
 /// 在图标右上角画一个带白边的红点，返回新的 RGBA 像素（边缘做抗锯齿）。
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 pub fn add_badge(rgba: &[u8], width: u32, height: u32) -> Vec<u8> {
     let mut out = rgba.to_vec();
     if out.len() != (width as usize) * (height as usize) * 4 {
@@ -254,7 +255,21 @@ pub fn add_badge(rgba: &[u8], width: u32, height: u32) -> Vec<u8> {
     out
 }
 
+/// 应用图标是否按单色模板绘制：Mac 菜单栏图标随深浅色与高亮状态由系统上色（v3.2.31）。
+pub(crate) const APP_ICON_TEMPLATED: bool = cfg!(target_os = "macos");
+
+/// 菜单栏图标：单色铃铛，有待处理的提醒时右上角带圆点（图形见 `icons/source/tray-mac*.svg`）。
+#[cfg(target_os = "macos")]
+pub(crate) fn app_icon(_app: &AppHandle, badged: bool) -> Option<Image<'static>> {
+    Some(if badged {
+        tauri::include_image!("icons/tray-mac-badge.png")
+    } else {
+        tauri::include_image!("icons/tray-mac.png")
+    })
+}
+
 /// 托盘图标：有待处理的提醒时在默认图标上加角标。
+#[cfg(not(target_os = "macos"))]
 pub(crate) fn app_icon(app: &AppHandle, badged: bool) -> Option<Image<'static>> {
     let icon = app.default_window_icon()?;
     let rgba = if badged {
@@ -265,12 +280,20 @@ pub(crate) fn app_icon(app: &AppHandle, badged: bool) -> Option<Image<'static>> 
     Some(Image::new_owned(rgba, icon.width(), icon.height()))
 }
 
+fn set_icon(tray: &TrayIcon, icon: Image<'static>, templated: bool) -> tauri::Result<()> {
+    if templated {
+        tray.set_icon_templated(Some(icon))
+    } else {
+        tray.set_icon(Some(icon))
+    }
+}
+
 /// 闪动的一帧（见 `tray_flash`）。
-pub(crate) fn set_flash_frame(app: &AppHandle, icon: Image<'static>) {
+pub(crate) fn set_flash_frame(app: &AppHandle, icon: Image<'static>, templated: bool) {
     let Some(tray) = app.tray_by_id(TRAY_ID) else {
         return;
     };
-    let _ = tray.set_icon(Some(icon));
+    let _ = set_icon(&tray, icon, templated);
     // 闪动期间图标已不是缓存记录的样子，停止后须重新设置。
     tray_cache()
         .lock()
@@ -360,7 +383,7 @@ fn refresh(app: &AppHandle) {
     // 闪动期间由闪动线程设置图标。
     if cache.badged != Some(badged) && !tray_flash::active() {
         if let Some(icon) = app_icon(app, badged) {
-            match tray.set_icon(Some(icon)) {
+            match set_icon(&tray, icon, APP_ICON_TEMPLATED) {
                 Ok(()) => cache.badged = Some(badged),
                 Err(err) => eprintln!("[tray] 更新托盘图标失败: {}", err),
             }
@@ -393,7 +416,7 @@ pub(crate) fn toggle_main(app: &AppHandle) {
             window.is_focused().unwrap_or(false),
         );
         if in_front {
-            let _ = window.hide();
+            crate::windows::hide(&window.as_ref().window());
             return;
         }
     }
@@ -537,8 +560,12 @@ pub fn setup_tray(app: &AppHandle) -> Result<(), tauri::Error> {
             }
         });
 
-    if let Some(icon) = app.default_window_icon() {
-        tray_builder = tray_builder.icon(icon.clone());
+    if let Some(icon) = app_icon(app, false) {
+        tray_builder = if APP_ICON_TEMPLATED {
+            tray_builder.icon_templated(icon)
+        } else {
+            tray_builder.icon(icon)
+        };
     }
 
     let _ = tray_builder.build(app)?;

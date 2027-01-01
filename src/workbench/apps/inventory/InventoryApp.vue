@@ -79,7 +79,7 @@
               v-model="ui.query"
               data-shortcut="search"
               class="input"
-              placeholder="找东西：名称、位置、#标签…（Ctrl+F）"
+              :placeholder="shortcutText('找东西：名称、位置、#标签…（Ctrl+F）')"
               aria-label="找东西"
               @focus="ui.view = 'browse'"
               @keydown.esc.stop="ui.query = ''"
@@ -170,6 +170,7 @@ import PurchaseEditModal from "./components/PurchaseEditModal.vue";
 import ReceiveModal from "./components/ReceiveModal.vue";
 import SendFamilyModal from "./components/SendFamilyModal.vue";
 import SpaceSwitcher from "./components/SpaceSwitcher.vue";
+import { shortcutText } from "../../../platform";
 
 const store = useInventoryStore();
 const { state, readonly } = store;

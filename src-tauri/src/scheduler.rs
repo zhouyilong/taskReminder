@@ -1239,22 +1239,27 @@ fn popup_window(
     let window = if let Some(existing) = app.get_webview_window("notification") {
         existing
     } else {
-        let window = WebviewWindowBuilder::new(
+        let builder = WebviewWindowBuilder::new(
             app,
             "notification",
             WebviewUrl::App("notification.html".into()),
-        )
-        .title("提醒通知")
-        .decorations(false)
-        .transparent(true)
-        .shadow(false)
-        .always_on_top(true)
-        .resizable(false)
-        .accept_first_mouse(true)
-        .visible(false)
-        .inner_size(width, height)
-        .build()
-        .map_err(|e| AppError::System(e.to_string()))?;
+        );
+        // 隐藏较久的页面会被系统挂起，到点弹出时内容与提示音会迟到（v3.2.31）。
+        #[cfg(target_os = "macos")]
+        let builder = builder
+            .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled);
+        let window = builder
+            .title("提醒通知")
+            .decorations(false)
+            .transparent(true)
+            .shadow(false)
+            .always_on_top(true)
+            .resizable(false)
+            .accept_first_mouse(true)
+            .visible(false)
+            .inner_size(width, height)
+            .build()
+            .map_err(|e| AppError::System(e.to_string()))?;
         crate::notification_panel::install(&window);
         window
     };

@@ -37,7 +37,7 @@
       <aside class="chat-aside" :class="{ 'is-collapsed': asideCollapsed }">
         <!-- v3.2.15：收起后只留会话头像窄栏（未读数为角标），宽度不足时（单栏布局）不生效。 -->
         <div class="chat-rail">
-          <button type="button" class="chat-icon-btn chat-aside-toggle" title="展开会话列表（Ctrl+B）" aria-label="展开会话列表" @click="setAsideCollapsed(false)">
+          <button type="button" class="chat-icon-btn chat-aside-toggle" :title="shortcutText('展开会话列表（Ctrl+B）')" aria-label="展开会话列表" @click="setAsideCollapsed(false)">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="CHAT_ICONS.expand" /></svg>
           </button>
           <div class="chat-rail-list">
@@ -89,7 +89,7 @@
               <button v-if="canFavorite" type="button" class="chat-icon-btn" title="我的收藏" aria-label="我的收藏" @click="favoritesOpen = true">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="CHAT_ICONS.star" /></svg>
               </button>
-              <button type="button" class="chat-icon-btn chat-aside-toggle" title="收起会话列表（Ctrl+B）" aria-label="收起会话列表" @click="setAsideCollapsed(true)">
+              <button type="button" class="chat-icon-btn chat-aside-toggle" :title="shortcutText('收起会话列表（Ctrl+B）')" aria-label="收起会话列表" @click="setAsideCollapsed(true)">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="CHAT_ICONS.collapse" /></svg>
               </button>
             </div>
@@ -166,7 +166,6 @@
 
 <script setup lang="ts">
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
-import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api } from "../api";
 import AppVersionBadge from "../components/AppVersionBadge.vue";
 import ChatAvatar from "../components/ChatAvatar.vue";
@@ -185,6 +184,7 @@ import { useCloud } from "../composables/useCloud";
 import { useNow } from "../composables/useNow";
 import type { ChatConversation } from "../types";
 import { shareRequest } from "../workbench/apps/drive/opener";
+import { shortcutText } from "../platform";
 
 defineProps<{ standalone?: boolean }>();
 const ShareOpenModal = defineAsyncComponent(() => import("../workbench/apps/drive/components/ShareOpenModal.vue"));
@@ -325,11 +325,7 @@ const handleViewShortcut = (event: Event) => {
     return;
   }
   if (threadRef.value?.handleEscape()) return;
-  try {
-    void getCurrentWindow().hide();
-  } catch (error) {
-    console.warn("[chat] 隐藏主窗口失败", error);
-  }
+  api.hideCurrentWindow().catch(error => console.warn("[chat] 隐藏主窗口失败", error));
 };
 
 onMounted(() => {

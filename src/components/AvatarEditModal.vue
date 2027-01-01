@@ -23,7 +23,7 @@
       </template>
       <template v-else>
         <ChatAvatar class="is-huge" :name="avatarTarget.name" :avatar="currentAvatar" />
-        <p class="cell-muted">{{ isGroup ? "群成员都能看到" : "聊天中的其他人都能看到" }}；也可以直接粘贴图片（Ctrl+V）</p>
+        <p class="cell-muted">{{ isGroup ? "群成员都能看到" : "聊天中的其他人都能看到" }}；也可以直接粘贴图片（{{ modKeyLabel }}+V）</p>
       </template>
       <p v-if="error" class="chat-error" role="alert">{{ error }}</p>
       <div class="avatar-edit-actions">
@@ -49,6 +49,7 @@ import Modal from "./Modal.vue";
 import { AVATAR_SIZE, clampCrop, coverScale, cropSource, MAX_ZOOM, zoomCrop, type CropState } from "../avatarCrop";
 import { useChat } from "../composables/useChat";
 import { errorMessage } from "../format";
+import { modKeyLabel } from "../platform";
 
 const ACCEPT = "image/png,image/jpeg,image/webp,image/gif,image/bmp";
 const { avatarTarget, myAvatar, conversations, saveAvatar, removeAvatar } = useChat();

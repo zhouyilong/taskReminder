@@ -26,7 +26,7 @@
           <input type="checkbox" :checked="preferences.openInMain" @change="toggle('openInMain')" />
           <span class="chat-settings-text">
             从提醒打开聊天时使用主窗口
-            <span class="field-hint">不勾选时，点提醒框里的消息或闪动的托盘图标会打开独立聊天窗口</span>
+            <span class="field-hint">不勾选时，点提醒框里的消息或闪动的{{ trayLabel }}图标会打开独立聊天窗口</span>
           </span>
         </label>
         <label class="chat-settings-row">
@@ -62,6 +62,7 @@ import Modal from "./Modal.vue";
 import { useChat } from "../composables/useChat";
 import { errorMessage } from "../format";
 import type { ChatPreferences } from "../types";
+import { trayLabel } from "../platform";
 
 const props = defineProps<{ open: boolean }>();
 const emit = defineEmits<{ close: [] }>();

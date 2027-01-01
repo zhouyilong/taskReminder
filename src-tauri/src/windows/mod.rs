@@ -9,14 +9,26 @@ pub mod todo_sticky;
 
 use tauri::{Window, WindowEvent};
 
+/// 隐藏主窗口或独立窗口。Mac 上全屏的窗口先退出全屏，并按剩下的窗口收起程序坞图标（v3.2.31）。
+pub fn hide(window: &Window) {
+    #[cfg(target_os = "macos")]
+    crate::macos_app::hide(window);
+    #[cfg(not(target_os = "macos"))]
+    let _ = window.hide();
+}
+
 /// 主窗口关闭时隐藏到托盘；便签窗口的事件交给 `sticky`、待办清单便签交给 `todo_sticky` 处理。
 pub fn handle_window_event(window: &Window, event: &WindowEvent) {
     // 聊天窗口关闭时保留草稿与正在进行的上传。
     if matches!(window.label(), "main" | standalone::CHAT_LABEL) {
         if let WindowEvent::CloseRequested { api, .. } = event {
             api.prevent_close();
-            let _ = window.hide();
+            hide(window);
         }
+    }
+    #[cfg(target_os = "macos")]
+    if matches!(event, WindowEvent::Focused(_) | WindowEvent::Destroyed) {
+        crate::macos_app::refresh(tauri::Manager::app_handle(window));
     }
     if standalone::is_standalone(window.label()) {
         standalone::handle_window_event(window, event);

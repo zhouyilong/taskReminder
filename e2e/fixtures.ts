@@ -10,7 +10,17 @@ export interface InvokeCall {
 }
 
 /** 每个页面在脚本执行前注入 Tauri 运行时模拟。`todoSticky` 打开便签集合窗口（v2.2.4，v3.2.3 改名）。 */
-export const test = base.extend<{ app: Page; todoSticky: Page }>({
+export const test = base.extend<{ app: Page; todoSticky: Page; mockPlatform: string }>({
+  /** 固定页面看到的平台，用例文件里 `test.use({ mockPlatform: "Linux x86_64" })`（v3.2.31）。 */
+  mockPlatform: ["", { option: true }],
+  page: async ({ page, mockPlatform }, use) => {
+    if (mockPlatform) {
+      await page.addInitScript(value => {
+        (window as unknown as { __TAURI_MOCK_PLATFORM__: string }).__TAURI_MOCK_PLATFORM__ = value;
+      }, mockPlatform);
+    }
+    await use(page);
+  },
   todoSticky: async ({ page }, use) => {
     await page.addInitScript({ path: MOCK_PATH });
     await page.goto("/sticky-todo-list.html");

@@ -54,7 +54,7 @@
             <circle cx="11" cy="11" r="6.5" />
             <path d="M16 16l4 4" />
           </svg>
-          <input v-model="query" data-shortcut="search" class="input" placeholder="搜索应用（Ctrl+F）" aria-label="搜索应用" />
+          <input v-model="query" data-shortcut="search" class="input" :placeholder="shortcutText('搜索应用（Ctrl+F）')" aria-label="搜索应用" />
         </div>
         <button type="button" class="button secondary" @click="favoritesOpen = true">管理常用</button>
         <button type="button" class="button secondary wb-settings-btn" aria-label="工作台设置" title="工作台设置：标签数量与各应用的打开方式" @click="settingsOpen = true">
@@ -189,6 +189,7 @@ import WorkbenchSettings from "../components/workbench/WorkbenchSettings.vue";
 import { useCloud } from "../composables/useCloud";
 import { useWorkbench } from "../composables/useWorkbench";
 import { WORKBENCH_APP_LOADERS } from "../workbench/registry";
+import { shortcutText } from "../platform";
 import "../workbench/apps/apps.css";
 
 defineOptions({ name: "WorkbenchView" });

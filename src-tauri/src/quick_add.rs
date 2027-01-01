@@ -11,7 +11,7 @@ pub fn show_window(app: &AppHandle) -> Result<(), AppError> {
     let window = if let Some(existing) = app.get_webview_window(QUICK_ADD_LABEL) {
         existing
     } else {
-        WebviewWindowBuilder::new(
+        let window = WebviewWindowBuilder::new(
             app,
             QUICK_ADD_LABEL,
             WebviewUrl::App("quick-add.html".into()),
@@ -25,11 +25,20 @@ pub fn show_window(app: &AppHandle) -> Result<(), AppError> {
         .inner_size(QUICK_ADD_WIDTH, QUICK_ADD_HEIGHT)
         .center()
         .build()
-        .map_err(|e| AppError::System(e.to_string()))?
+        .map_err(|e| AppError::System(e.to_string()))?;
+        #[cfg(target_os = "macos")]
+        crate::notification_panel::install_input(&window);
+        window
     };
     let _ = window.center();
-    window.show().map_err(|e| AppError::System(e.to_string()))?;
-    let _ = window.set_focus();
+    // Mac 上作为面板显示：全屏应用上也能用，不会把主窗口一起带到前面（v3.2.31）。
+    #[cfg(target_os = "macos")]
+    crate::notification_panel::present_input(&window);
+    #[cfg(not(target_os = "macos"))]
+    {
+        window.show().map_err(|e| AppError::System(e.to_string()))?;
+        let _ = window.set_focus();
+    }
     // 让已打开的窗口清空上一次的输入并重新聚焦输入框。
     let _ = app.emit_to(QUICK_ADD_LABEL, "quick-add-reset", ());
     Ok(())

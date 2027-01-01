@@ -19,6 +19,8 @@ mod http;
 mod kinds;
 mod local_api;
 mod local_files;
+#[cfg(target_os = "macos")]
+mod macos_app;
 mod macos_menu;
 mod maintenance;
 mod models;
@@ -62,7 +64,7 @@ use crate::single_instance::InstanceLock;
 use crate::state::AppState;
 
 fn main() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
@@ -73,6 +75,7 @@ fn main() {
             windows::standalone::set_standalone_pinned,
             windows::main_window::main_window_pong,
             windows::main_window::show_main_window,
+            windows::main_window::hide_window,
             tasks::list_active_tasks,
             tasks::list_completed_tasks,
             recurring::list_recurring_tasks,
@@ -355,6 +358,8 @@ fn main() {
 
                 tray::setup_tray(app_handle).map_err(|e| AppError::System(e.to_string()))?;
                 macos_menu::install(app_handle).map_err(|e| AppError::System(e.to_string()))?;
+                #[cfg(target_os = "macos")]
+                macos_app::init(app_handle);
                 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
                 updater::cleanup_macos_backup();
 
@@ -450,21 +455,23 @@ fn main() {
             result.map_err(|e| Box::new(e) as Box<dyn std::error::Error>)
         })
         .build(tauri::generate_context!())
-        .expect("运行 Tauri 应用失败")
-        .run(|app, event| {
-            #[cfg(target_os = "macos")]
-            if let tauri::RunEvent::Reopen { .. } = event {
-                windows::main_window::show(app);
-                let handle = app.clone();
-                std::thread::spawn(move || {
-                    if let Some(state) = handle.try_state::<AppState>() {
-                        if !state.scheduler.queue().snapshot().is_empty() {
-                            let _ = state.scheduler.reveal_pending();
-                        }
+        .expect("运行 Tauri 应用失败");
+    #[cfg(target_os = "macos")]
+    let app = macos_app::prepare(app);
+    app.run(|app, event| {
+        #[cfg(target_os = "macos")]
+        if let tauri::RunEvent::Reopen { .. } = event {
+            windows::main_window::show(app);
+            let handle = app.clone();
+            std::thread::spawn(move || {
+                if let Some(state) = handle.try_state::<AppState>() {
+                    if !state.scheduler.queue().snapshot().is_empty() {
+                        let _ = state.scheduler.reveal_pending();
                     }
-                });
-            }
-            #[cfg(not(target_os = "macos"))]
-            let _ = (app, event);
-        });
+                }
+            });
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = (app, event);
+    });
 }
